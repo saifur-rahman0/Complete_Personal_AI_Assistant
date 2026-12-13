@@ -1,8 +1,12 @@
+import logging
 import math
+import os
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 from contracts.memory.models import MemoryCategory, MemoryEntryResponse
 from contracts.reminders.models import ReminderResponse, ReminderStatus
+
+logger = logging.getLogger("automation_service.repository")
 
 
 class InMemoryReminderRepository:
@@ -110,5 +114,18 @@ class InMemoryMemoryRepository:
         return dot / (norm1 * norm2)
 
 
-reminder_repo = InMemoryReminderRepository()
-memory_repo = InMemoryMemoryRepository()
+def _create_automation_repos():
+    db_url = os.environ.get("DATABASE_URL")
+    if db_url:
+        try:
+            from automation_service.repository.postgres import (
+                PostgresMemoryRepository,
+                PostgresReminderRepository,
+            )
+            return PostgresReminderRepository(db_url), PostgresMemoryRepository(db_url)
+        except Exception as e:
+            logger.warning(f"PostgreSQL automation repository init failed ({e}); falling back to in-memory.")
+    return InMemoryReminderRepository(), InMemoryMemoryRepository()
+
+
+reminder_repo, memory_repo = _create_automation_repos()

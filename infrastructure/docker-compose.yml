@@ -1,8 +1,6 @@
-version: "3.8"
-
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     container_name: ai_workforce_postgres
     restart: unless-stopped
     environment:
@@ -13,11 +11,25 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ai_workforce}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  adminer:
+    image: adminer:latest
+    container_name: ai_workforce_adminer
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+      ADMINER_DESIGN: dracula
+    ports:
+      - "${ADMINER_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
@@ -37,8 +49,117 @@ services:
       timeout: 5s
       retries: 5
 
+  task-service:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+      args:
+        SERVICE_DIR: task-service
+        APP_MODULE: task_service.main:app
+        SERVICE_PORT: 8001
+    container_name: ai_workforce_task_service
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_workforce}
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  automation-service:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+      args:
+        SERVICE_DIR: automation-service
+        APP_MODULE: automation_service.main:app
+        SERVICE_PORT: 8003
+    container_name: ai_workforce_automation_service
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_workforce}
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web-research:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+      args:
+        SERVICE_DIR: web-research
+        APP_MODULE: web_research.main:app
+        SERVICE_PORT: 8004
+    container_name: ai_workforce_web_research
+    restart: unless-stopped
+    ports:
+      - "8004:8004"
+
+  decision-router:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+      args:
+        SERVICE_DIR: decision-router
+        APP_MODULE: decision_router.main:app
+        SERVICE_PORT: 8002
+    container_name: ai_workforce_decision_router
+    restart: unless-stopped
+    environment:
+      TASK_SERVICE_URL: http://task-service:8001
+      AUTOMATION_SERVICE_URL: http://automation-service:8003
+      WEB_RESEARCH_SERVICE_URL: http://web-research:8004
+      USE_NEURAL_LAYA: ${DOCKER_USE_NEURAL_LAYA:-false}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      ONLINE_LLM_PROVIDER: ${ONLINE_LLM_PROVIDER:-gemini}
+    ports:
+      - "8002:8002"
+    depends_on:
+      - task-service
+      - automation-service
+      - web-research
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+      args:
+        SERVICE_DIR: gateway
+        APP_MODULE: gateway.main:app
+        SERVICE_PORT: 8000
+    container_name: ai_workforce_gateway
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ai_workforce}
+      STORAGE_DIR: /app/storage
+      TASK_SERVICE_URL: http://task-service:8001
+      ROUTER_SERVICE_URL: http://decision-router:8002
+      AUTOMATION_SERVICE_URL: http://automation-service:8003
+      WEB_RESEARCH_SERVICE_URL: http://web-research:8004
+    ports:
+      - "8000:8000"
+    volumes:
+      - file_storage:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      task-service:
+        condition: service_started
+      decision-router:
+        condition: service_started
+      automation-service:
+        condition: service_started
+      web-research:
+        condition: service_started
+
 volumes:
   postgres_data:
+    driver: local
+  file_storage:
     driver: local
   rabbitmq_data:
     driver: local

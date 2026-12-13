@@ -509,5 +509,75 @@
     "text": "Hello from Phone",
     "device": "android_phone",
     "created_at": "2026-10-01T20:48:44.353533+00:00"
+  },
+  {
+    "id": "msg_c2d32243",
+    "role": "user",
+    "text": "hi",
+    "device": "unknown",
+    "created_at": "2026-10-01T20:57:45.720978+00:00"
+  },
+  {
+    "id": "msg_ead0a246",
+    "role": "assistant",
+    "text": "Hello! I am Jarvis, your personal AI assistant. How can I help you today? You can ask me to organize files, check system status, launch apps, set reminders, or research topics.",
+    "device": "assistant",
+    "created_at": "2026-10-01T20:57:46.635779+00:00"
+  },
+  {
+    "id": "msg_3516beb9",
+    "role": "user",
+    "text": "show pdf in downloads",
+    "device": "unknown",
+    "created_at": "2026-10-01T20:58:00.154526+00:00"
+  },
+  {
+    "id": "msg_7f81afe8",
+    "role": "assistant",
+    "text": "Found **6** matching files in **C:\\Users\\Saifu\\Downloads**:\n\n\u2022 [Improve_Retake Info - Sheet1.pdf](file:///C:/Users/Saifu/Downloads/Documents/Improve_Retake Info - Sheet1.pdf) \u2014 48.5 KB\n\u2022 [Saifur Resume (2).pdf](file:///C:/Users/Saifu/Downloads/Documents/Saifur Resume (2).pdf) \u2014 128.8 KB\n\u2022 [Saifur Resume.pdf](file:///C:/Users/Saifu/Downloads/Documents/Saifur Resume.pdf) \u2014 129.7 KB\n\u2022 [Saifur_AI_Resume.pdf](file:///C:/Users/Saifu/Downloads/Documents/Saifur_AI_Resume.pdf) \u2014 129.3 KB\n\u2022 [Saifur_Soft_Resume.pdf](file:///C:/Users/Saifu/Downloads/Documents/Saifur_Soft_Resume.pdf) \u2014 127.9 KB\n\u2022 [TASFIA_HOSSAIN_NOURIN_FlowCV_Resume_2026-09-19 (3).pdf](file:///C:/Users/Saifu/Downloads/Documents/TASFIA_HOSSAIN_NOURIN_FlowCV_Resume_2026-09-19 (3).pdf) \u2014 113.3 KB",
+    "device": "assistant",
+    "created_at": "2026-10-01T20:58:07.262525+00:00"
+  },
+  {
+    "id": "msg_d1940021",
+    "role": "user",
+    "text": "is there any file that related with retake?",
+    "device": "unknown",
+    "created_at": "2026-10-01T20:58:51.057124+00:00"
+  },
+  {
+    "id": "msg_1e357406",
+    "role": "assistant",
+    "text": "Found 0 file(s) matching `*related with retake*.any` in `C:\\Users\\Saifu\\Downloads`:\n\n*No files found matching '*related with retake*.any' in `C:\\Users\\Saifu\\Downloads`.*",
+    "device": "assistant",
+    "created_at": "2026-10-01T20:59:02.619968+00:00"
+  },
+  {
+    "id": "msg_1c7f3593",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-13T15:34:36.122100+00:00"
+  },
+  {
+    "id": "msg_1dbb8867",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-13T15:34:36.540129+00:00"
+  },
+  {
+    "id": "msg_0d699a86",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-13T15:35:07.381771+00:00"
+  },
+  {
+    "id": "msg_f21d11d7",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-13T15:35:07.593681+00:00"
   }
 ]

@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from contracts.router.models import IntentType, RouteDecision, RouteRequest
 from decision_router.classifiers.base import BaseClassifier
 
