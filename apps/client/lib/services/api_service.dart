@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
+import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/route_result.dart';
 import 'package:personal_ai_assistant_apps/models/sync_event.dart';
@@ -14,6 +15,8 @@ class ApiService {
 
   bool isPaired = false;
   String? authToken;
+  int lastLatencyMs = 0;
+  final List<double> latencyHistory = [];
 
   static final List<String> candidateGatewayUrls = [
     'http://192.168.1.102:8000',
@@ -276,13 +279,155 @@ class ApiService {
   }
 
   Future<bool> _probeUrl(String url) async {
+    final sw = Stopwatch()..start();
     try {
       final uri = Uri.parse(url);
       final request = await _client.getUrl(uri).timeout(const Duration(milliseconds: 900));
       final response = await request.close().timeout(const Duration(milliseconds: 900));
-      return response.statusCode >= 200 && response.statusCode < 300;
+      sw.stop();
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        _recordLatency(sw.elapsedMilliseconds);
+        return true;
+      }
+      return false;
     } catch (_) {
       return false;
+    }
+  }
+
+  void _recordLatency(int ms) {
+    lastLatencyMs = ms;
+    latencyHistory.add(ms.toDouble());
+    if (latencyHistory.length > 18) {
+      latencyHistory.removeAt(0);
+    }
+  }
+
+  /// Creates a scheduled reminder directly via Gateway -> Automation Service
+  Future<ReminderItem?> createReminder({
+    required String title,
+    String? description,
+    required DateTime triggerAt,
+    String targetDevice = 'any',
+  }) async {
+    final body = {
+      'title': title,
+      'description': description,
+      'trigger_at': triggerAt.toUtc().toIso8601String(),
+      'target_device': targetDevice,
+    };
+    try {
+      final data = await _httpPost('$gatewayBaseUrl/api/v1/reminders', body);
+      return ReminderItem.fromJson(data);
+    } catch (_) {
+      try {
+        final data = await _httpPost('$automationServiceBaseUrl/api/v1/reminders', body);
+        return ReminderItem.fromJson(data);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  /// Fetches contextual memories stored in Postgres / pgvector
+  Future<List<MemoryEntryItem>> getMemories({String? category}) async {
+    final query = (category != null && category.isNotEmpty) ? '?category=$category' : '';
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/memory$query');
+      final list = (data as List<dynamic>?) ?? [];
+      return list.map((e) => MemoryEntryItem.fromJson(e as Map<String, dynamic>)).toList();
+    } catch (_) {
+      try {
+        final data = await _httpGet('$automationServiceBaseUrl/api/v1/memory$query');
+        final list = (data as List<dynamic>?) ?? [];
+        return list.map((e) => MemoryEntryItem.fromJson(e as Map<String, dynamic>)).toList();
+      } catch (_) {
+        return [];
+      }
+    }
+  }
+
+  /// Stores a new memory fact, note, or preference
+  Future<MemoryEntryItem?> storeMemory({
+    required String content,
+    String category = 'note',
+    Map<String, dynamic> metadata = const {},
+  }) async {
+    final body = {'content': content, 'category': category, 'metadata': metadata};
+    try {
+      final data = await _httpPost('$gatewayBaseUrl/api/v1/memory', body);
+      return MemoryEntryItem.fromJson(data);
+    } catch (_) {
+      try {
+        final data = await _httpPost('$automationServiceBaseUrl/api/v1/memory', body);
+        return MemoryEntryItem.fromJson(data);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  /// Searches contextual memories semantically via pgvector / token overlap
+  Future<List<MemoryEntryItem>> searchMemories({
+    required String query,
+    String? category,
+    int limit = 10,
+    double minSimilarity = 0.1,
+  }) async {
+    final body = {
+      'query': query,
+      if (category != null && category.isNotEmpty) 'category': category,
+      'limit': limit,
+      'min_similarity': minSimilarity,
+    };
+    try {
+      final data = await _httpPost('$gatewayBaseUrl/api/v1/memory/search', body);
+      final list = (data['results'] as List<dynamic>?) ?? [];
+      return list.map((e) => MemoryEntryItem.fromJson(e as Map<String, dynamic>)).toList();
+    } catch (_) {
+      try {
+        final data = await _httpPost('$automationServiceBaseUrl/api/v1/memory/search', body);
+        final list = (data['results'] as List<dynamic>?) ?? [];
+        return list.map((e) => MemoryEntryItem.fromJson(e as Map<String, dynamic>)).toList();
+      } catch (_) {
+        return [];
+      }
+    }
+  }
+
+  /// Fetches aggregated microservices cluster health
+  Future<Map<String, dynamic>?> getClusterHealth() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/health/cluster');
+      return data as Map<String, dynamic>?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Fetches recent gateway security audit logs
+  Future<List<Map<String, dynamic>>> getAuditLogs({int limit = 25}) async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/audit/logs?limit=$limit');
+      final list = (data as List<dynamic>?) ?? [];
+      return list.cast<Map<String, dynamic>>();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Performs SSRF-safe web research directly via Gateway
+  Future<Map<String, dynamic>?> performResearch({
+    required String query,
+    int maxSources = 3,
+  }) async {
+    try {
+      return await _httpPost(
+        '$gatewayBaseUrl/api/v1/research/search',
+        {'query': query, 'max_sources': maxSources},
+      );
+    } catch (_) {
+      return null;
     }
   }
 

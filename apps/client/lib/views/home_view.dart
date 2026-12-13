@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
+import 'package:personal_ai_assistant_apps/models/memory.dart';
+import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
-import 'package:personal_ai_assistant_apps/widgets/approval_card.dart';
+import 'package:personal_ai_assistant_apps/views/workspace_views.dart';
+import 'package:personal_ai_assistant_apps/widgets/ai_orb.dart';
+import 'package:personal_ai_assistant_apps/widgets/app_sidebar.dart';
 import 'package:personal_ai_assistant_apps/widgets/command_input.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
-import 'package:personal_ai_assistant_apps/widgets/task_card.dart';
+import 'package:personal_ai_assistant_apps/widgets/right_context_panel.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
@@ -19,32 +23,59 @@ class HomeView extends StatefulWidget {
 class _HomeViewState extends State<HomeView> {
   List<TaskItem> _tasks = [];
   List<ApprovalItem> _pendingApprovals = [];
+  List<ReminderItem> _reminders = [];
+  List<MemoryEntryItem> _memories = [];
+  List<Map<String, dynamic>> _pairedDevices = [];
+  List<Map<String, dynamic>> _auditLogs = [];
+  Map<String, dynamic>? _clusterHealth;
+
   final List<Map<String, String>> _messages = [
     {
       'role': 'assistant',
-      'text': 'Hello! I am your AI assistant. You can give me file management commands, search instructions, or ask questions.',
+      'text': 'Hello! I am Jarvis, your personal AI assistant. Give me file commands, ask questions, or check system telemetry.',
     }
   ];
+
+  final ScrollController _chatScrollController = ScrollController();
 
   bool _isLoading = false;
   bool _isResolvingApproval = false;
   bool _isBackendOnline = false;
   bool _isRefreshing = false;
-  Timer? _pollingTimer;
+  bool _isQuietMode = false;
+  bool _isSleepMode = false;
 
-  int _selectedMobileTab = 0;
+  int _selectedTab = 0;
+
+  double? _cpuPercent;
+  double? _ramPercent;
+  double? _ramTotalGb;
+  int? _batteryPercent;
+  final List<double> _cpuHistory = [];
+
+  Timer? _pollingTimer;
+  Timer? _clockTimer;
+  DateTime _now = DateTime.now();
 
   @override
   void initState() {
     super.initState();
     _refreshData();
-    // Poll every 4 seconds with concurrency guard to avoid network congestion
-    _pollingTimer = Timer.periodic(const Duration(seconds: 4), (_) => _refreshData(silent: true));
+    _pollingTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_isSleepMode) {
+        _refreshData(silent: true);
+      }
+    });
+    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
   }
 
   @override
   void dispose() {
     _pollingTimer?.cancel();
+    _clockTimer?.cancel();
+    _chatScrollController.dispose();
     super.dispose();
   }
 
@@ -57,8 +88,52 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  void _extractTelemetryFromTasks(List<TaskItem> tasks) {
+    for (final t in tasks) {
+      if (!t.isCompleted) continue;
+
+      if (t.resultData != null && t.resultData!['type'] == 'system_telemetry') {
+        final cpu = (t.resultData!['cpu_percent'] as num?)?.toDouble();
+        final ram = (t.resultData!['memory_used_percent'] as num?)?.toDouble();
+        final ramGb = (t.resultData!['memory_total_gb'] as num?)?.toDouble();
+        final bat = (t.resultData!['battery_percent'] as num?)?.toInt();
+        if (cpu != null) {
+          _cpuPercent = cpu;
+          if (_cpuHistory.isEmpty || _cpuHistory.last != cpu) {
+            _cpuHistory.add(cpu);
+            if (_cpuHistory.length > 18) _cpuHistory.removeAt(0);
+          }
+        }
+        if (ram != null) _ramPercent = ram;
+        if (ramGb != null) _ramTotalGb = ramGb;
+        if (bat != null) _batteryPercent = bat;
+        return;
+      }
+
+      final summary = t.resultSummary ?? '';
+      if (summary.startsWith('System Telemetry:')) {
+        final cpuM = RegExp(r'CPU:\s*([\d.]+)%').firstMatch(summary);
+        final ramM = RegExp(r'RAM:\s*([\d.]+)%').firstMatch(summary);
+        final batM = RegExp(r'Battery:\s*(\d+)%').firstMatch(summary);
+        final cpuVal = double.tryParse(cpuM?.group(1) ?? '');
+        final ramVal = double.tryParse(ramM?.group(1) ?? '');
+        final batVal = int.tryParse(batM?.group(1) ?? '');
+        if (cpuVal != null) {
+          _cpuPercent = cpuVal;
+          if (_cpuHistory.isEmpty || _cpuHistory.last != cpuVal) {
+            _cpuHistory.add(cpuVal);
+            if (_cpuHistory.length > 18) _cpuHistory.removeAt(0);
+          }
+        }
+        if (ramVal != null) _ramPercent = ramVal;
+        if (batVal != null) _batteryPercent = batVal;
+        return;
+      }
+    }
+  }
+
   Future<void> _refreshData({bool silent = false}) async {
-    if (_isRefreshing) return; // Prevent overlapping HTTP calls on mobile
+    if (_isRefreshing) return;
     _isRefreshing = true;
 
     try {
@@ -66,20 +141,43 @@ class _HomeViewState extends State<HomeView> {
       if (!mounted) return;
 
       if (online) {
-        final tasks = await apiService.getTasks();
-        final approvals = await apiService.getPendingApprovals();
-        final sharedChats = await apiService.getChatHistory();
+        final results = await Future.wait([
+          apiService.getTasks(),
+          apiService.getPendingApprovals(),
+          apiService.getChatHistory(),
+          apiService.getReminders(),
+          apiService.getMemories(),
+          apiService.getPairedDevices(),
+          apiService.getClusterHealth(),
+          apiService.getAuditLogs(limit: 15),
+        ]);
 
         if (!mounted) return;
+        final tasks = results[0] as List<TaskItem>;
+        final approvals = results[1] as List<ApprovalItem>;
+        final sharedChats = results[2] as List<Map<String, String>>;
+        final reminders = results[3] as List<ReminderItem>;
+        final memories = results[4] as List<MemoryEntryItem>;
+        final devices = results[5] as List<Map<String, dynamic>>;
+        final cluster = results[6] as Map<String, dynamic>?;
+        final audits = results[7] as List<Map<String, dynamic>>;
+
         setState(() {
           _isBackendOnline = true;
           _tasks = tasks;
           _pendingApprovals = approvals;
+          _reminders = reminders;
+          _memories = memories;
+          _pairedDevices = devices;
+          _clusterHealth = cluster;
+          _auditLogs = audits;
+
+          _extractTelemetryFromTasks(tasks);
+
           if (sharedChats.isNotEmpty) {
             _messages.clear();
             _messages.addAll(sharedChats);
           }
-          // Update any messages displaying placeholder Task ID with completed file results
           for (final task in tasks) {
             if (task.status.toLowerCase() == 'completed' &&
                 task.resultSummary != null &&
@@ -95,22 +193,26 @@ class _HomeViewState extends State<HomeView> {
         });
       } else {
         if (!mounted) return;
-        setState(() {
-          _isBackendOnline = false;
-        });
+        setState(() => _isBackendOnline = false);
       }
     } catch (_) {
-      // Gracefully handle network blips
+      // Gracefully handle transient network failures
     } finally {
       _isRefreshing = false;
     }
   }
 
-  Future<void> _handleCommand(String prompt) async {
+  Future<void> _handleCommand(String prompt, {bool switchToChat = true}) async {
     setState(() {
       _isLoading = true;
+      if (_isSleepMode) _isSleepMode = false;
+      if (switchToChat && _selectedTab == 0) {
+        _selectedTab = 1;
+      }
       _messages.add({'role': 'user', 'text': prompt});
     });
+
+    _scrollChatToBottom();
 
     try {
       final result = await apiService.dispatchPrompt(prompt);
@@ -124,25 +226,32 @@ class _HomeViewState extends State<HomeView> {
           : result.message;
 
       setState(() {
-        _messages.add({
-          'role': 'assistant',
-          'text': messageText,
-        });
+        _messages.add({'role': 'assistant', 'text': messageText});
       });
+      _scrollChatToBottom();
       await _refreshData();
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _messages.add({
-          'role': 'assistant',
-          'text': 'Error connecting to backend: $e',
-        });
+        _messages.add({'role': 'assistant', 'text': 'Error connecting to backend: $e'});
       });
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  void _scrollChatToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_chatScrollController.hasClients) {
+        _chatScrollController.animateTo(
+          _chatScrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   Future<void> _handleResolveApproval(ApprovalItem approval, bool approved) async {
@@ -159,264 +268,654 @@ class _HomeViewState extends State<HomeView> {
         duration: const Duration(seconds: 2),
       ),
     );
-
     await _refreshData();
+  }
+
+  Future<void> _handleDismissReminder(String reminderId) async {
+    await apiService.dismissReminder(reminderId);
+    await _refreshData();
+  }
+
+  void _openNewReminderDialog() {
+    final titleController = TextEditingController();
+    int delayMinutes = 15;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1F30),
+          title: const Text('Schedule Reminder', style: TextStyle(color: Colors.white)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleController,
+                style: const TextStyle(color: Colors.white),
+                decoration: const InputDecoration(
+                  labelText: 'Reminder title',
+                  hintText: 'e.g. Backup project files',
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Text('Trigger in:', style: TextStyle(color: Colors.white70)),
+                  const Spacer(),
+                  DropdownButton<int>(
+                    value: delayMinutes,
+                    dropdownColor: const Color(0xFF22283D),
+                    style: const TextStyle(color: Colors.white),
+                    items: const [
+                      DropdownMenuItem(value: 1, child: Text('1 min')),
+                      DropdownMenuItem(value: 5, child: Text('5 mins')),
+                      DropdownMenuItem(value: 15, child: Text('15 mins')),
+                      DropdownMenuItem(value: 30, child: Text('30 mins')),
+                      DropdownMenuItem(value: 60, child: Text('1 hour')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setModalState(() => delayMinutes = v);
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                final title = titleController.text.trim();
+                if (title.isEmpty) return;
+                Navigator.pop(ctx);
+                await apiService.createReminder(
+                  title: title,
+                  triggerAt: DateTime.now().toUtc().add(Duration(minutes: delayMinutes)),
+                );
+                await _refreshData();
+              },
+              child: const Text('Schedule'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openResearchDialog() {
+    final queryController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1F30),
+        title: const Text('SSRF-Safe Web Research', style: TextStyle(color: Colors.white)),
+        content: TextField(
+          controller: queryController,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            hintText: 'Enter topic to research online...',
+          ),
+          onSubmitted: (val) {
+            if (val.trim().isNotEmpty) {
+              Navigator.pop(ctx);
+              _handleCommand('Search the web for ${val.trim()}');
+            }
+          },
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final q = queryController.text.trim();
+              if (q.isEmpty) return;
+              Navigator.pop(ctx);
+              _handleCommand('Search the web for $q');
+            },
+            child: const Text('Research'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _greetingText() {
+    final hour = _now.hour;
+    if (hour < 12) return 'Good morning.\nWhat should we tackle today?';
+    if (hour < 17) return 'Good afternoon.\nWhat should we tackle today?';
+    return 'Good evening.\nWhat should we tackle today?';
+  }
+
+  String _formattedClock() {
+    final h12 = _now.hour % 12 == 0 ? 12 : _now.hour % 12;
+    final min = _now.minute.toString().padLeft(2, '0');
+    final ampm = _now.hour >= 12 ? 'PM' : 'AM';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '$h12:$min $ampm • ${months[_now.month - 1]} ${_now.day}';
+  }
+
+  String _tabTitle() {
+    switch (_selectedTab) {
+      case 0:
+        return 'Jarvis AI — Desktop Companion';
+      case 1:
+        return 'Chat & Interactive Actions';
+      case 2:
+        return 'Workspaces, Tasks & Reminders';
+      case 3:
+        return 'Memory & Knowledge (pgvector)';
+      case 4:
+        return 'System Integration & Telemetry';
+      case 5:
+        return 'Market & Quick Tools';
+      case 6:
+        return 'Settings';
+      default:
+        return 'Jarvis AI';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth > 750;
+        final isWideDesktop = constraints.maxWidth >= 1080;
+        final isMedium = constraints.maxWidth >= 750;
+
         return Scaffold(
-          backgroundColor: const Color(0xFF0F121A),
-          appBar: AppBar(
-            backgroundColor: const Color(0xFF161B26),
-            elevation: 0,
-            title: Row(
-              children: [
-                const Icon(Icons.bolt, color: Colors.cyanAccent),
-                const SizedBox(width: 8),
-                const Text(
-                  'Jarvis Assistant',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.sync, color: Colors.cyanAccent, size: 20),
-                  tooltip: 'Connect & Pair Device',
-                  onPressed: _showSyncDialog,
-                ),
-                const SizedBox(width: 4),
-                InkWell(
-                  onTap: _showSyncDialog,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _isBackendOnline ? Colors.teal.withValues(alpha: 0.2) : Colors.red.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: _isBackendOnline ? Colors.tealAccent : Colors.redAccent,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          _isBackendOnline
-                              ? (apiService.isPaired ? 'SYNCED' : 'ONLINE')
-                              : 'CONNECT',
-                          style: TextStyle(
-                            color: _isBackendOnline ? Colors.tealAccent : Colors.redAccent,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
+          backgroundColor: const Color(0xFF0E111A),
+          drawer: isMedium
+              ? null
+              : Drawer(
+                  backgroundColor: const Color(0xFF141825),
+                  child: SafeArea(
+                    child: AppSidebar(
+                      selectedIndex: _selectedTab,
+                      onSelectTab: (idx) {
+                        setState(() => _selectedTab = idx);
+                        Navigator.pop(context);
+                      },
+                      isBackendOnline: _isBackendOnline,
+                      isPaired: apiService.isPaired,
+                      isQuietMode: _isQuietMode,
+                      isSleepMode: _isSleepMode,
+                      onToggleQuiet: () => setState(() => _isQuietMode = !_isQuietMode),
+                      onToggleSleep: () => setState(() => _isSleepMode = !_isSleepMode),
+                      onOpenSync: _showSyncDialog,
+                      pendingApprovalsCount: _pendingApprovals.length,
+                      activeTasksCount: _tasks.where((t) => t.isRunning || t.isPending).length,
                     ),
                   ),
                 ),
-              ],
-            ),
+          appBar: isMedium
+              ? null
+              : AppBar(
+                  backgroundColor: const Color(0xFF141825),
+                  title: Text(_tabTitle(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                  actions: [
+                    _StatusBadgePill(
+                      dotColor: _isBackendOnline ? Colors.greenAccent : Colors.redAccent,
+                      label: _isBackendOnline ? (apiService.isPaired ? 'Synced' : 'Online') : 'Offline',
+                      onTap: _showSyncDialog,
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                ),
+          body: Row(
+            children: [
+              if (isMedium)
+                AppSidebar(
+                  selectedIndex: _selectedTab,
+                  onSelectTab: (idx) => setState(() => _selectedTab = idx),
+                  isBackendOnline: _isBackendOnline,
+                  isPaired: apiService.isPaired,
+                  isQuietMode: _isQuietMode,
+                  isSleepMode: _isSleepMode,
+                  onToggleQuiet: () => setState(() => _isQuietMode = !_isQuietMode),
+                  onToggleSleep: () => setState(() => _isSleepMode = !_isSleepMode),
+                  onOpenSync: _showSyncDialog,
+                  pendingApprovalsCount: _pendingApprovals.length,
+                  activeTasksCount: _tasks.where((t) => t.isRunning || t.isPending).length,
+                ),
+
+              // Main Center Workspace
+              Expanded(
+                child: Column(
+                  children: [
+                    if (isMedium) _buildDesktopTopBar(),
+                    if (_pendingApprovals.isNotEmpty && _selectedTab != 2) _buildApprovalBanner(),
+                    Expanded(child: _buildActiveCenterView()),
+                  ],
+                ),
+              ),
+
+              if (isWideDesktop)
+                RightContextPanel(
+                  tasks: _tasks,
+                  reminders: _reminders,
+                  memories: _memories,
+                  messages: _messages,
+                  cpuPercent: _cpuPercent,
+                  ramPercent: _ramPercent,
+                  batteryPercent: _batteryPercent,
+                  latencyMs: apiService.lastLatencyMs,
+                  cpuHistory: _cpuHistory,
+                  latencyHistory: apiService.latencyHistory,
+                  onDispatchCommand: (cmd) => _handleCommand(cmd),
+                  onSelectTab: (idx) => setState(() => _selectedTab = idx),
+                  onOpenSync: _showSyncDialog,
+                  onOpenResearchModal: _openResearchDialog,
+                  onOpenReminderModal: _openNewReminderDialog,
+                ),
+            ],
           ),
-          body: isDesktop ? _buildDesktopLayout() : _buildMobileLayout(),
-          bottomNavigationBar: isDesktop ? null : _buildMobileBottomNav(),
+          bottomNavigationBar: isMedium
+              ? null
+              : NavigationBar(
+                  backgroundColor: const Color(0xFF141825),
+                  selectedIndex: _selectedTab < 4 ? _selectedTab : 0,
+                  onDestinationSelected: (idx) => setState(() => _selectedTab = idx),
+                  destinations: [
+                    const NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
+                    const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
+                    NavigationDestination(
+                      icon: Badge(
+                        isLabelVisible: _pendingApprovals.isNotEmpty,
+                        label: Text('${_pendingApprovals.length}'),
+                        child: const Icon(Icons.folder_copy_outlined),
+                      ),
+                      label: 'Tasks',
+                    ),
+                    const NavigationDestination(icon: Icon(Icons.psychology_outlined), label: 'Memory'),
+                  ],
+                ),
         );
       },
     );
   }
 
-  // Desktop Split Layout (Wide Screen)
-  Widget _buildDesktopLayout() {
-    return Row(
-      children: [
-        // Left Column: Command & Chat stream
-        Expanded(
-          flex: 6,
-          child: Column(
-            children: [
-              Expanded(child: _buildChatList()),
-              CommandInput(onSubmitted: _handleCommand, isLoading: _isLoading),
-            ],
+  Widget _buildDesktopTopBar() {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF121623),
+        border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _tabTitle(),
+              style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-        ),
-        // Vertical Divider
-        Container(width: 1, color: Colors.white.withValues(alpha: 0.08)),
-        // Right Column: Approvals & Task timeline
-        Expanded(
-          flex: 4,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (_pendingApprovals.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: Text(
-                    'PENDING APPROVALS (${_pendingApprovals.length})',
-                    style: const TextStyle(
-                      color: Colors.amber,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
-                ),
-                ..._pendingApprovals.map((appr) => ApprovalCard(
-                      approval: appr,
-                      isResolving: _isResolvingApproval,
-                      onResolve: (approved) => _handleResolveApproval(appr, approved),
-                    )),
-                const Divider(color: Colors.white12),
-              ],
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: Text(
-                  'ACTIVE TASKS (${_tasks.length})',
-                  style: TextStyle(
-                    color: Colors.grey.shade400,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.1,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: _tasks.isEmpty
-                    ? Center(
-                        child: Text(
-                          'No tasks enqueued yet.',
-                          style: TextStyle(color: Colors.grey.shade600),
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: _tasks.length,
-                        itemBuilder: (context, index) => TaskCard(task: _tasks[index]),
-                      ),
-              ),
-            ],
+          _StatusBadgePill(
+            dotColor: _isBackendOnline ? const Color(0xFF34D399) : Colors.redAccent,
+            label: _isBackendOnline ? (apiService.isPaired ? 'Synced' : 'Online') : 'Offline',
+            onTap: _showSyncDialog,
           ),
-        ),
-      ],
+          const SizedBox(width: 8),
+          _StatusBadgePill(
+            icon: Icons.hub_outlined,
+            dotColor: const Color(0xFFC084FC),
+            label: 'Router: Laya + Gemini',
+            onTap: () => setState(() => _selectedTab = 4),
+          ),
+          const SizedBox(width: 8),
+          _StatusBadgePill(
+            icon: _isSleepMode ? Icons.bedtime_outlined : Icons.graphic_eq_rounded,
+            dotColor: _isSleepMode ? Colors.grey : const Color(0xFF22D3EE),
+            label: _isSleepMode ? 'Sleep Mode' : (_isLoading ? 'Thinking...' : 'Ready'),
+            onTap: () => setState(() => _isSleepMode = !_isSleepMode),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1F30),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Text(
+              _formattedClock(),
+              style: TextStyle(color: Colors.grey.shade300, fontSize: 11.5),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  // Mobile Companion Layout (Phone Screen)
-  Widget _buildMobileLayout() {
-    if (_selectedMobileTab == 0) {
-      // Assistant / Command view
-      return Column(
-        children: [
-          if (_pendingApprovals.isNotEmpty)
-            InkWell(
-              onTap: () => setState(() => _selectedMobileTab = 2),
-              child: Container(
-                margin: const EdgeInsets.all(8),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.shield_outlined, color: Colors.amber, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${_pendingApprovals.length} action(s) require your approval!',
-                        style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                    ),
-                    const Icon(Icons.arrow_forward_ios, color: Colors.amber, size: 14),
-                  ],
-                ),
+  Widget _buildApprovalBanner() {
+    return InkWell(
+      onTap: () => setState(() => _selectedTab = 2),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        color: Colors.amber.withValues(alpha: 0.14),
+        child: Row(
+          children: [
+            const Icon(Icons.shield_outlined, color: Colors.amberAccent, size: 17),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${_pendingApprovals.length} pending action approval(s) waiting for your authorization.',
+                style: const TextStyle(color: Colors.amberAccent, fontSize: 12.5, fontWeight: FontWeight.w500),
               ),
             ),
-          Expanded(child: _buildChatList()),
-          CommandInput(onSubmitted: _handleCommand, isLoading: _isLoading),
-        ],
-      );
-    } else if (_selectedMobileTab == 1) {
-      // Tasks list
-      return _tasks.isEmpty
-          ? Center(child: Text('No active tasks.', style: TextStyle(color: Colors.grey.shade500)))
-          : ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: _tasks.length,
-              itemBuilder: (context, index) => TaskCard(task: _tasks[index]),
-            );
-    } else {
-      // Approvals view (Android Companion Core Focus)
-      return _pendingApprovals.isEmpty
-          ? Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.check_circle_outline, color: Colors.tealAccent, size: 48),
-                  const SizedBox(height: 12),
-                  const Text('No pending approvals', style: TextStyle(color: Colors.white, fontSize: 16)),
-                  const SizedBox(height: 4),
-                  Text('All agent actions are up to date.', style: TextStyle(color: Colors.grey.shade500)),
-                ],
-              ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: _pendingApprovals.length,
-              itemBuilder: (context, index) => ApprovalCard(
-                approval: _pendingApprovals[index],
-                isResolving: _isResolvingApproval,
-                onResolve: (approved) => _handleResolveApproval(_pendingApprovals[index], approved),
-              ),
-            );
+            const Text('Review →', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 12)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveCenterView() {
+    switch (_selectedTab) {
+      case 0:
+        return _buildHomeOrbHub();
+      case 1:
+        return _buildChatView();
+      case 2:
+        return WorkspacesTasksView(
+          tasks: _tasks,
+          pendingApprovals: _pendingApprovals,
+          reminders: _reminders,
+          isResolvingApproval: _isResolvingApproval,
+          onResolveApproval: _handleResolveApproval,
+          onDismissReminder: _handleDismissReminder,
+          onOpenNewReminder: _openNewReminderDialog,
+          onDispatchCommand: (cmd) => _handleCommand(cmd),
+        );
+      case 3:
+        return MemoryKnowledgeView(
+          memories: _memories,
+          onRefreshMemories: () => _refreshData(),
+        );
+      case 4:
+        return SystemIntegrationView(
+          clusterHealth: _clusterHealth,
+          pairedDevices: _pairedDevices,
+          auditLogs: _auditLogs,
+          cpuPercent: _cpuPercent,
+          ramPercent: _ramPercent,
+          ramTotalGb: _ramTotalGb,
+          batteryPercent: _batteryPercent,
+          onRefreshCluster: () => _refreshData(),
+          onOpenSync: _showSyncDialog,
+          onDispatchCommand: (cmd) => _handleCommand(cmd),
+        );
+      case 5:
+        return MarketToolsView(
+          onDispatchCommand: (cmd) => _handleCommand(cmd),
+          onOpenResearchModal: _openResearchDialog,
+          onOpenReminderModal: _openNewReminderDialog,
+        );
+      case 6:
+        return SettingsView(
+          isQuietMode: _isQuietMode,
+          isSleepMode: _isSleepMode,
+          onToggleQuiet: () => setState(() => _isQuietMode = !_isQuietMode),
+          onToggleSleep: () => setState(() => _isSleepMode = !_isSleepMode),
+          onRefreshAll: () => _refreshData(),
+        );
+      default:
+        return _buildHomeOrbHub();
     }
   }
 
-  Widget _buildChatList() {
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _messages.length,
-      itemBuilder: (context, index) {
-        final msg = _messages[index];
-        return DynamicChatBubble(message: msg);
-      },
+  Widget _buildHomeOrbHub() {
+    final orbStatus = _isSleepMode
+        ? 'JARVIS • SLEEPING'
+        : (_isLoading ? 'JARVIS • THINKING...' : 'JARVIS • READY');
+
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0, -0.15),
+          radius: 1.0,
+          colors: [
+            Color(0xFF1A1D35),
+            Color(0xFF0E111A),
+          ],
+        ),
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const SizedBox(height: 10),
+                  Text(
+                    _greetingText(),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 28,
+                      fontWeight: FontWeight.w700,
+                      height: 1.25,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _isSleepMode
+                        ? 'Sleep mode active • Tap the orb or send a command to resume'
+                        : 'Zero-token local file routing • PostgreSQL + pgvector memory',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey.shade400, fontSize: 13),
+                  ),
+                  const SizedBox(height: 14),
+                  AiOrbWidget(
+                    isThinking: _isLoading,
+                    isSleeping: _isSleepMode,
+                    isQuiet: _isQuietMode,
+                    isOnline: _isBackendOnline,
+                    size: 185,
+                    onTap: () {
+                      if (_isSleepMode) {
+                        setState(() => _isSleepMode = false);
+                      } else {
+                        setState(() => _selectedTab = 1);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    orbStatus,
+                    style: TextStyle(
+                      color: Colors.grey.shade400,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.8,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+
+                  // Reference Quick Action Pills
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      _HomePillChip(
+                        icon: Icons.bolt_rounded,
+                        iconColor: const Color(0xFFFBBF24),
+                        label: 'CPU & Performance Check',
+                        onTap: () => _handleCommand('Show system telemetry'),
+                      ),
+                      _HomePillChip(
+                        icon: Icons.picture_as_pdf_outlined,
+                        iconColor: const Color(0xFF22D3EE),
+                        label: 'Find PDFs in Downloads',
+                        onTap: () => _handleCommand('Find all PDF files in Downloads'),
+                      ),
+                      _HomePillChip(
+                        icon: Icons.cleaning_services_outlined,
+                        iconColor: const Color(0xFFC084FC),
+                        label: 'Preview Organize Downloads',
+                        onTap: () => _handleCommand('Preview organizing Downloads'),
+                      ),
+                      _HomePillChip(
+                        icon: Icons.calendar_today_outlined,
+                        iconColor: const Color(0xFFEC4899),
+                        label: 'Review Reminders',
+                        onTap: () => setState(() => _selectedTab = 2),
+                      ),
+                      _HomePillChip(
+                        icon: Icons.public_rounded,
+                        iconColor: const Color(0xFF60A5FA),
+                        label: 'Web Research',
+                        onTap: _openResearchDialog,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          CommandInput(
+            onSubmitted: (cmd) => _handleCommand(cmd, switchToChat: true),
+            isLoading: _isLoading,
+            showQuickChips: false,
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildMobileBottomNav() {
-    return NavigationBar(
-      backgroundColor: const Color(0xFF161B26),
-      selectedIndex: _selectedMobileTab,
-      onDestinationSelected: (index) => setState(() => _selectedMobileTab = index),
-      destinations: [
-        const NavigationDestination(
-          icon: Icon(Icons.chat_bubble_outline),
-          selectedIcon: Icon(Icons.chat_bubble, color: Colors.cyanAccent),
-          label: 'Assistant',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.checklist),
-          selectedIcon: Icon(Icons.checklist, color: Colors.cyanAccent),
-          label: 'Tasks',
-        ),
-        NavigationDestination(
-          icon: Badge(
-            isLabelVisible: _pendingApprovals.isNotEmpty,
-            label: Text('${_pendingApprovals.length}'),
-            backgroundColor: Colors.amber,
-            child: const Icon(Icons.shield_outlined),
+  Widget _buildChatView() {
+    return Column(
+      children: [
+        Expanded(
+          child: ListView.builder(
+            controller: _chatScrollController,
+            padding: const EdgeInsets.all(16),
+            itemCount: _messages.length,
+            itemBuilder: (context, index) {
+              final msg = _messages[index];
+              return DynamicChatBubble(
+                message: msg,
+                onOpenFile: (path, reveal) async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  final ok = await apiService.openPath(path, reveal: reveal);
+                  if (!mounted) return;
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text(ok ? 'Launched on workstation' : 'Failed to open path: $path'),
+                      backgroundColor: ok ? Colors.teal : Colors.redAccent,
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              );
+            },
           ),
-          selectedIcon: const Icon(Icons.shield, color: Colors.amber),
-          label: 'Approvals',
+        ),
+        CommandInput(
+          onSubmitted: (cmd) => _handleCommand(cmd, switchToChat: false),
+          isLoading: _isLoading,
         ),
       ],
+    );
+  }
+}
+
+class _StatusBadgePill extends StatelessWidget {
+  final Color dotColor;
+  final IconData? icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _StatusBadgePill({
+    required this.dotColor,
+    this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1A1F30),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 13, color: dotColor),
+              const SizedBox(width: 5),
+            ] else ...[
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: TextStyle(color: Colors.grey.shade200, fontSize: 11.5, fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HomePillChip extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String label;
+  final VoidCallback onTap;
+
+  const _HomePillChip({
+    required this.icon,
+    required this.iconColor,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF191E2F),
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: iconColor),
+              const SizedBox(width: 7),
+              Text(
+                label,
+                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

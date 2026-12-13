@@ -7,6 +7,7 @@ class TaskItem {
   final String targetDevice;
   final Map<String, dynamic> payload;
   final String? resultSummary;
+  final Map<String, dynamic>? resultData;
   final String? errorMessage;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -20,6 +21,7 @@ class TaskItem {
     required this.targetDevice,
     this.payload = const {},
     this.resultSummary,
+    this.resultData,
     this.errorMessage,
     required this.createdAt,
     required this.updatedAt,
@@ -35,6 +37,7 @@ class TaskItem {
       targetDevice: json['target_device'] as String? ?? 'windows',
       payload: (json['payload'] as Map<String, dynamic>?) ?? {},
       resultSummary: json['result_summary'] as String?,
+      resultData: json['result_data'] as Map<String, dynamic>?,
       errorMessage: json['error_message'] as String?,
       createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ?? DateTime.now(),
       updatedAt: DateTime.tryParse(json['updated_at'] as String? ?? '') ?? DateTime.now(),

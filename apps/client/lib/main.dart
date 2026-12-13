@@ -12,20 +12,20 @@ class JarvisAssistantApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AI Workforce - Jarvis Assistant',
+      title: 'Jarvis AI — Desktop Companion',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       darkTheme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0F121A),
+        scaffoldBackgroundColor: const Color(0xFF0E111A),
         colorScheme: const ColorScheme.dark(
-          primary: Colors.cyanAccent,
-          secondary: Colors.tealAccent,
-          surface: Color(0xFF161B26),
+          primary: Color(0xFF8B5CF6),
+          secondary: Color(0xFF22D3EE),
+          surface: Color(0xFF161A29),
           error: Colors.redAccent,
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFF161B26),
+          backgroundColor: Color(0xFF141825),
           elevation: 0,
           centerTitle: false,
         ),

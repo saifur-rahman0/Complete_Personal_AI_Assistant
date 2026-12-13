@@ -364,6 +364,7 @@ class TaskExecutor:
             task.id,
             status=TaskStatus.COMPLETED,
             result_summary=summary,
+            result_data={"type": "system_telemetry", **snapshot.model_dump(mode="json")},
         )
 
     def _handle_app_launch(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
@@ -421,6 +422,7 @@ class TaskExecutor:
             task.id,
             status=TaskStatus.COMPLETED,
             result_summary=summary,
+            result_data={"type": "system_telemetry", **snapshot.model_dump(mode="json")},
         )
 
     def _handle_allowlisted_command(self, task: TaskResponse, payload: Dict[str, Any]) -> None:

@@ -4,6 +4,7 @@ import 'package:personal_ai_assistant_apps/main.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/device_pairing.dart';
+import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/sync_event.dart';
 import 'package:personal_ai_assistant_apps/models/system_telemetry.dart';
@@ -135,9 +136,37 @@ void main() {
     expect(batchResult.latestEventId, 'evt_000001');
   });
 
-  testWidgets('JarvisAssistantApp smoke test', (WidgetTester tester) async {
+  test('MemoryEntryItem serialization test', () {
+    final mem = MemoryEntryItem.fromJson({
+      'id': 'mem-101',
+      'content': 'Prefers dark theme, Python focus',
+      'category': 'preference',
+      'similarity': 0.92,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+    expect(mem.id, 'mem-101');
+    expect(mem.category, 'preference');
+    expect(mem.similarity, 0.92);
+  });
+
+  testWidgets('JarvisAssistantApp desktop UI smoke test', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
     await tester.pumpWidget(const JarvisAssistantApp());
-    expect(find.text('Jarvis Assistant'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Jarvis AI'), findsAtLeastNWidgets(1));
+    expect(find.text('Jarvis AI — Desktop Companion'), findsOneWidget);
+    expect(find.text('JARVIS • READY'), findsOneWidget);
+    expect(find.text('Quick Controls'), findsOneWidget);
+    expect(find.text('Current Task & Memory'), findsOneWidget);
+    expect(find.text('Recent Activity Feed'), findsOneWidget);
+
+    await tester.tap(find.text('Memory & Knowledge'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Add Memory or Preference'), findsOneWidget);
   });
 
   testWidgets('DeviceSyncDialog smoke test', (WidgetTester tester) async {

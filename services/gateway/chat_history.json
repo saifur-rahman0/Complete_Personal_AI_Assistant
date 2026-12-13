@@ -579,5 +579,19 @@
     "text": "Hello from Phone",
     "device": "android_phone",
     "created_at": "2026-12-13T15:35:07.593681+00:00"
+  },
+  {
+    "id": "msg_5e1d8fd5",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-13T18:33:05.542127+00:00"
+  },
+  {
+    "id": "msg_2dad3fb6",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-13T18:33:05.953501+00:00"
   }
 ]
