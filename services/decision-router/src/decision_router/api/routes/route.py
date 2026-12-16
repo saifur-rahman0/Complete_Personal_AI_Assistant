@@ -136,42 +136,65 @@ def _format_local_file_reply(prompt: str, files: List[Dict[str, Any]], folder: s
     return "\n".join(lines)
 
 
-def _format_conversational_response(prompt: str, history: Optional[List[Dict[str, Any]]] = None) -> str:
+def _format_conversational_response(
+    prompt: str,
+    history: Optional[List[Dict[str, Any]]] = None,
+    language_mode: str = "bangla_mixed",
+    voice_mode: bool = False,
+    emotional_intensity: float = 0.65,
+) -> str:
     lower = prompt.strip().lower()
 
     # 1. Zero-token fast-path for common greetings, identity, and appreciation
     if re.search(r"^(hi|hello|hey|greetings|howdy|good\s+(morning|afternoon|evening))\b", lower):
+        if "morning" in lower:
+            return "Good morning! Hello! I am Jarvis, glad to catch up with you. What's on your mind today?"
+        if "afternoon" in lower:
+            return "Good afternoon! Hello! I am Jarvis, ready whenever you are. How is your day going?"
+        if "evening" in lower:
+            return "Good evening! Hello! I am Jarvis. Hope your day went well—how can I help tonight?"
         return (
-            "Hello! I am Jarvis, your personal AI assistant. How can I help you today? "
-            "You can ask me to organize files, check system status, launch apps, set reminders, or research topics."
+            "Hello! I am Jarvis, your personal AI companion. It's always good to hear from you. "
+            "How can I make things easier for you today?"
         )
 
     if any(q in lower for q in ["who are you", "what can you do", "help", "capabilities", "what are you"]):
+        if voice_mode:
+            return (
+                "I'm Jarvis, your personal companion across your computer and phone. "
+                "I can chat with you naturally in English or Bangla, search and organize your files, "
+                "monitor system health, set reminders, or research things online. Just tell me what you need."
+            )
         return (
-            "I am Jarvis, your cross-device personal AI assistant. Here is what I can do:\n"
+            "I'm Jarvis, your personal AI companion across your workstation and phone. Here's how I can help:\n"
             "• File & Folder Management (organizing, searching, moving files)\n"
             "• Desktop Automation (monitoring CPU/battery, launching/closing apps)\n"
             "• Scheduled Reminders & Contextual Memory\n"
             "• SSRF-Safe Web Research\n"
-            "Try a command like 'Organize Downloads' or 'Show system telemetry'!"
+            "Try saying 'Find my PDFs in Downloads' or just talk to me naturally!"
         )
 
-    if re.search(r"\b(thank|thanks|great job|awesome|good job)\b", lower):
-        return "You're very welcome! Let me know if you need anything else."
+    if re.search(r"\b(thank|thanks|great job|awesome|good job|dhonnobad|ধন্যবাদ)\b", lower):
+        return "You're always welcome! Anytime you need a hand, I'm right here."
 
-    if "how are you" in lower:
-        return "I'm running smoothly and ready for tasks! How can I assist you on your workstation today?"
+    if "how are you" in lower or "kemon acho" in lower or "কেমন আছ" in lower:
+        return "I'm doing great, thank you for asking! Everything is running smoothly here. How are you doing today?"
 
-    # 2. Try local or cloud LLM with pruned multi-turn conversation history
-    llm_reply = llm_extractor.generate_chat_response(prompt, history=history)
+    # 2. Try local or cloud LLM with pruned multi-turn conversation history and personality tuning
+    llm_reply = llm_extractor.generate_chat_response(
+        prompt,
+        history=history,
+        language_mode=language_mode,
+        voice_mode=voice_mode,
+        emotional_intensity=emotional_intensity,
+    )
     if llm_reply:
         return llm_reply
 
     # 3. Fallback when LLM is unreachable or offline
     return (
-        f"I received your message: \"{prompt}\". "
-        "For automated actions, try giving me a command like 'Organize Downloads', 'Show system telemetry', "
-        "or 'Remind me in 10 minutes'."
+        f"I heard you say \"{prompt}\", though my cloud conversation model isn't reachable right now. "
+        "You can still ask me to organize Downloads, check system telemetry, or set a reminder."
     )
 
 
@@ -378,7 +401,13 @@ def dispatch_prompt(req: RouteRequest) -> DispatchResponse:
             )
 
     if decision.intent == IntentType.GENERAL_QUERY:
-        conversational_reply = _format_conversational_response(req.prompt, history=req.history)
+        conversational_reply = _format_conversational_response(
+            req.prompt,
+            history=req.history,
+            language_mode=req.language_mode,
+            voice_mode=req.voice_mode,
+            emotional_intensity=req.emotional_intensity,
+        )
         return DispatchResponse(
             decision=decision,
             task=None,

@@ -19,7 +19,7 @@ COPY services/${SERVICE_DIR} /app/services/${SERVICE_DIR}
 RUN pip install --upgrade pip && \
     pip install -e /app/packages/contracts && \
     pip install -e /app/services/${SERVICE_DIR} && \
-    pip install "psycopg[binary]>=3.2.0" "pgvector>=0.3.0"
+    pip install "psycopg[binary]>=3.2.0" "pgvector>=0.3.0" "edge-tts>=7.0.0"
 
 ENV PYTHONPATH=/app/packages/contracts/src:/app/services/${SERVICE_DIR}/src
 

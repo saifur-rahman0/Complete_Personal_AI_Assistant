@@ -593,5 +593,222 @@
     "text": "Hello from Phone",
     "device": "android_phone",
     "created_at": "2026-12-13T18:33:05.953501+00:00"
+  },
+  {
+    "id": "msg_31cdf795",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-14T05:50:51.668182+00:00"
+  },
+  {
+    "id": "msg_06b9a6bf",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-14T05:50:52.169421+00:00"
+  },
+  {
+    "id": "msg_18319661",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-14T05:55:22.070255+00:00"
+  },
+  {
+    "id": "msg_e134f3ea",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-14T05:55:22.658330+00:00"
+  },
+  {
+    "id": "msg_441e4b62",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-14T05:59:08.256089+00:00"
+  },
+  {
+    "id": "msg_6b2f8d94",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-14T05:59:08.593551+00:00"
+  },
+  {
+    "id": "msg_2d0d13e8",
+    "role": "user",
+    "text": "Show system telemetry",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:38:23.289355+00:00"
+  },
+  {
+    "id": "msg_1522e313",
+    "role": "assistant",
+    "text": "I'm having trouble reaching the decision router service. Please ensure all backend microservices are running via 'scripts/run_local.py'.",
+    "device": "assistant",
+    "created_at": "2026-12-14T06:38:33.142208+00:00"
+  },
+  {
+    "id": "msg_4c62b93a",
+    "role": "user",
+    "text": "hello",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:39:18.339380+00:00"
+  },
+  {
+    "id": "msg_5be07829",
+    "role": "assistant",
+    "text": "I'm having trouble reaching the decision router service. Please ensure all backend microservices are running via 'scripts/run_local.py'.",
+    "device": "assistant",
+    "created_at": "2026-12-14T06:39:21.079778+00:00"
+  },
+  {
+    "id": "msg_b7986f01",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-14T06:45:29.220373+00:00"
+  },
+  {
+    "id": "msg_449952ce",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-14T06:45:31.083713+00:00"
+  },
+  {
+    "id": "msg_62bce8b0",
+    "role": "user",
+    "text": "hello",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:50:57.756780+00:00"
+  },
+  {
+    "id": "msg_0961b60b",
+    "role": "assistant",
+    "text": "Hello! I am Jarvis, your personal AI companion. It's always good to hear from you. How can I make things easier for you today?",
+    "device": "assistant",
+    "created_at": "2026-12-14T06:50:58.871708+00:00"
+  },
+  {
+    "id": "msg_ec960351",
+    "role": "user",
+    "text": "tumi ki korteso",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:52:05.366627+00:00"
+  },
+  {
+    "id": "msg_0e6bd031",
+    "role": "assistant",
+    "text": "I'm having trouble reaching the decision router service. Please ensure all backend microservices are running via 'scripts/run_local.py'.",
+    "device": "assistant",
+    "created_at": "2026-12-14T06:52:38.126252+00:00"
+  },
+  {
+    "id": "msg_a45fb61a",
+    "role": "user",
+    "text": "\u09a4\u09c1\u09ae\u09bf \u0995\u09bf \u0995\u09b0\u09a4\u09c7\u099b\u09cb?",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:53:04.764967+00:00"
+  },
+  {
+    "id": "msg_6a3bd40e",
+    "role": "user",
+    "text": "\u09a4\u09c1\u09ae\u09bf \u0995\u09bf \u0995\u09b0\u09a4\u09c7\u099b\u09cb?",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:53:40.277306+00:00"
+  },
+  {
+    "id": "msg_5dc52f18",
+    "role": "assistant",
+    "text": "\u0986\u09ae\u09bf \u09a4\u09c7\u09ae\u09a8 \u09ac\u09bf\u09b6\u09c7\u09b7 \u0995\u09bf\u099b\u09c1 \u0995\u09b0\u099b\u09bf \u09a8\u09be, \u09ac\u09b8\u0964 \u098f\u0987\u09ae\u09be\u09a4\u09cd\u09b0 \u0986\u09aa\u09a8\u09be\u09b0 \u09b8\u09be\u09a5\u09c7 \u0995\u09a5\u09be \u09ac\u09b2\u09be\u09b0 \u099c\u09a8\u09cd\u09af \u098f\u0995\u09a6\u09ae \u09b0\u09c7\u09a1\u09bf \u09b9\u09df\u09c7 \u09ac\u09b8\u09b2\u09be\u09ae\u0964 \u09ac\u09b2\u09c1\u09a8 \u09a4\u09cb, \u0986\u099c\u0995\u09c7 \u0986\u09aa\u09a8\u09be\u09b0 \u09a6\u09bf\u09a8\u099f\u09be \u0995\u09c7\u09ae\u09a8 \u09af\u09be\u099a\u09cd\u099b\u09c7, \u0986\u09b0 \u0986\u09ae\u09bf \u0986\u09aa\u09a8\u09be\u0995\u09c7 \u0995\u09c0\u09ad\u09be\u09ac\u09c7 \u09b8\u09be\u09b9\u09be\u09af\u09cd\u09af \u0995\u09b0\u09a4\u09c7 \u09aa\u09be\u09b0\u09bf?",
+    "device": "assistant",
+    "created_at": "2026-12-14T06:53:49.742544+00:00"
+  },
+  {
+    "id": "msg_3ad5be42",
+    "role": "user",
+    "text": "\u0986\u09ae\u09be\u09b0 \u09a4\u09cb \u09ae\u09a8\u09c7 \u09b9\u099a\u09cd\u099b\u09c7 \u098f\u0987 \u099c\u09be\u09df\u0997\u09be\u099f\u09be\u0987\u0964",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:54:32.231152+00:00"
+  },
+  {
+    "id": "msg_f4da72ec",
+    "role": "assistant",
+    "text": "\u09a4\u09be\u0987 \u09a8\u09be\u0995\u09bf? \u0995\u09cb\u09a8 \u099c\u09be\u09df\u0997\u09be\u099f\u09bf\u09b0 \u0995\u09a5\u09be \u09ac\u09b2\u099b\u09c7\u09a8 \u09ac\u09b2\u09c1\u09a8 \u09a4\u09cb? \u0986\u09aa\u09a8\u09bf \u09af\u09a6\u09bf \u0995\u09cb\u09a8\u09cb",
+    "device": "assistant",
+    "created_at": "2026-12-14T06:54:47.007022+00:00"
+  },
+  {
+    "id": "msg_6c13ff92",
+    "role": "user",
+    "text": "\u09b9\u09c7 \u09a6\u09b0\u09ac\u09c7\u09b6 \u0995\u09c7\u09ae\u09a8 \u0986\u099b\u09cb?",
+    "device": "unknown",
+    "created_at": "2026-12-14T06:57:53.183519+00:00"
+  },
+  {
+    "id": "msg_e083b2bc",
+    "role": "assistant",
+    "text": "I'm doing great, thank you for asking! Everything is running smoothly here. How are you doing today?",
+    "device": "assistant",
+    "created_at": "2026-12-14T06:57:53.215092+00:00"
+  },
+  {
+    "id": "msg_78b75766",
+    "role": "user",
+    "text": "what are you doing?",
+    "device": "unknown",
+    "created_at": "2026-12-14T13:23:09.317681+00:00"
+  },
+  {
+    "id": "msg_2be0e4ca",
+    "role": "assistant",
+    "text": "I'm Jarvis, your personal companion across your computer and phone. I can chat with you naturally in English or Bangla, search and organize your files, monitor system health, set reminders, or research things online. Just tell me what you need.",
+    "device": "assistant",
+    "created_at": "2026-12-14T13:23:17.916866+00:00"
+  },
+  {
+    "id": "msg_cd018044",
+    "role": "user",
+    "text": "i need some help",
+    "device": "unknown",
+    "created_at": "2026-12-14T13:25:06.594668+00:00"
+  },
+  {
+    "id": "msg_1c586aed",
+    "role": "assistant",
+    "text": "I'm Jarvis, your personal companion across your computer and phone. I can chat with you naturally in English or Bangla, search and organize your files, monitor system health, set reminders, or research things online. Just tell me what you need.",
+    "device": "assistant",
+    "created_at": "2026-12-14T13:25:13.195219+00:00"
+  },
+  {
+    "id": "msg_99997495",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-14T13:34:24.711899+00:00"
+  },
+  {
+    "id": "msg_73b78a60",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-14T13:34:25.405193+00:00"
+  },
+  {
+    "id": "msg_15fac525",
+    "role": "user",
+    "text": "what are you do?",
+    "device": "unknown",
+    "created_at": "2026-12-14T13:49:37.504060+00:00"
+  },
+  {
+    "id": "msg_d768deb7",
+    "role": "assistant",
+    "text": "I'm Jarvis, your personal companion across your computer and phone. I can chat with you naturally in English or Bangla, search and organize your files, monitor system health, set reminders, or research things online. Just tell me what you need.",
+    "device": "assistant",
+    "created_at": "2026-12-14T13:49:44.763056+00:00"
   }
 ]

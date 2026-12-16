@@ -4,12 +4,20 @@ class CommandInput extends StatefulWidget {
   final Function(String command) onSubmitted;
   final bool isLoading;
   final bool showQuickChips;
+  final VoidCallback? onMicPressed;
+  final VoidCallback? onVoiceSettingsPressed;
+  final bool isListening;
+  final bool isSpeaking;
 
   const CommandInput({
     super.key,
     required this.onSubmitted,
     this.isLoading = false,
     this.showQuickChips = true,
+    this.onMicPressed,
+    this.onVoiceSettingsPressed,
+    this.isListening = false,
+    this.isSpeaking = false,
   });
 
   @override
@@ -160,6 +168,35 @@ class _CommandInputState extends State<CommandInput> {
                     ],
                   ),
                   const SizedBox(width: 4),
+                  if (widget.onMicPressed != null) ...[
+                    InkWell(
+                      onTap: widget.onMicPressed,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: widget.isListening
+                              ? const Color(0xFF22D3EE).withValues(alpha: 0.28)
+                              : (widget.isSpeaking
+                                  ? const Color(0xFF8B5CF6).withValues(alpha: 0.28)
+                                  : Colors.white.withValues(alpha: 0.06)),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: widget.isListening
+                                ? const Color(0xFF22D3EE)
+                                : (widget.isSpeaking ? const Color(0xFFC084FC) : Colors.transparent),
+                          ),
+                        ),
+                        child: Icon(
+                          widget.isListening ? Icons.stop_rounded : Icons.mic_none_rounded,
+                          size: 18,
+                          color: widget.isListening ? const Color(0xFF22D3EE) : Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   widget.isLoading
                       ? const SizedBox(
                           width: 38,
@@ -257,6 +294,23 @@ class _CommandInputState extends State<CommandInput> {
                     ),
                   ),
                   const Spacer(),
+                  if (widget.onVoiceSettingsPressed != null)
+                    InkWell(
+                      onTap: widget.onVoiceSettingsPressed,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.graphic_eq_rounded, size: 13, color: Color(0xFFC084FC)),
+                            const SizedBox(width: 4),
+                            Text('Voice', style: TextStyle(color: Colors.grey.shade300, fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
                   Text(
                     'Enter to send',
                     style: TextStyle(color: Colors.grey.shade600, fontSize: 11),

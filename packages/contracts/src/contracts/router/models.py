@@ -17,6 +17,9 @@ class RouteRequest(BaseModel):
     prompt: str = Field(..., min_length=1, description="Raw user prompt or command")
     device_context: str = Field(default="windows", description="Device initiating the request ('windows', 'android')")
     history: List[Dict[str, Any]] = Field(default_factory=list, description="Recent conversation turns for context")
+    voice_mode: bool = Field(default=False, description="Whether request came from spoken conversation")
+    language_mode: str = Field(default="bangla_mixed", description="Conversation language preference ('auto', 'english', 'bangla_mixed')")
+    emotional_intensity: float = Field(default=0.65, ge=0.0, le=1.0, description="Personality emotional expressiveness scale")
 
 
 class RouteDecision(BaseModel):

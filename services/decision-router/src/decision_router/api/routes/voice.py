@@ -1,0 +1,184 @@
+import json
+import logging
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, HTTPException, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from contracts.router.models import RouteRequest
+from decision_router.api.routes.route import dispatch_prompt
+from decision_router.classifiers.llm_extractor import llm_extractor
+from decision_router.voice.engine import (
+    VOICE_PROFILES,
+    VoiceProfile,
+    VoiceSynthesisRequest,
+    VoiceSynthesisResponse,
+    voice_engine,
+)
+
+logger = logging.getLogger("decision_router.api.voice")
+router = APIRouter(prefix="/api/v1/router/voice", tags=["voice"])
+
+
+class TranscribeRequest(BaseModel):
+    audio_base64: str = Field(..., min_length=8)
+    mime_type: str = Field(default="audio/wav")
+    language_hint: str = Field(default="bangla_mixed")
+
+
+class TranscribeResponse(BaseModel):
+    text: str
+    language: str = "mixed"
+    emotion: str = "neutral"
+
+
+class ConverseStreamRequest(BaseModel):
+    audio_base64: Optional[str] = Field(default=None)
+    mime_type: str = Field(default="audio/wav")
+    prompt: Optional[str] = Field(default=None)
+    device_context: str = Field(default="windows")
+    history: List[Dict[str, Any]] = Field(default_factory=list)
+    language_mode: str = Field(default="bangla_mixed")
+    voice_id: str = Field(default="bd_mix_female")
+    speed: float = Field(default=1.0, ge=0.7, le=1.4)
+    pitch: int = Field(default=0, ge=-15, le=15)
+    volume: float = Field(default=1.0, ge=0.0, le=1.0)
+    pause_ms: int = Field(default=320, ge=80, le=1200)
+    expressiveness: float = Field(default=0.7, ge=0.0, le=1.0)
+    emotional_intensity: float = Field(default=0.65, ge=0.0, le=1.0)
+    mix_bangla_english: bool = Field(default=True)
+    speak_reply: bool = Field(default=True)
+
+
+@router.get("/voices", response_model=List[VoiceProfile], summary="List available AI personality voices")
+def list_voices() -> List[VoiceProfile]:
+    return list(VOICE_PROFILES.values())
+
+
+@router.post("/synthesize", response_model=VoiceSynthesisResponse, summary="Synthesize emotion-aware spoken segments")
+async def synthesize_voice(req: VoiceSynthesisRequest) -> VoiceSynthesisResponse:
+    try:
+        return await voice_engine.synthesize(req)
+    except Exception as e:
+        logger.error(f"Voice synthesis failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Voice synthesis failed: {e}",
+        )
+
+
+@router.post("/synthesize/stream", summary="Stream emotion-aware spoken audio chunks as NDJSON")
+async def synthesize_voice_stream(req: VoiceSynthesisRequest):
+    async def _gen():
+        try:
+            async for item in voice_engine.synthesize_stream(req):
+                yield json.dumps(item) + "\n"
+            yield json.dumps({"type": "done"}) + "\n"
+        except Exception as e:
+            logger.error(f"Streaming voice synthesis failed: {e}", exc_info=True)
+            yield json.dumps({"type": "error", "detail": str(e)}) + "\n"
+
+    return StreamingResponse(_gen(), media_type="application/x-ndjson")
+
+
+@router.post("/converse/stream", summary="Single-turn real-time STT -> AI reply -> streaming TTS pipeline")
+async def converse_voice_stream(req: ConverseStreamRequest):
+    async def _gen():
+        import asyncio
+
+        user_text = (req.prompt or "").strip()
+        detected_lang = req.language_mode
+
+        # 1. Speech-to-Text if audio was provided
+        if not user_text and req.audio_base64:
+            stt = await asyncio.to_thread(
+                llm_extractor.transcribe_audio_with_gemini,
+                req.audio_base64,
+                req.mime_type,
+                req.language_mode,
+            )
+            if stt is None:
+                yield json.dumps({"type": "error", "detail": "Speech transcription unavailable."}) + "\n"
+                return
+            user_text = stt.get("text", "").strip()
+            detected_lang = stt.get("language", req.language_mode)
+            yield json.dumps({
+                "type": "transcript",
+                "text": user_text,
+                "language": detected_lang,
+                "emotion": stt.get("emotion", "neutral"),
+            }) + "\n"
+
+        if not user_text:
+            yield json.dumps({"type": "done"}) + "\n"
+            return
+
+        # 2. Classify & Generate warm companion reply / execute tool action
+        dispatch_res = await asyncio.to_thread(
+            dispatch_prompt,
+            RouteRequest(
+                prompt=user_text,
+                device_context=req.device_context,
+                history=req.history,
+                voice_mode=True,
+                language_mode=req.language_mode,
+                emotional_intensity=req.emotional_intensity,
+            ),
+        )
+
+        reply_text = (
+            dispatch_res.task.result_summary
+            if (dispatch_res.task and dispatch_res.task.result_summary)
+            else dispatch_res.message
+        )
+        yield json.dumps({
+            "type": "reply",
+            "user_text": user_text,
+            "text": reply_text,
+            "decision": dispatch_res.decision.model_dump(mode="json"),
+            "task": dispatch_res.task.model_dump(mode="json") if dispatch_res.task else None,
+        }) + "\n"
+
+        # 3. Stream ordered TTS audio chunks immediately sentence-by-sentence
+        if req.speak_reply and reply_text:
+            synth_req = VoiceSynthesisRequest(
+                text=reply_text,
+                user_prompt=user_text,
+                voice_id=req.voice_id,
+                speed=req.speed,
+                pitch=req.pitch,
+                volume=req.volume,
+                pause_ms=req.pause_ms,
+                expressiveness=req.expressiveness,
+                emotional_intensity=req.emotional_intensity,
+                mix_bangla_english=req.mix_bangla_english,
+            )
+            try:
+                async for item in voice_engine.synthesize_stream(synth_req):
+                    yield json.dumps(item) + "\n"
+            except Exception as e:
+                logger.warning(f"TTS stream error: {e}")
+                yield json.dumps({"type": "tts_error", "detail": str(e)}) + "\n"
+
+        yield json.dumps({"type": "done"}) + "\n"
+
+    return StreamingResponse(_gen(), media_type="application/x-ndjson")
+
+
+@router.post("/transcribe", response_model=TranscribeResponse, summary="Transcribe Bangla/English mixed user speech")
+def transcribe_voice(req: TranscribeRequest) -> TranscribeResponse:
+    res = llm_extractor.transcribe_audio_with_gemini(
+        audio_base64=req.audio_base64,
+        mime_type=req.mime_type,
+        language_hint=req.language_hint,
+    )
+    if res is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Speech transcription unavailable (check GEMINI_API_KEY or network).",
+        )
+    return TranscribeResponse(
+        text=res.get("text", ""),
+        language=res.get("language", "mixed"),
+        emotion=res.get("emotion", "neutral"),
+    )

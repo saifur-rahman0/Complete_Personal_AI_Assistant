@@ -6,11 +6,13 @@ import 'package:personal_ai_assistant_apps/services/api_service.dart';
 class DynamicChatBubble extends StatefulWidget {
   final Map<String, String> message;
   final Function(String path, bool reveal)? onOpenFile;
+  final VoidCallback? onSpeakMessage;
 
   const DynamicChatBubble({
     super.key,
     required this.message,
     this.onOpenFile,
+    this.onSpeakMessage,
   });
 
   @override
@@ -31,6 +33,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
   Widget build(BuildContext context) {
     final role = widget.message['role'] ?? 'assistant';
     final text = widget.message['text'] ?? '';
+    final timestamp = _formatTimestamp(widget.message['created_at']);
     final isUser = role == 'user';
 
     return Align(
@@ -57,16 +60,73 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         ),
         padding: const EdgeInsets.all(14),
         child: isUser
-            ? Text(
-                text,
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  height: 1.4,
-                ),
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    text,
+                    style: const TextStyle(
+                      color: Colors.black,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      height: 1.4,
+                    ),
+                  ),
+                  if (timestamp.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      timestamp,
+                      style: const TextStyle(
+                        color: Colors.black54,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ],
               )
-            : _buildAssistantContent(context, text),
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildAssistantContent(context, text),
+                  if (widget.onSpeakMessage != null || timestamp.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        if (timestamp.isNotEmpty)
+                          Text(
+                            timestamp,
+                            style: TextStyle(color: Colors.grey.shade500, fontSize: 10.5),
+                          )
+                        else
+                          const SizedBox.shrink(),
+                        if (widget.onSpeakMessage != null)
+                          InkWell(
+                            onTap: widget.onSpeakMessage,
+                            borderRadius: BorderRadius.circular(8),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.volume_up_outlined, size: 13, color: Colors.grey.shade400),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Listen',
+                                    style: TextStyle(color: Colors.grey.shade400, fontSize: 10.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
       ),
     );
   }
@@ -1009,6 +1069,28 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       return Icons.code;
     }
     return Icons.insert_drive_file;
+  }
+
+  String _formatTimestamp(String? rawIso) {
+    if (rawIso == null || rawIso.trim().isEmpty) return '';
+    final parsed = DateTime.tryParse(rawIso.trim());
+    if (parsed == null) return '';
+    final local = parsed.toLocal();
+    final now = DateTime.now();
+    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final minute = local.minute.toString().padLeft(2, '0');
+    final period = local.hour >= 12 ? 'PM' : 'AM';
+    final timePart = '$hour12:$minute $period';
+
+    final isSameDay =
+        local.year == now.year && local.month == now.month && local.day == now.day;
+    if (isSameDay) return timePart;
+
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${months[local.month - 1]} ${local.day}, $timePart';
   }
 
   Color _getColorForFile(String name, bool isDir) {

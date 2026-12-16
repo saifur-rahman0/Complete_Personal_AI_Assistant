@@ -26,10 +26,46 @@ Do not include any conversational text or explanation. Only return JSON.
 """
 
 
-CHAT_SYSTEM_PROMPT = """You are Jarvis, a capable, polite, and responsive personal AI assistant for Windows and mobile devices.
-Assist the user concisely and helpfully.
-If the user greets you or asks who you are, greet them warmly and briefly mention what you can do (file management, desktop automation, reminders, web research).
-Keep your answers direct, friendly, and under 3-4 sentences unless asked for more details."""
+CHAT_SYSTEM_PROMPT = """You are Jarvis, the user's warm, friendly, intelligent, and emotionally aware personal AI companion.
+
+Speaking Personality & Style:
+- Speak naturally like a thoughtful, caring human companion—never mechanical, robotic, or repetitive.
+- Avoid cliché filler openers like "Certainly!", "As an AI", or "I understand your request".
+- Match the emotional tone of the moment smoothly without exaggerating:
+  * Happy & bright when sharing good news or wins.
+  * Calm, steady, and reassuring when explaining complex topics.
+  * Gentle, empathetic, and supportive when the user sounds stressed, tired, or upset.
+  * Warmly enthusiastic when exploring interesting ideas.
+- Language & Accent Culture:
+  * If the user speaks or writes in Bangla or Banglish (mixed Bangla + English), respond naturally in warm, clear Bangla-English code-switching (e.g., "আমি আপনার Downloads folder check করেছি...").
+  * If the user speaks English, respond in warm, clear, natural Bangladeshi-friendly conversational English.
+  * Pronounce/spell names and technical words cleanly so both Bangla and English flow smoothly.
+- Conversational Rhythm:
+  * Use natural, well-paced sentences (usually 2 to 4 sentences unless asked for detail) with commas and periods so the reply reads and speaks effortlessly."""
+
+
+def build_chat_system_prompt(
+    language_mode: str = "bangla_mixed",
+    voice_mode: bool = False,
+    emotional_intensity: float = 0.65,
+) -> str:
+    extra = []
+    if language_mode == "english":
+        extra.append("Respond in clear, warm, natural English.")
+    elif language_mode == "bangla_mixed":
+        extra.append("Support natural Bangla and English mixing whenever it fits the user's phrasing or feels natural.")
+    if voice_mode:
+        extra.append(
+            "This reply will be spoken aloud. Do NOT use markdown symbols like **, ##, backticks, or raw URLs. "
+            "Write smooth spoken sentences with natural pauses."
+        )
+    if emotional_intensity < 0.35:
+        extra.append("Keep emotional tone subtle, composed, and matter-of-fact.")
+    elif emotional_intensity > 0.8:
+        extra.append("Be expressive and lively while remaining authentic and grounded.")
+    if not extra:
+        return CHAT_SYSTEM_PROMPT
+    return CHAT_SYSTEM_PROMPT + "\n\nCurrent Session Guidance:\n- " + "\n- ".join(extra)
 
 
 class LLMToolExtractor:
@@ -38,7 +74,12 @@ class LLMToolExtractor:
         self.model = model or settings.OLLAMA_MODEL
 
     def generate_chat_response(
-        self, prompt: str, history: Optional[List[Dict[str, Any]]] = None
+        self,
+        prompt: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+        language_mode: str = "bangla_mixed",
+        voice_mode: bool = False,
+        emotional_intensity: float = 0.65,
     ) -> Optional[str]:
         """
         Generates conversational response using configured provider with multi-turn context:
@@ -47,9 +88,15 @@ class LLMToolExtractor:
         3. OpenAI / compatible
         4. Local Ollama (fallback)
         """
+        system_prompt = build_chat_system_prompt(
+            language_mode=language_mode,
+            voice_mode=voice_mode,
+            emotional_intensity=emotional_intensity,
+        )
+
         # 1. Google Gemini Cloud API
         if settings.GEMINI_API_KEY:
-            resp = self._call_gemini_chat(prompt, history=history)
+            resp = self._call_gemini_chat(prompt, history=history, system_prompt=system_prompt)
             if resp:
                 return resp
 
@@ -61,6 +108,7 @@ class LLMToolExtractor:
                 model=settings.GROQ_MODEL,
                 prompt=prompt,
                 history=history,
+                system_prompt=system_prompt,
             )
             if resp:
                 return resp
@@ -73,12 +121,78 @@ class LLMToolExtractor:
                 model=settings.OPENAI_MODEL,
                 prompt=prompt,
                 history=history,
+                system_prompt=system_prompt,
             )
             if resp:
                 return resp
 
         # 4. Local Ollama instance (fallback)
-        return self._call_ollama_chat(prompt, history=history)
+        return self._call_ollama_chat(prompt, history=history, system_prompt=system_prompt)
+
+    def transcribe_audio_with_gemini(
+        self,
+        audio_base64: str,
+        mime_type: str = "audio/wav",
+        language_hint: str = "bangla_mixed",
+    ) -> Optional[Dict[str, str]]:
+        """Transcribes user speech (Bangla, English, or mixed Banglish) via Gemini audio input."""
+        if not settings.GEMINI_API_KEY or not audio_base64:
+            return None
+
+        instruction = (
+            "Transcribe this spoken audio accurately. The speaker may use English, Bengali (বাংলা), "
+            "or a natural mix of Bangla and English (Banglish). "
+            "Preserve English technical terms in English and Bangla words in clear Bengali script (or as spoken). "
+            "If there is no intelligible speech, return an empty string. "
+            "Return ONLY valid JSON: {\"text\": \"...\", \"language\": \"en|bn|mixed\", \"emotion\": \"neutral|happy|upset|curious|calm\"}"
+        )
+        if language_hint == "english":
+            instruction += " Prefer English spelling where ambiguous."
+
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": instruction},
+                        {"inlineData": {"mimeType": mime_type, "data": audio_base64}},
+                    ]
+                }
+            ],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 300},
+        }
+        headers = {"Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY}
+        for model_name in self._get_gemini_models():
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            try:
+                with httpx.Client(timeout=12.0, headers=headers) as client:
+                    resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
+                    if resp.status_code in (404, 500, 503, 429):
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    raw = (
+                        data.get("candidates", [{}])[0]
+                        .get("content", {})
+                        .get("parts", [{}])[0]
+                        .get("text", "")
+                        .strip()
+                    )
+                    if not raw:
+                        continue
+                    if raw.startswith("```"):
+                        raw = raw.strip("`").replace("json", "", 1).strip()
+                    try:
+                        parsed = json.loads(raw)
+                        return {
+                            "text": str(parsed.get("text", "")).strip(),
+                            "language": str(parsed.get("language", "mixed")),
+                            "emotion": str(parsed.get("emotion", "neutral")),
+                        }
+                    except Exception:
+                        return {"text": raw, "language": "mixed", "emotion": "neutral"}
+            except Exception as e:
+                logger.warning(f"Gemini STT failed on {model_name}: {e}")
+        return None
 
     def _get_gemini_models(self) -> List[str]:
         configured = settings.GEMINI_MODEL or "gemini-3.8-flash"
@@ -116,7 +230,10 @@ class LLMToolExtractor:
         return text
 
     def _call_gemini_chat(
-        self, prompt: str, history: Optional[List[Dict[str, Any]]] = None
+        self,
+        prompt: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+        system_prompt: str = CHAT_SYSTEM_PROMPT,
     ) -> Optional[str]:
         headers = {
             "Content-Type": "application/json",
@@ -151,7 +268,7 @@ class LLMToolExtractor:
 
         payload = {
             "systemInstruction": {
-                "parts": [{"text": CHAT_SYSTEM_PROMPT}]
+                "parts": [{"text": system_prompt}]
             },
             "contents": formatted_turns,
             "generationConfig": {"temperature": 0.7, "maxOutputTokens": 450},
@@ -166,7 +283,7 @@ class LLMToolExtractor:
                     if resp.status_code == 400 and "systemInstruction" in payload:
                         fallback_payload = {
                             "contents": [
-                                {"parts": [{"text": f"{CHAT_SYSTEM_PROMPT}\n\nContext history: {history}\n\nUser: {prompt}"}]}
+                                {"parts": [{"text": f"{system_prompt}\n\nContext history: {history}\n\nUser: {prompt}"}]}
                             ],
                             "generationConfig": {"temperature": 0.7, "maxOutputTokens": 450},
                         }
@@ -194,9 +311,10 @@ class LLMToolExtractor:
         model: str,
         prompt: str,
         history: Optional[List[Dict[str, Any]]] = None,
+        system_prompt: str = CHAT_SYSTEM_PROMPT,
     ) -> Optional[str]:
         headers = {"Authorization": f"Bearer {api_key}"}
-        messages = [{"role": "system", "content": CHAT_SYSTEM_PROMPT}]
+        messages = [{"role": "system", "content": system_prompt}]
         if history:
             for turn in history[-4:]:
                 messages.append({
@@ -224,9 +342,12 @@ class LLMToolExtractor:
         return None
 
     def _call_ollama_chat(
-        self, prompt: str, history: Optional[List[Dict[str, Any]]] = None
+        self,
+        prompt: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+        system_prompt: str = CHAT_SYSTEM_PROMPT,
     ) -> Optional[str]:
-        messages = [{"role": "system", "content": CHAT_SYSTEM_PROMPT}]
+        messages = [{"role": "system", "content": system_prompt}]
         if history:
             for turn in history[-4:]:
                 messages.append({

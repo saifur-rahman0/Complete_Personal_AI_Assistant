@@ -1,0 +1,630 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:personal_ai_assistant_apps/models/voice_settings.dart';
+import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:record/record.dart';
+
+enum VoiceSessionState {
+  idle,
+  listening,
+  transcribing,
+  thinking,
+  speaking,
+  paused,
+}
+
+class VoiceController extends ChangeNotifier {
+  VoiceSettings _settings = const VoiceSettings();
+  VoiceSessionState _state = VoiceSessionState.idle;
+  List<VoiceProfileItem> _voices = const [
+    VoiceProfileItem(
+      id: 'bd_mix_female',
+      label: 'Tanishaa + Neerja (Bangla & BD English Mix)',
+      accent: 'Natural Bangladeshi English & Bangla',
+      gender: 'Female',
+      primaryVoice: 'bn-IN-TanishaaNeural',
+      description: 'Fast, warm female companion voice for Bangla & English mixed speech.',
+    ),
+    VoiceProfileItem(
+      id: 'bd_mix_male',
+      label: 'Pradeep + Prabhat (Bangla & BD English Mix)',
+      accent: 'Natural Bangladeshi English & Bangla',
+      gender: 'Male',
+      primaryVoice: 'bn-BD-PradeepNeural',
+      description: 'Calm, confident male companion voice for mixed Bangla & English.',
+    ),
+    VoiceProfileItem(
+      id: 'en_bd_female',
+      label: 'Neerja Expressive (South Asian English)',
+      accent: 'South Asian English',
+      gender: 'Female',
+      primaryVoice: 'en-IN-NeerjaExpressiveNeural',
+      description: 'Friendly, expressive English companion voice.',
+    ),
+    VoiceProfileItem(
+      id: 'en_bd_male',
+      label: 'Prabhat (South Asian English)',
+      accent: 'South Asian English',
+      gender: 'Male',
+      primaryVoice: 'en-IN-PrabhatNeural',
+      description: 'Clear, steady South Asian English voice.',
+    ),
+    VoiceProfileItem(
+      id: 'intl_ava',
+      label: 'Ava (Multilingual Caring Female)',
+      accent: 'Natural Multilingual',
+      gender: 'Female',
+      primaryVoice: 'en-US-AvaMultilingualNeural',
+      description: 'Expressive, caring conversational companion voice.',
+    ),
+    VoiceProfileItem(
+      id: 'intl_andrew',
+      label: 'Andrew (Multilingual Warm Male)',
+      accent: 'Natural Multilingual',
+      gender: 'Male',
+      primaryVoice: 'en-US-AndrewMultilingualNeural',
+      description: 'Warm, confident, authentic conversational voice.',
+    ),
+  ];
+
+  String _currentEmotion = 'warm_neutral';
+  String _currentSpokenSentence = '';
+  String _lastSpokenText = '';
+  String _lastUserPrompt = '';
+  String? _statusMessage;
+
+  final List<double> _waveformBars = List<double>.filled(24, 0.12);
+  final Queue<SpeechSegmentItem> _audioQueue = Queue<SpeechSegmentItem>();
+
+  AudioRecorder? _recorder;
+  AudioPlayer? _player;
+  Timer? _vadTimer;
+  Timer? _speakWaveTimer;
+
+  bool _speechDetected = false;
+  int _silenceTicks = 0;
+  int _listeningTicks = 0;
+  int _bargeInTicks = 0;
+  int _speechGeneration = 0;
+  bool _streamFinished = true;
+  bool _isPlayingQueue = false;
+  Completer<void>? _segmentCompleter;
+  Completer<void>? _queueWakeup;
+
+  Future<void> Function(String transcript)? onTranscriptReady;
+  void Function(String transcript)? onStreamTranscript;
+  void Function(String replyText)? onStreamReply;
+  Future<void> Function()? onStreamCompleted;
+
+  VoiceSettings get settings => _settings;
+  VoiceSessionState get state => _state;
+  List<VoiceProfileItem> get voices => _voices;
+  String get currentEmotion => _currentEmotion;
+  String get currentSpokenSentence => _currentSpokenSentence;
+  String get lastSpokenText => _lastSpokenText;
+  String? get statusMessage => _statusMessage;
+  List<double> get waveformBars => List.unmodifiable(_waveformBars);
+  bool get isListening => _state == VoiceSessionState.listening;
+  bool get isSpeaking => _state == VoiceSessionState.speaking;
+  bool get isPaused => _state == VoiceSessionState.paused;
+
+  AudioRecorder _ensureRecorder() {
+    _recorder ??= AudioRecorder();
+    return _recorder!;
+  }
+
+  AudioPlayer _ensurePlayer() {
+    if (_player == null) {
+      _player = AudioPlayer();
+      _player!.onPlayerComplete.listen((_) {
+        if (_segmentCompleter != null && !_segmentCompleter!.isCompleted) {
+          _segmentCompleter!.complete();
+        }
+      });
+    }
+    return _player!;
+  }
+
+  Future<void> loadVoices() async {
+    final remote = await apiService.getVoices();
+    if (remote.isNotEmpty) {
+      _voices = remote;
+      notifyListeners();
+    }
+  }
+
+  void updateSettings(VoiceSettings next) {
+    _settings = next;
+    if (_player != null) {
+      _player!.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+    }
+    notifyListeners();
+  }
+
+  void toggleMute() {
+    _settings = _settings.copyWith(isMuted: !_settings.isMuted);
+    if (_player != null) {
+      _player!.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+    }
+    notifyListeners();
+  }
+
+  void notifyThinking() {
+    _state = VoiceSessionState.thinking;
+    _statusMessage = 'Thinking...';
+    notifyListeners();
+  }
+
+  Future<String> _tempAudioPath(String name) async {
+    final dir = await getTemporaryDirectory();
+    return '${dir.path}${Platform.pathSeparator}$name';
+  }
+
+  /// Starts real-time microphone listening with fast 600ms Voice Activity Detection (VAD).
+  Future<void> startListening() async {
+    await stopSpeaking(resetToIdle: false);
+    _vadTimer?.cancel();
+
+    try {
+      final recorder = _ensureRecorder();
+      final permitted = await recorder.hasPermission();
+      if (!permitted) {
+        _statusMessage = 'Microphone permission denied.';
+        _state = VoiceSessionState.idle;
+        notifyListeners();
+        return;
+      }
+
+      final path = await _tempAudioPath('jarvis_input_${DateTime.now().millisecondsSinceEpoch}.wav');
+      await recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.wav,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+        path: path,
+      );
+
+      _speechDetected = false;
+      _silenceTicks = 0;
+      _listeningTicks = 0;
+      _statusMessage = 'Listening... Speak naturally in English or Bangla';
+      _state = VoiceSessionState.listening;
+      notifyListeners();
+
+      _vadTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _onVadTick());
+    } catch (e) {
+      _statusMessage = 'Mic error: $e';
+      _state = VoiceSessionState.idle;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _onVadTick() async {
+    if (_recorder == null) return;
+
+    try {
+      final amp = await _recorder!.getAmplitude();
+      final db = amp.current;
+      final normalized = ((db + 55.0) / 55.0).clamp(0.05, 1.0);
+
+      _waveformBars.removeAt(0);
+      _waveformBars.add(normalized);
+
+      if (_state == VoiceSessionState.listening) {
+        _listeningTicks++;
+        if (db > -36.0) {
+          _speechDetected = true;
+          _silenceTicks = 0;
+        } else if (_speechDetected) {
+          _silenceTicks++;
+          // Fast 600ms end-of-utterance pause for real-time conversational turn-taking
+          if (_silenceTicks >= 6) {
+            await finishListeningAndTranscribe();
+            return;
+          }
+        }
+        if (_listeningTicks >= 160) {
+          await finishListeningAndTranscribe();
+          return;
+        }
+        notifyListeners();
+      } else if (_state == VoiceSessionState.speaking && _settings.bargeInEnabled) {
+        if (db > -15.0) {
+          _bargeInTicks++;
+          if (_bargeInTicks >= 3) {
+            _bargeInTicks = 0;
+            await interruptAndListen();
+            return;
+          }
+        } else {
+          _bargeInTicks = 0;
+        }
+      }
+    } catch (_) {
+      // Ignore transient amplitude read issues
+    }
+  }
+
+  Future<void> cancelListening() async {
+    _vadTimer?.cancel();
+    try {
+      if (_recorder != null && await _recorder!.isRecording()) {
+        await _recorder!.cancel();
+      }
+    } catch (_) {}
+    _resetWaveform();
+    _state = VoiceSessionState.idle;
+    _statusMessage = null;
+    notifyListeners();
+  }
+
+  /// Captures spoken utterance and streams STT -> Reply -> Sentence-by-Sentence TTS in real time.
+  Future<void> finishListeningAndTranscribe() async {
+    _vadTimer?.cancel();
+    if (_state != VoiceSessionState.listening) return;
+
+    _state = VoiceSessionState.transcribing;
+    _statusMessage = 'Processing speech...';
+    notifyListeners();
+
+    String? recordedPath;
+    try {
+      if (_recorder != null && await _recorder!.isRecording()) {
+        recordedPath = await _recorder!.stop();
+      }
+    } catch (_) {}
+
+    if (recordedPath == null || recordedPath.isEmpty) {
+      _state = VoiceSessionState.idle;
+      _statusMessage = 'No audio captured.';
+      notifyListeners();
+      return;
+    }
+
+    try {
+      final file = File(recordedPath);
+      if (!await file.exists()) {
+        _state = VoiceSessionState.idle;
+        notifyListeners();
+        return;
+      }
+
+      final bytes = await file.readAsBytes();
+      try {
+        await file.delete();
+      } catch (_) {}
+
+      if (bytes.length < 1500) {
+        _state = VoiceSessionState.idle;
+        _statusMessage = 'Did not catch anything — tap mic to try again.';
+        notifyListeners();
+        return;
+      }
+
+      final b64 = base64Encode(bytes);
+      final int gen = ++_speechGeneration;
+      _audioQueue.clear();
+      _streamFinished = false;
+      bool receivedReply = false;
+
+      // Single-round-trip NDJSON stream: STT -> Reply -> Streaming Audio Chunks
+      await for (final event in apiService.converseVoiceStream(
+        audioBase64: b64,
+        settings: _settings,
+        speakReply: !_settings.isMuted,
+      )) {
+        if (gen != _speechGeneration) break;
+
+        final type = event['type'] as String? ?? '';
+        if (type == 'transcript') {
+          final text = (event['text'] as String? ?? '').trim();
+          if (text.isEmpty) {
+            _state = VoiceSessionState.idle;
+            _statusMessage = 'Could not hear clear words.';
+            notifyListeners();
+            if (_settings.handsFreeLoop) await startListening();
+            return;
+          }
+          _lastUserPrompt = text;
+          _state = VoiceSessionState.thinking;
+          _statusMessage = 'Heard: "$text"';
+          onStreamTranscript?.call(text);
+          notifyListeners();
+        } else if (type == 'reply') {
+          receivedReply = true;
+          final replyText = (event['text'] as String? ?? '').trim();
+          if (replyText.isNotEmpty) {
+            _lastSpokenText = replyText;
+            onStreamReply?.call(replyText);
+          }
+          if (!_settings.isMuted && replyText.isNotEmpty) {
+            _state = VoiceSessionState.speaking;
+            _startSpeakingWaveformAnimation();
+            if (_settings.handsFreeLoop && _settings.bargeInEnabled) {
+              unawaited(_startBargeInMonitor());
+            }
+            unawaited(_drainAudioQueue(gen));
+          }
+          notifyListeners();
+        } else if (type == 'meta') {
+          _currentEmotion = (event['emotion'] as String?) ?? 'warm_neutral';
+          notifyListeners();
+        } else if (type == 'audio_chunk') {
+          final seg = SpeechSegmentItem.fromJson(event);
+          _audioQueue.add(seg);
+          _wakeQueue();
+        } else if (type == 'error' || type == 'tts_error') {
+          final detail = (event['detail'] as String?) ?? 'Voice stream error';
+          _statusMessage = detail;
+          if (!receivedReply) {
+            onStreamReply?.call(detail);
+          }
+          notifyListeners();
+        } else if (type == 'done') {
+          _streamFinished = true;
+          _wakeQueue();
+        }
+      }
+
+      _streamFinished = true;
+      _wakeQueue();
+      if (onStreamCompleted != null) {
+        unawaited(onStreamCompleted!());
+      }
+
+      if (_settings.isMuted && gen == _speechGeneration) {
+        _state = VoiceSessionState.idle;
+        _statusMessage = null;
+        notifyListeners();
+      }
+    } catch (e) {
+      _streamFinished = true;
+      _wakeQueue();
+      _state = VoiceSessionState.idle;
+      _statusMessage = 'Voice error: $e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> interruptAndListen() async {
+    await stopSpeaking(resetToIdle: false);
+    await startListening();
+  }
+
+  /// Streams and speaks text sentence-by-sentence in real time.
+  Future<void> speakText(String text, {String? userPrompt}) async {
+    if (text.trim().isEmpty) return;
+    _lastSpokenText = text;
+    if (userPrompt != null) _lastUserPrompt = userPrompt;
+
+    await stopSpeaking(resetToIdle: false);
+    final int gen = ++_speechGeneration;
+    _audioQueue.clear();
+    _streamFinished = false;
+
+    _state = VoiceSessionState.speaking;
+    _statusMessage = 'Preparing natural voice...';
+    _startSpeakingWaveformAnimation();
+    notifyListeners();
+
+    if (_settings.handsFreeLoop && _settings.bargeInEnabled) {
+      unawaited(_startBargeInMonitor());
+    }
+    unawaited(_drainAudioQueue(gen));
+
+    await for (final event in apiService.synthesizeVoiceStream(
+      text: text,
+      settings: _settings,
+      userPrompt: userPrompt ?? _lastUserPrompt,
+    )) {
+      if (gen != _speechGeneration) break;
+      final type = event['type'] as String? ?? '';
+      if (type == 'meta') {
+        _currentEmotion = (event['emotion'] as String?) ?? 'warm_neutral';
+        notifyListeners();
+      } else if (type == 'audio_chunk') {
+        _audioQueue.add(SpeechSegmentItem.fromJson(event));
+        _wakeQueue();
+      } else if (type == 'error') {
+        _statusMessage = (event['detail'] as String?) ?? 'TTS error';
+        notifyListeners();
+      } else if (type == 'done') {
+        _streamFinished = true;
+        _wakeQueue();
+      }
+    }
+
+    _streamFinished = true;
+    _wakeQueue();
+  }
+
+  void _wakeQueue() {
+    if (_queueWakeup != null && !_queueWakeup!.isCompleted) {
+      _queueWakeup!.complete();
+    }
+  }
+
+  Future<void> _drainAudioQueue(int gen) async {
+    if (_isPlayingQueue) return;
+    _isPlayingQueue = true;
+
+    try {
+      final player = _ensurePlayer();
+      await player.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+
+      while (gen == _speechGeneration) {
+        if (_audioQueue.isEmpty) {
+          if (_streamFinished) break;
+          _queueWakeup = Completer<void>();
+          await _queueWakeup!.future.timeout(const Duration(seconds: 15), onTimeout: () {});
+          continue;
+        }
+
+        while (_state == VoiceSessionState.paused && gen == _speechGeneration) {
+          await Future.delayed(const Duration(milliseconds: 80));
+        }
+        if (gen != _speechGeneration) break;
+
+        final seg = _audioQueue.removeFirst();
+        _currentSpokenSentence = seg.text;
+        _statusMessage = 'Speaking (${_formatEmotionLabel(_currentEmotion)})';
+        notifyListeners();
+
+        try {
+          final audioBytes = base64Decode(seg.audioBase64);
+          _segmentCompleter = Completer<void>();
+          await player.play(BytesSource(audioBytes));
+          await _segmentCompleter!.future.timeout(const Duration(seconds: 25), onTimeout: () {});
+        } catch (_) {}
+
+        if (gen != _speechGeneration) break;
+        if (seg.pauseAfterMs > 0) {
+          await Future.delayed(Duration(milliseconds: seg.pauseAfterMs));
+        }
+      }
+    } finally {
+      _isPlayingQueue = false;
+      if (gen == _speechGeneration) {
+        _speakWaveTimer?.cancel();
+        _vadTimer?.cancel();
+        try {
+          if (_recorder != null && await _recorder!.isRecording()) {
+            await _recorder!.cancel();
+          }
+        } catch (_) {}
+        _currentSpokenSentence = '';
+        _resetWaveform();
+
+        if (_settings.handsFreeLoop) {
+          await startListening();
+        } else {
+          _state = VoiceSessionState.idle;
+          _statusMessage = null;
+          notifyListeners();
+        }
+      }
+    }
+  }
+
+  Future<void> _startBargeInMonitor() async {
+    try {
+      final recorder = _ensureRecorder();
+      if (!await recorder.hasPermission()) return;
+      if (await recorder.isRecording()) return;
+      final discardPath = await _tempAudioPath('jarvis_bargein_${DateTime.now().millisecondsSinceEpoch}.wav');
+      await recorder.start(
+        const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
+        path: discardPath,
+      );
+      _bargeInTicks = 0;
+      _vadTimer?.cancel();
+      _vadTimer = Timer.periodic(const Duration(milliseconds: 100), (_) => _onVadTick());
+    } catch (_) {}
+  }
+
+  void _startSpeakingWaveformAnimation() {
+    _speakWaveTimer?.cancel();
+    var tick = 0;
+    _speakWaveTimer = Timer.periodic(const Duration(milliseconds: 90), (_) {
+      if (_state != VoiceSessionState.speaking) return;
+      tick++;
+      for (int i = 0; i < _waveformBars.length; i++) {
+        final wave = (math.sin(tick * 0.45 + i * 0.55) + 1) / 2;
+        _waveformBars[i] = (0.15 + wave * 0.75 * (_settings.isMuted ? 0.15 : 1.0)).clamp(0.08, 0.95);
+      }
+      notifyListeners();
+    });
+  }
+
+  Future<void> pauseSpeaking() async {
+    if (_state != VoiceSessionState.speaking) return;
+    _state = VoiceSessionState.paused;
+    _statusMessage = 'Paused';
+    try {
+      await _player?.pause();
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> resumeSpeaking() async {
+    if (_state != VoiceSessionState.paused) return;
+    _state = VoiceSessionState.speaking;
+    _statusMessage = 'Speaking (${_formatEmotionLabel(_currentEmotion)})';
+    try {
+      await _player?.resume();
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> stopSpeaking({bool resetToIdle = true}) async {
+    _speechGeneration++;
+    _streamFinished = true;
+    _audioQueue.clear();
+    _wakeQueue();
+    _speakWaveTimer?.cancel();
+    if (_segmentCompleter != null && !_segmentCompleter!.isCompleted) {
+      _segmentCompleter!.complete();
+    }
+    try {
+      await _player?.stop();
+    } catch (_) {}
+    if (resetToIdle) {
+      _vadTimer?.cancel();
+      try {
+        if (_recorder != null && await _recorder!.isRecording()) {
+          await _recorder!.cancel();
+        }
+      } catch (_) {}
+      _currentSpokenSentence = '';
+      _resetWaveform();
+      _state = VoiceSessionState.idle;
+      _statusMessage = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> repeatLastResponse() async {
+    if (_lastSpokenText.isEmpty) return;
+    await speakText(_lastSpokenText, userPrompt: _lastUserPrompt);
+  }
+
+  void _resetWaveform() {
+    for (int i = 0; i < _waveformBars.length; i++) {
+      _waveformBars[i] = 0.12;
+    }
+  }
+
+  String _formatEmotionLabel(String raw) {
+    switch (raw) {
+      case 'happy':
+        return 'Warm & Happy';
+      case 'empathetic':
+        return 'Empathetic & Caring';
+      case 'calm':
+        return 'Calm & Clear';
+      case 'enthusiastic':
+        return 'Enthusiastic';
+      default:
+        return 'Warm & Natural';
+    }
+  }
+
+  @override
+  void dispose() {
+    _vadTimer?.cancel();
+    _speakWaveTimer?.cancel();
+    _recorder?.dispose();
+    _player?.dispose();
+    super.dispose();
+  }
+}
+
+final voiceController = VoiceController();

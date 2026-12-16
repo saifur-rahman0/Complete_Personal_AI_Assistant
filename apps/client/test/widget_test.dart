@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ai_assistant_apps/main.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
+import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/device_pairing.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
@@ -9,6 +10,10 @@ import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/sync_event.dart';
 import 'package:personal_ai_assistant_apps/models/system_telemetry.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
+import 'package:personal_ai_assistant_apps/models/voice_settings.dart';
+import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
+import 'package:personal_ai_assistant_apps/widgets/voice_bar_widget.dart';
+import 'package:personal_ai_assistant_apps/widgets/voice_controls_sheet.dart';
 
 
 void main() {
@@ -177,6 +182,101 @@ void main() {
     ));
     expect(find.text('Cross-Device Connect & Sync'), findsOneWidget);
     expect(find.text('GATEWAY SERVER ADDRESS'), findsOneWidget);
+  });
+
+  test('VoiceSettings and VoiceSynthesisResult serialization test', () {
+    final synth = VoiceSynthesisResult.fromJson({
+      'emotion': 'happy',
+      'voice_id': 'bd_mix_female',
+      'segments': [
+        {
+          'text': 'আমি তোমার ফাইলগুলো গুছিয়ে দিচ্ছি।',
+          'voice_used': 'bn-BD-NabanitaNeural',
+          'pause_after_ms': 320,
+          'audio_base64': 'SUQzAw==',
+        }
+      ],
+    });
+    expect(synth.emotion, 'happy');
+    expect(synth.segments.length, 1);
+    expect(synth.segments.first.voiceUsed, 'bn-BD-NabanitaNeural');
+
+    const defaults = VoiceSettings();
+    final updated = defaults.copyWith(speed: 1.15, pitch: 3, emotionalIntensity: 0.8);
+    expect(updated.speed, 1.15);
+    expect(updated.pitch, 3);
+    expect(updated.emotionalIntensity, 0.8);
+  });
+
+  testWidgets('VoiceBarWidget and VoiceControlsSheet smoke test', (WidgetTester tester) async {
+    final controller = VoiceController();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            VoiceBarWidget(controller: controller, onOpenVoiceSettings: _noop),
+            Expanded(child: VoiceControlsSheet(controller: controller)),
+          ],
+        ),
+      ),
+    ));
+    expect(find.text('Speak'), findsOneWidget);
+    expect(find.text('Voice Ready'), findsOneWidget);
+    expect(find.text('AI Voice & Personality Controls'), findsOneWidget);
+    expect(find.text('Speaking Speed'), findsOneWidget);
+    expect(find.text('Emotional Intensity'), findsOneWidget);
+  });
+
+  testWidgets('DynamicChatBubble displays Messenger-style timestamps and Chat view reverses list', (WidgetTester tester) async {
+    final nowLocal = DateTime.now();
+    final todayIso = DateTime(nowLocal.year, nowLocal.month, nowLocal.day, 19, 28).toIso8601String();
+    final olderIso = DateTime(nowLocal.year, nowLocal.month == 1 ? 12 : nowLocal.month - 1, 5, 9, 5).toIso8601String();
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Column(
+          children: [
+            DynamicChatBubble(
+              message: {
+                'role': 'user',
+                'text': 'Hello Jarvis',
+                'created_at': todayIso,
+              },
+            ),
+            DynamicChatBubble(
+              message: {
+                'role': 'assistant',
+                'text': 'Hi there!',
+                'created_at': olderIso,
+              },
+              onSpeakMessage: _noop,
+            ),
+          ],
+        ),
+      ),
+    ));
+
+    expect(find.text('7:28 PM'), findsOneWidget);
+    expect(find.textContaining('9:05 AM'), findsOneWidget);
+    expect(find.text('Listen'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(const JarvisAssistantApp());
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Chat & Voice'));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final chatListFinder = find.ancestor(
+      of: find.byType(DynamicChatBubble).first,
+      matching: find.byType(ListView),
+    );
+    final listView = tester.widget<ListView>(chatListFinder);
+    expect(listView.reverse, isTrue);
   });
 }
 

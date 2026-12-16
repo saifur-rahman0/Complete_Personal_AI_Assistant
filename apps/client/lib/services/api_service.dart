@@ -6,6 +6,7 @@ import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/route_result.dart';
 import 'package:personal_ai_assistant_apps/models/sync_event.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
+import 'package:personal_ai_assistant_apps/models/voice_settings.dart';
 
 class ApiService {
   String gatewayBaseUrl;
@@ -86,22 +87,28 @@ class ApiService {
   }
 
   /// Sends user prompt to Decision Router to classify and auto-dispatch
-  Future<RouteResult> dispatchPrompt(String prompt) async {
+  Future<RouteResult> dispatchPrompt(
+    String prompt, {
+    bool voiceMode = false,
+    String languageMode = 'bangla_mixed',
+    double emotionalIntensity = 0.65,
+  }) async {
     final context = Platform.isAndroid ? 'android' : 'windows';
+    final payload = {
+      'prompt': prompt,
+      'device_context': context,
+      'voice_mode': voiceMode,
+      'language_mode': languageMode,
+      'emotional_intensity': emotionalIntensity,
+    };
     try {
       // First attempt dispatch via Unified Gateway
-      final data = await _httpPost(
-        '$gatewayBaseUrl/api/v1/dispatch',
-        {'prompt': prompt, 'device_context': context},
-      );
+      final data = await _httpPost('$gatewayBaseUrl/api/v1/dispatch', payload);
       return RouteResult.fromDispatchJson(data);
     } catch (_) {
       try {
         // Fallback directly to Decision Router
-        final data = await _httpPost(
-          '$routerServiceBaseUrl/api/v1/router/dispatch',
-          {'prompt': prompt, 'device_context': context},
-        );
+        final data = await _httpPost('$routerServiceBaseUrl/api/v1/router/dispatch', payload);
         return RouteResult.fromDispatchJson(data);
       } catch (e) {
         // Fallback: If router is unavailable, attempt direct task creation
@@ -441,6 +448,7 @@ class ApiService {
         return {
           'role': (map['role'] as String?) ?? 'assistant',
           'text': (map['text'] as String?) ?? '',
+          'created_at': (map['created_at'] as String?) ?? '',
         };
       }).toList();
     } catch (_) {
@@ -699,6 +707,168 @@ class ApiService {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Fetches available expressive AI voice profiles
+  Future<List<VoiceProfileItem>> getVoices() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/voice/voices');
+      final list = (data as List<dynamic>?) ?? [];
+      return list.map((e) => VoiceProfileItem.fromJson(e as Map<String, dynamic>)).toList();
+    } catch (_) {
+      try {
+        final data = await _httpGet('$routerServiceBaseUrl/api/v1/router/voice/voices');
+        final list = (data as List<dynamic>?) ?? [];
+        return list.map((e) => VoiceProfileItem.fromJson(e as Map<String, dynamic>)).toList();
+      } catch (_) {
+        return [];
+      }
+    }
+  }
+
+  /// Synthesizes emotion-modulated spoken segments via Edge Neural TTS
+  Future<VoiceSynthesisResult?> synthesizeVoice({
+    required String text,
+    required VoiceSettings settings,
+    String? userPrompt,
+  }) async {
+    final body = {
+      'text': text,
+      'user_prompt': userPrompt,
+      'voice_id': settings.voiceId,
+      'speed': settings.speed,
+      'pitch': settings.pitch,
+      'volume': settings.volume,
+      'pause_ms': settings.pauseMs,
+      'expressiveness': settings.expressiveness,
+      'emotional_intensity': settings.emotionalIntensity,
+      'mix_bangla_english': settings.mixBanglaEnglish,
+    };
+    try {
+      final data = await _httpPost('$gatewayBaseUrl/api/v1/voice/synthesize', body);
+      return VoiceSynthesisResult.fromJson(data);
+    } catch (_) {
+      try {
+        final data = await _httpPost('$routerServiceBaseUrl/api/v1/router/voice/synthesize', body);
+        return VoiceSynthesisResult.fromJson(data);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  /// Transcribes spoken audio (English, Bangla, or mixed Banglish) via Gemini STT
+  Future<Map<String, dynamic>?> transcribeVoice({
+    required String audioBase64,
+    String mimeType = 'audio/wav',
+    String languageHint = 'bangla_mixed',
+  }) async {
+    final body = {
+      'audio_base64': audioBase64,
+      'mime_type': mimeType,
+      'language_hint': languageHint,
+    };
+    try {
+      return await _httpPost('$gatewayBaseUrl/api/v1/voice/transcribe', body);
+    } catch (_) {
+      try {
+        return await _httpPost('$routerServiceBaseUrl/api/v1/router/voice/transcribe', body);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  /// Streams real-time NDJSON events from either /voice/synthesize/stream or /voice/converse/stream
+  Stream<Map<String, dynamic>> _postNdjsonStream(
+    String primaryUrl,
+    String fallbackUrl,
+    Map<String, dynamic> body,
+  ) async* {
+    HttpClientResponse? response;
+    for (final url in [primaryUrl, fallbackUrl]) {
+      try {
+        final uri = Uri.parse(url);
+        final request = await _client.postUrl(uri);
+        request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+        request.add(utf8.encode(jsonEncode(body)));
+        final resp = await request.close();
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          response = resp;
+          break;
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+    if (response == null) {
+      yield {'type': 'error', 'detail': 'Voice streaming endpoint unreachable.'};
+      return;
+    }
+
+    await for (final line in response.transform(utf8.decoder).transform(const LineSplitter())) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      try {
+        yield jsonDecode(trimmed) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+  }
+
+  /// Streams TTS audio segments sentence-by-sentence in real time
+  Stream<Map<String, dynamic>> synthesizeVoiceStream({
+    required String text,
+    required VoiceSettings settings,
+    String? userPrompt,
+  }) {
+    final body = {
+      'text': text,
+      'user_prompt': userPrompt,
+      'voice_id': settings.voiceId,
+      'speed': settings.speed,
+      'pitch': settings.pitch,
+      'volume': settings.volume,
+      'pause_ms': settings.pauseMs,
+      'expressiveness': settings.expressiveness,
+      'emotional_intensity': settings.emotionalIntensity,
+      'mix_bangla_english': settings.mixBanglaEnglish,
+    };
+    return _postNdjsonStream(
+      '$gatewayBaseUrl/api/v1/voice/synthesize/stream',
+      '$routerServiceBaseUrl/api/v1/router/voice/synthesize/stream',
+      body,
+    );
+  }
+
+  /// Streams real-time voice turn: audio -> STT transcript -> AI reply -> TTS chunks
+  Stream<Map<String, dynamic>> converseVoiceStream({
+    String? audioBase64,
+    String? prompt,
+    required VoiceSettings settings,
+    bool speakReply = true,
+  }) {
+    final context = Platform.isAndroid ? 'android' : 'windows';
+    final body = {
+      'audio_base64': ?audioBase64,
+      'mime_type': 'audio/wav',
+      'prompt': ?prompt,
+      'device_context': context,
+      'language_mode': settings.languageMode,
+      'voice_id': settings.voiceId,
+      'speed': settings.speed,
+      'pitch': settings.pitch,
+      'volume': settings.volume,
+      'pause_ms': settings.pauseMs,
+      'expressiveness': settings.expressiveness,
+      'emotional_intensity': settings.emotionalIntensity,
+      'mix_bangla_english': settings.mixBanglaEnglish,
+      'speak_reply': speakReply,
+    };
+    return _postNdjsonStream(
+      '$gatewayBaseUrl/api/v1/voice/converse/stream',
+      '$routerServiceBaseUrl/api/v1/router/voice/converse/stream',
+      body,
+    );
   }
 }
 
