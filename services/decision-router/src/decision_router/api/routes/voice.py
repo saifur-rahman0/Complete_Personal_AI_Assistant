@@ -1,7 +1,7 @@
 import json
 import logging
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, WebSocket, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -15,6 +15,7 @@ from decision_router.voice.engine import (
     VoiceSynthesisResponse,
     voice_engine,
 )
+from decision_router.voice.live_relay import relay_live_voice_session
 
 logger = logging.getLogger("decision_router.api.voice")
 router = APIRouter(prefix="/api/v1/router/voice", tags=["voice"])
@@ -181,4 +182,23 @@ def transcribe_voice(req: TranscribeRequest) -> TranscribeResponse:
         text=res.get("text", ""),
         language=res.get("language", "mixed"),
         emotion=res.get("emotion", "neutral"),
+    )
+
+
+@router.websocket("/ws/live")
+async def voice_live_ws(
+    websocket: WebSocket,
+    voice_id: str = Query(default="bd_mix_female"),
+    language_mode: str = Query(default="bangla_mixed"),
+    emotional_intensity: float = Query(default=0.65, ge=0.0, le=1.0),
+    device_context: str = Query(default="windows"),
+) -> None:
+    """Bidirectional Stonic-style Gemini Live (gemini-4-live) audio relay."""
+    await relay_live_voice_session(
+        websocket,
+        dispatch_fn=dispatch_prompt,
+        voice_id=voice_id,
+        language_mode=language_mode,
+        emotional_intensity=emotional_intensity,
+        device_context=device_context,
     )

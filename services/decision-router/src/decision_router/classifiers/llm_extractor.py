@@ -1,5 +1,6 @@
 import json
 import logging
+import time
 from typing import Any, Dict, List, Optional
 import httpx
 from decision_router.config import settings
@@ -72,6 +73,7 @@ class LLMToolExtractor:
     def __init__(self, base_url: Optional[str] = None, model: Optional[str] = None) -> None:
         self.base_url = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
         self.model = model or settings.OLLAMA_MODEL
+        self._model_cooldowns: Dict[str, float] = {}
 
     def generate_chat_response(
         self,
@@ -83,7 +85,7 @@ class LLMToolExtractor:
     ) -> Optional[str]:
         """
         Generates conversational response using configured provider with multi-turn context:
-        1. Google Gemini (gemini-3.8-flash)
+        1. Google Gemini (gemini-4-hydrogen primary, Flash fallbacks)
         2. Groq (Llama-3.3-70B)
         3. OpenAI / compatible
         4. Local Ollama (fallback)
@@ -163,20 +165,20 @@ class LLMToolExtractor:
         headers = {"Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY}
         for model_name in self._get_gemini_models():
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            payload["generationConfig"] = self._build_generation_config(
+                model_name,
+                temperature=0.1,
+                max_output_tokens=512,
+            )
             try:
                 with httpx.Client(timeout=12.0, headers=headers) as client:
                     resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
                     if resp.status_code in (404, 500, 503, 429):
+                        self._mark_model_cooldown(model_name, resp.status_code)
                         continue
                     resp.raise_for_status()
                     data = resp.json()
-                    raw = (
-                        data.get("candidates", [{}])[0]
-                        .get("content", {})
-                        .get("parts", [{}])[0]
-                        .get("text", "")
-                        .strip()
-                    )
+                    raw = self._extract_candidate_text(data)
                     if not raw:
                         continue
                     if raw.startswith("```"):
@@ -191,21 +193,62 @@ class LLMToolExtractor:
                     except Exception:
                         return {"text": raw, "language": "mixed", "emotion": "neutral"}
             except Exception as e:
+                self._mark_model_cooldown(model_name)
                 logger.warning(f"Gemini STT failed on {model_name}: {e}")
         return None
 
+    def _mark_model_cooldown(self, model_name: str, status_code: Optional[int] = None) -> None:
+        ttl = 3600.0 if status_code == 404 else 45.0
+        self._model_cooldowns[model_name] = time.monotonic() + ttl
+
     def _get_gemini_models(self) -> List[str]:
-        configured = settings.GEMINI_MODEL or "gemini-3.8-flash"
+        configured = settings.GEMINI_MODEL or "gemini-4-hydrogen"
         defaults = [
             configured,
+            "gemini-4-hydrogen",
+            "gemini-flash-lite-latest",
             "gemini-3.8-flash",
-            "gemini-3.6-flash",
-            "gemini-3.7-flash",
-            "gemini-3.5-flash",
             "gemini-flash-latest",
         ]
         seen = set()
-        return [x for x in defaults if not (x in seen or seen.add(x))]
+        unique = [x for x in defaults if not (x in seen or seen.add(x))]
+        now = time.monotonic()
+        active = [m for m in unique if self._model_cooldowns.get(m, 0.0) <= now]
+        return active or [configured]
+
+    @staticmethod
+    def _extract_candidate_text(data: Dict[str, Any]) -> str:
+        """Extracts non-thought answer text from Gemini candidate parts."""
+        candidates = data.get("candidates", [])
+        if not candidates:
+            return ""
+        parts = candidates[0].get("content", {}).get("parts", [])
+        non_thought = [
+            p.get("text", "")
+            for p in parts
+            if isinstance(p, dict) and p.get("text") and not p.get("thought")
+        ]
+        if non_thought:
+            return "\n".join(non_thought).strip()
+        all_text = [p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text")]
+        return "\n".join(all_text).strip()
+
+    @staticmethod
+    def _build_generation_config(
+        model_name: str,
+        *,
+        temperature: float,
+        max_output_tokens: Optional[int] = None,
+        response_mime_type: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        cfg: Dict[str, Any] = {"temperature": temperature}
+        if max_output_tokens is not None:
+            cfg["maxOutputTokens"] = max_output_tokens
+        if response_mime_type is not None:
+            cfg["responseMimeType"] = response_mime_type
+        if model_name.startswith("gemini-4"):
+            cfg["thinkingConfig"] = {"thinkingLevel": "LOW"}
+        return cfg
 
     @staticmethod
     def prune_text(text: str, max_chars: int = 300) -> str:
@@ -266,18 +309,22 @@ class LLMToolExtractor:
         else:
             formatted_turns.append({"role": "user", "parts": [{"text": prompt}]})
 
-        payload = {
-            "systemInstruction": {
-                "parts": [{"text": system_prompt}]
-            },
-            "contents": formatted_turns,
-            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 450},
-        }
-
         for model_name in self._get_gemini_models():
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            gen_cfg = self._build_generation_config(
+                model_name,
+                temperature=0.7,
+                max_output_tokens=600,
+            )
+            payload = {
+                "systemInstruction": {
+                    "parts": [{"text": system_prompt}]
+                },
+                "contents": formatted_turns,
+                "generationConfig": gen_cfg,
+            }
             try:
-                with httpx.Client(timeout=6.0, headers=headers) as client:
+                with httpx.Client(timeout=7.0, headers=headers) as client:
                     resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
                     # If systemInstruction returned 400 on older endpoint, fallback without systemInstruction
                     if resp.status_code == 400 and "systemInstruction" in payload:
@@ -285,21 +332,22 @@ class LLMToolExtractor:
                             "contents": [
                                 {"parts": [{"text": f"{system_prompt}\n\nContext history: {history}\n\nUser: {prompt}"}]}
                             ],
-                            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 450},
+                            "generationConfig": gen_cfg,
                         }
                         resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=fallback_payload)
 
                     if resp.status_code in (404, 500, 503, 429):
+                        self._mark_model_cooldown(model_name, resp.status_code)
                         logger.info(f"Gemini {model_name} returned {resp.status_code}; trying next candidate.")
                         continue
                     resp.raise_for_status()
                     data = resp.json()
-                    candidates = data.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        if parts and "text" in parts[0]:
-                            return parts[0]["text"].strip()
+                    text = self._extract_candidate_text(data)
+                    if text:
+                        logger.info(f"Gemini chat response served by {model_name}.")
+                        return text
             except Exception as e:
+                self._mark_model_cooldown(model_name)
                 logger.warning(f"Error calling Gemini with model {model_name}: {e}")
 
         return None
@@ -418,19 +466,25 @@ class LLMToolExtractor:
 
             for model_name in self._get_gemini_models():
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+                payload["generationConfig"] = self._build_generation_config(
+                    model_name,
+                    temperature=0.0,
+                    response_mime_type="application/json",
+                )
                 try:
-                    with httpx.Client(timeout=6.0, headers=headers) as client:
+                    with httpx.Client(timeout=8.0, headers=headers) as client:
                         resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
                         if resp.status_code in (404, 500, 503, 429):
+                            self._mark_model_cooldown(model_name, resp.status_code)
                             continue
                         resp.raise_for_status()
                         data = resp.json()
-                        candidates = data.get("candidates", [])
-                        if candidates:
-                            text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                        text = self._extract_candidate_text(data)
+                        if text:
                             parsed = json.loads(text)
                             return {k: v for k, v in parsed.items() if v is not None}
                 except Exception as e:
+                    self._mark_model_cooldown(model_name)
                     logger.warning(f"Error extracting parameters with Gemini ({model_name}): {e}")
 
         # 2. Local Ollama fallback
@@ -503,19 +557,24 @@ Instructions:
                 }
                 for model_name in self._get_gemini_models():
                     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+                    payload["generationConfig"] = self._build_generation_config(
+                        model_name,
+                        temperature=0.4,
+                        max_output_tokens=450,
+                    )
                     try:
-                        with httpx.Client(timeout=6.0, headers=headers) as client:
+                        with httpx.Client(timeout=7.0, headers=headers) as client:
                             resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
                             if resp.status_code in (404, 500, 503, 429):
+                                self._mark_model_cooldown(model_name, resp.status_code)
                                 continue
                             resp.raise_for_status()
                             data = resp.json()
-                            candidates = data.get("candidates", [])
-                            if candidates:
-                                parts = candidates[0].get("content", {}).get("parts", [])
-                                if parts and "text" in parts[0]:
-                                    return parts[0]["text"].strip()
+                            text = self._extract_candidate_text(data)
+                            if text:
+                                return text
                     except Exception as e:
+                        self._mark_model_cooldown(model_name)
                         logger.warning(f"Error synthesizing file reply with Gemini ({model_name}): {e}")
             except Exception as e:
                 logger.warning(f"Error in Gemini synthesize_file_reply: {e}")

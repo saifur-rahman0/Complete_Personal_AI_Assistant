@@ -32,7 +32,25 @@ class _AiOrbWidgetState extends State<AiOrbWidget> with SingleTickerProviderStat
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
-    )..repeat();
+    );
+    _syncAnimationState();
+  }
+
+  void _syncAnimationState() {
+    final shouldAnimate = !widget.isSleeping && !widget.isQuiet;
+    if (shouldAnimate && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!shouldAnimate && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant AiOrbWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isSleeping != widget.isSleeping || oldWidget.isQuiet != widget.isQuiet) {
+      _syncAnimationState();
+    }
   }
 
   @override

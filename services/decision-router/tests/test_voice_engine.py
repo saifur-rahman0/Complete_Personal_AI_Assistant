@@ -83,3 +83,132 @@ def test_voice_endpoints(client):
         )
         assert stt.status_code == 200
         assert stt.json()["language"] == "mixed"
+
+
+def test_live_relay_setup_payload_and_voice_mapping():
+    from decision_router.voice.live_relay import build_live_setup_payload, resolve_live_voice_name
+
+    assert resolve_live_voice_name("bd_mix_female") == "Aoede"
+    assert resolve_live_voice_name("bd_mix_male") == "Charon"
+
+    payload = build_live_setup_payload(
+        model_name="gemini-4-live",
+        voice_id="bd_mix_female",
+        language_mode="bangla_mixed",
+        emotional_intensity=0.85,
+    )
+    setup = payload["setup"]
+    assert setup["model"] == "models/gemini-4-live"
+    assert setup["generationConfig"]["responseModalities"] == ["AUDIO"]
+    assert setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Aoede"
+    assert "dispatch_assistant_action" in str(setup["tools"])
+
+
+def test_live_relay_ws_bidirectional_and_tool_call(client):
+    import base64
+    import json
+    import aiohttp
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    pcm_sample = b"\x01\x02\x03\x04"
+
+    class _FakeGeminiWs:
+        def __init__(self):
+            self.closed = False
+            self.sent = []
+            self._msgs = [
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
+                        "serverContent": {
+                            "inputTranscription": {"text": "Find my PDFs"},
+                            "outputTranscription": {"text": "Checking now!"},
+                            "modelTurn": {
+                                "parts": [
+                                    {
+                                        "inlineData": {
+                                            "mimeType": "audio/pcm;rate=24000",
+                                            "data": base64.b64encode(pcm_sample).decode("ascii"),
+                                        }
+                                    }
+                                ]
+                            },
+                        }
+                    }),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
+                        "toolCall": {
+                            "functionCalls": [
+                                {
+                                    "id": "call-1",
+                                    "name": "dispatch_assistant_action",
+                                    "args": {"command": "Find all PDFs in Downloads"},
+                                }
+                            ]
+                        }
+                    }),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
+                        "serverContent": {
+                            "interrupted": True,
+                            "turnComplete": True,
+                        }
+                    }),
+                ),
+            ]
+
+        async def send_str(self, payload: str):
+            self.sent.append(json.loads(payload))
+
+        async def close(self):
+            self.closed = True
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self._msgs:
+                raise StopAsyncIteration
+            return self._msgs.pop(0)
+
+    fake_ws = _FakeGeminiWs()
+    mock_dispatch_res = MagicMock()
+    mock_dispatch_res.message = "Found 2 PDF files in Downloads."
+    mock_dispatch_res.task = None
+    mock_dispatch_res.decision.model_dump.return_value = {"intent": "file_management"}
+
+    async def _fake_connect(*args, **kwargs):
+        return fake_ws, "gemini-4-live"
+
+    with patch("decision_router.voice.live_relay._connect_gemini_live", side_effect=_fake_connect):
+        with patch("decision_router.api.routes.voice.dispatch_prompt", return_value=mock_dispatch_res):
+            with client.websocket_connect("/api/v1/router/voice/ws/live?voice_id=bd_mix_female") as ws:
+                ready = ws.receive_json()
+                assert ready == {"type": "ready", "model": "gemini-4-live", "voice_name": "Aoede"}
+
+                ws.send_bytes(b"\x10\x20\x30\x40")
+
+                seen_types = []
+                seen_binary = []
+                for _ in range(7):
+                    msg = ws.receive()
+                    if msg.get("bytes"):
+                        seen_binary.append(msg["bytes"])
+                    elif msg.get("text"):
+                        ev = json.loads(msg["text"])
+                        seen_types.append(ev["type"])
+                        if ev["type"] == "turn_complete":
+                            break
+
+                assert seen_binary == [pcm_sample]
+                assert "input_transcript" in seen_types
+                assert "output_transcript" in seen_types
+                assert "action_result" in seen_types
+                assert "interrupted" in seen_types
+                assert "turn_complete" in seen_types
+                assert any("toolResponse" in s for s in fake_ws.sent)

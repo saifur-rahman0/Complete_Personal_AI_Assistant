@@ -810,5 +810,159 @@
     "text": "I'm Jarvis, your personal companion across your computer and phone. I can chat with you naturally in English or Bangla, search and organize your files, monitor system health, set reminders, or research things online. Just tell me what you need.",
     "device": "assistant",
     "created_at": "2026-12-14T13:49:44.763056+00:00"
+  },
+  {
+    "id": "msg_baead1e6",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-16T16:26:14.103876+00:00"
+  },
+  {
+    "id": "msg_74da5450",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-16T16:26:14.346036+00:00"
+  },
+  {
+    "id": "msg_d9419cba",
+    "role": "user",
+    "text": "helo",
+    "device": "unknown",
+    "created_at": "2026-12-16T16:50:35.860723+00:00"
+  },
+  {
+    "id": "msg_7a439389",
+    "role": "assistant",
+    "text": "Hello! I see you sent a few messages from your phone, including a note to clean up the desktop. \n\nLet me know if you want me to start organizing those files on your computer screen right away, or if there is something else you would like to handle first.",
+    "device": "assistant",
+    "created_at": "2026-12-16T16:51:04.403562+00:00"
+  },
+  {
+    "id": "msg_617f8c7a",
+    "role": "user",
+    "text": "hi",
+    "device": "unknown",
+    "created_at": "2026-12-16T16:52:20.073703+00:00"
+  },
+  {
+    "id": "msg_a92cf299",
+    "role": "assistant",
+    "text": "Hello! I am Jarvis, your personal AI companion. It's always good to hear from you. How can I make things easier for you today?",
+    "device": "assistant",
+    "created_at": "2026-12-16T16:52:20.829341+00:00"
+  },
+  {
+    "id": "msg_40a7f363",
+    "role": "user",
+    "text": "can you talk in bangla?",
+    "device": "unknown",
+    "created_at": "2026-12-16T16:52:56.094484+00:00"
+  },
+  {
+    "id": "msg_c01e1c6a",
+    "role": "assistant",
+    "text": "\u09b9\u09cd\u09af\u09be\u0981, \u0985\u09ac\u09b6\u09cd\u09af\u0987! \u0986\u09ae\u09bf \u09ac\u09be\u0982\u09b2\u09be\u09af\u09bc \u0995\u09a5\u09be \u09ac\u09b2\u09a4\u09c7 \u09aa\u09be\u09b0\u09bf\u0964 \u0986\u09aa\u09a8\u09be\u09b0 \u09b8\u09be\u09a5\u09c7 \u09ac\u09be\u0982\u09b2\u09be\u09af\u09bc \u0995\u09a5\u09be \u09ac\u09b2\u09a4\u09c7 \u0986\u09ae\u09be\u09b0 \u0996\u09c1\u09ac \u09ad\u09be\u09b2\u09cb \u09b2\u09be\u0997\u09ac\u09c7\u0964 \u09ac\u09b2\u09c1\u09a8, \u0986\u099c \u0986\u09ae\u09bf \u0986\u09aa\u09a8\u09be\u0995\u09c7 \u0995\u09c0\u09ad\u09be\u09ac\u09c7 \u09b8\u09be\u09b9\u09be\u09af\u09cd\u09af \u0995\u09b0\u09a4\u09c7 \u09aa\u09be\u09b0\u09bf?",
+    "device": "assistant",
+    "created_at": "2026-12-16T16:53:00.296074+00:00"
+  },
+  {
+    "id": "msg_b866a63f",
+    "role": "user",
+    "text": "amar memory te ki ki save kora ase?",
+    "device": "unknown",
+    "created_at": "2026-12-16T16:53:35.349462+00:00"
+  },
+  {
+    "id": "msg_51991d79",
+    "role": "assistant",
+    "text": "\u0986\u09aa\u09a8\u09be\u09b0 memory-\u09a4\u09c7 \u0995\u09bf \u0995\u09bf save \u0995\u09b0\u09be \u0986\u099b\u09c7, \u09b8\u09c7\u099f\u09be \u098f\u0987 \u09ae\u09c1\u09b9\u09c2\u09b0\u09cd\u09a4\u09c7 \u09b8\u09b0\u09be\u09b8\u09b0\u09bf \u09a6\u09c7\u0996\u09be \u0986\u09ae\u09be\u09b0 \u09aa\u0995\u09cd\u09b7\u09c7 \u09b8\u09ae\u09cd\u09ad\u09ac \u09b9\u099a\u09cd\u099b\u09c7 \u09a8\u09be, \u0995\u09be\u09b0\u09a3 \u0986\u09ae\u09bf \u0986\u09aa\u09a8\u09be\u09b0 \u09b8\u09bf\u09b8\u09cd\u099f\u09c7\u09ae \u09ac\u09be \u09b2\u09cb\u0995\u09be\u09b2 \u09b8\u09cd\u099f\u09cb\u09b0\u09c7\u099c \u098f\u0995\u09ac\u09be\u09b0\u09c7 \u09b8\u09ac \u09b8\u09cd\u0995\u09cd\u09af\u09be\u09a8 \u0995\u09b0\u09a4\u09c7 \u09aa\u09be\u09b0\u09bf \u09a8\u09be\u0964 \u09a4\u09ac\u09c7 \u0986\u09aa\u09a8\u09bf \u09af\u09a6\u09bf \u0995\u09cb\u09a8\u09cb \u09a8\u09bf\u09b0\u09cd\u09a6\u09bf\u09b7\u09cd\u099f \u09a8\u09cb\u099f, \u09ab\u09be\u0987\u09b2 \u09ac\u09be \u09aa\u09cd\u09b0\u099c\u09c7\u0995\u09cd\u099f\u09c7\u09b0 \u0995\u09a5\u09be \u099c\u09be\u09a8\u09a4\u09c7 \u099a\u09be\u09a8, \u0986\u09ae\u09be\u0995\u09c7 \u098f\u0995\u099f\u09c1 \u09b9\u09bf\u09a8\u09cd\u099f \u09a6\u09bf\u09a8\u0964 \u0986\u09ae\u09bf \u0996\u09c1\u0981\u099c\u09c7 \u09ac\u09c7\u09b0 \u0995\u09b0\u09a4\u09c7 \u09b8\u09be\u09b9\u09be\u09af\u09cd\u09af \u0995\u09b0\u09ac\u0964",
+    "device": "assistant",
+    "created_at": "2026-12-16T16:53:58.111808+00:00"
+  },
+  {
+    "id": "msg_aad93231",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-16T17:01:04.280131+00:00"
+  },
+  {
+    "id": "msg_a706a6b5",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-16T17:01:05.828206+00:00"
+  },
+  {
+    "id": "msg_0104c72d",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-16T17:16:54.281557+00:00"
+  },
+  {
+    "id": "msg_69392959",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-16T17:16:54.963533+00:00"
+  },
+  {
+    "id": "msg_43dc9d62",
+    "role": "user",
+    "text": "Clean desktop",
+    "device": "mobile-1",
+    "created_at": "2026-12-16T17:18:08.945130+00:00"
+  },
+  {
+    "id": "msg_64b50ed2",
+    "role": "user",
+    "text": "Hello from Phone",
+    "device": "android_phone",
+    "created_at": "2026-12-16T17:18:09.532456+00:00"
+  },
+  {
+    "id": "msg_39a6c3c5",
+    "role": "user",
+    "text": "Hello Jarvis",
+    "device": "win-test",
+    "created_at": "2026-12-16T17:18:09.718869+00:00"
+  },
+  {
+    "id": "msg_320f3391",
+    "role": "assistant",
+    "text": "Hi! Great to hear from you.",
+    "device": "assistant",
+    "created_at": "2026-12-16T17:18:09.729360+00:00"
+  },
+  {
+    "id": "msg_307f77b9",
+    "role": "user",
+    "text": "hi",
+    "device": "unknown",
+    "created_at": "2026-12-16T17:32:42.143816+00:00"
+  },
+  {
+    "id": "msg_f23899cb",
+    "role": "assistant",
+    "text": "Hello! I am Jarvis, your personal AI companion. It's always good to hear from you. How can I make things easier for you today?",
+    "device": "assistant",
+    "created_at": "2026-12-16T17:32:43.850222+00:00"
+  },
+  {
+    "id": "msg_afc39645",
+    "role": "user",
+    "text": "tumi ki ki korte paro",
+    "device": "unknown",
+    "created_at": "2026-12-16T17:36:13.825485+00:00"
+  },
+  {
+    "id": "msg_a7f224df",
+    "role": "assistant",
+    "text": "\u0986\u09ae\u09bf \u09ae\u09c2\u09b2\u09a4 \u0986\u09aa\u09a8\u09be\u09b0 \u09b8\u09ac kind of digital assistant \u09b9\u09bf\u09b8\u09c7\u09ac\u09c7 \u0995\u09be\u099c \u0995\u09b0\u09a4\u09c7 \u09aa\u09be\u09b0\u09bf\u0964 \u09a7\u09b0\u09c1\u09a8, \u0986\u09aa\u09a8\u09be\u09b0 schedule \u0997\u09c1\u099b\u09bf\u09df\u09c7 \u09a6\u09c7\u0993\u09df\u09be, \u0995\u09cb\u09a8\u09cb \u099c\u099f\u09bf\u09b2 \u09ac\u09bf\u09b7\u09df \u09b8\u09b9\u099c \u0995\u09b0\u09c7 \u09ac\u09c1\u099d\u09bf\u09df\u09c7 \u09ac\u09b2\u09be, \u09ac\u09be \u09ae\u09c1\u09a1 \u09ad\u09be\u09b2\u09cb \u0995\u09b0\u09be\u09b0 \u099c\u09a8\u09cd\u09af \u098f\u0995\u099f\u09c1 \u0986\u09a1\u09cd\u09a1\u09be \u09a6\u09c7\u0993\u09df\u09be\u2014\u09b8\u09ac\u0995\u09bf\u099b\u09c1\u09a4\u09c7\u0987 \u0986\u09ae\u09bf \u09aa\u09be\u09b6\u09c7 \u0986\u099b\u09bf\u0964 \u09a4\u09be\u099b\u09be\u09dc\u09be coding, writing, \u0986\u09b0 research-\u098f\u09b0 \u0995\u09be\u099c\u09c7\u0993 \u0986\u09ae\u09be\u0995\u09c7 \u09aa\u09c1\u09b0\u09cb\u09aa\u09c1\u09b0\u09bf rely\n \u0995\u09b0\u09a4\u09c7 \u09aa\u09be\u09b0\u09c7\u09a8\u0964 \u09ac\u09b2\u09c1\u09a8 \u09a4\u09cb, \u0986\u099c \u0986\u09aa\u09a8\u09be\u0995\u09c7 \u09a0\u09bf\u0995 \u0995\u09cb\u09a8 \u09a6\u09bf\u0995\u099f\u09be\u09a4\u09c7 \u09b8\u09ac\u099a\u09c7\u09df\u09c7 \u09ac\u09c7\u09b6\u09bf \u09b8\u09be\u09b9\u09be\u09af\u09cd\u09af \u0995\u09b0\u09a4\u09c7 \u09aa\u09be\u09b0\u09bf?",
+    "device": "assistant",
+    "created_at": "2026-12-16T17:36:27.277198+00:00"
   }
 ]

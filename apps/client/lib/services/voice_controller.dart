@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -98,6 +99,20 @@ class VoiceController extends ChangeNotifier {
   Completer<void>? _segmentCompleter;
   Completer<void>? _queueWakeup;
 
+  // Gemini 4 Live full-duplex WebSocket session state
+  bool _isLiveSession = false;
+  int _liveGeneration = 0;
+  WebSocket? _liveWs;
+  StreamSubscription<Uint8List>? _micStreamSub;
+  StreamSubscription<dynamic>? _liveWsSub;
+  final BytesBuilder _pcmPlaybackBuf = BytesBuilder(copy: false);
+  final Queue<Uint8List> _liveWavQueue = Queue<Uint8List>();
+  bool _isDrainingLiveWav = false;
+  Completer<void>? _liveWavWakeup;
+  final StringBuffer _liveUserBuf = StringBuffer();
+  final StringBuffer _liveAssistantBuf = StringBuffer();
+  int _liveTickCount = 0;
+
   Future<void> Function(String transcript)? onTranscriptReady;
   void Function(String transcript)? onStreamTranscript;
   void Function(String replyText)? onStreamReply;
@@ -114,6 +129,7 @@ class VoiceController extends ChangeNotifier {
   bool get isListening => _state == VoiceSessionState.listening;
   bool get isSpeaking => _state == VoiceSessionState.speaking;
   bool get isPaused => _state == VoiceSessionState.paused;
+  bool get isLiveSession => _isLiveSession;
 
   AudioRecorder _ensureRecorder() {
     _recorder ??= AudioRecorder();
@@ -167,8 +183,378 @@ class VoiceController extends ChangeNotifier {
     return '${dir.path}${Platform.pathSeparator}$name';
   }
 
+  /// Wraps raw 24 kHz 16-bit mono little-endian PCM bytes into a playable WAV container.
+  static Uint8List pcm24kToWav(Uint8List pcmBytes) {
+    const int sampleRate = 24000;
+    const int channels = 1;
+    const int bitsPerSample = 16;
+    const int byteRate = sampleRate * channels * (bitsPerSample ~/ 8);
+    const int blockAlign = channels * (bitsPerSample ~/ 8);
+    final int dataLen = pcmBytes.length;
+    final header = ByteData(44);
+    // "RIFF"
+    header.setUint8(0, 0x52);
+    header.setUint8(1, 0x49);
+    header.setUint8(2, 0x46);
+    header.setUint8(3, 0x46);
+    header.setUint32(4, 36 + dataLen, Endian.little);
+    // "WAVEfmt "
+    header.setUint8(8, 0x57);
+    header.setUint8(9, 0x41);
+    header.setUint8(10, 0x56);
+    header.setUint8(11, 0x45);
+    header.setUint8(12, 0x66);
+    header.setUint8(13, 0x6D);
+    header.setUint8(14, 0x74);
+    header.setUint8(15, 0x20);
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, channels, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, byteRate, Endian.little);
+    header.setUint16(32, blockAlign, Endian.little);
+    header.setUint16(34, bitsPerSample, Endian.little);
+    // "data"
+    header.setUint8(36, 0x64);
+    header.setUint8(37, 0x61);
+    header.setUint8(38, 0x74);
+    header.setUint8(39, 0x61);
+    header.setUint32(40, dataLen, Endian.little);
+
+    final out = Uint8List(44 + dataLen);
+    out.setRange(0, 44, header.buffer.asUint8List());
+    out.setRange(44, 44 + dataLen, pcmBytes);
+    return out;
+  }
+
+  /// Toggles Stonic-style real-time Gemini 4 Live bidirectional voice session.
+  Future<void> toggleLiveSession() async {
+    if (_isLiveSession) {
+      await stopLiveSession();
+    } else {
+      await startLiveSession();
+    }
+  }
+
+  /// Starts real-time full-duplex Gemini 4 Live WebSocket audio streaming.
+  Future<void> startLiveSession() async {
+    if (_isLiveSession) return;
+    await stopSpeaking(resetToIdle: false);
+    _vadTimer?.cancel();
+
+    try {
+      final recorder = _ensureRecorder();
+      final permitted = await recorder.hasPermission();
+      if (!permitted) {
+        _statusMessage = 'Microphone permission denied.';
+        _state = VoiceSessionState.idle;
+        notifyListeners();
+        return;
+      }
+
+      _state = VoiceSessionState.thinking;
+      _statusMessage = 'Connecting Gemini 4 Live...';
+      notifyListeners();
+
+      WebSocket? connectedWs;
+      for (final uri in apiService.buildLiveVoiceUris(_settings)) {
+        try {
+          connectedWs = await WebSocket.connect(uri.toString()).timeout(const Duration(seconds: 5));
+          break;
+        } catch (_) {
+          connectedWs = null;
+        }
+      }
+
+      if (connectedWs == null) {
+        await startListening(forceStandard: true);
+        return;
+      }
+
+      _liveWs = connectedWs;
+      _isLiveSession = true;
+      _liveGeneration++;
+      _pcmPlaybackBuf.clear();
+      _liveWavQueue.clear();
+      _liveUserBuf.clear();
+      _liveAssistantBuf.clear();
+      _liveTickCount = 0;
+
+      final readyCompleter = Completer<bool>();
+      final int sessionGen = _liveGeneration;
+
+      _liveWsSub = connectedWs.listen(
+        (dynamic event) {
+          if (!_isLiveSession || sessionGen != _liveGeneration) return;
+          if (event is List<int>) {
+            _handleLiveAudioBytes(Uint8List.fromList(event));
+            return;
+          }
+          if (event is String) {
+            try {
+              final data = jsonDecode(event) as Map<String, dynamic>;
+              final type = data['type'] as String? ?? '';
+              if (type == 'ready') {
+                if (!readyCompleter.isCompleted) readyCompleter.complete(true);
+                _state = VoiceSessionState.listening;
+                _statusMessage = 'Live (${data['model'] ?? 'gemini-4-live'}) • Speak naturally';
+                notifyListeners();
+              } else if (type == 'error') {
+                if (!readyCompleter.isCompleted) readyCompleter.complete(false);
+                _statusMessage = (data['detail'] as String?) ?? 'Live session error';
+                notifyListeners();
+              } else {
+                _handleLiveControlEvent(data);
+              }
+            } catch (_) {}
+          }
+        },
+        onError: (_) {
+          if (!readyCompleter.isCompleted) readyCompleter.complete(false);
+          unawaited(stopLiveSession());
+        },
+        onDone: () {
+          if (!readyCompleter.isCompleted) readyCompleter.complete(false);
+          unawaited(stopLiveSession());
+        },
+        cancelOnError: true,
+      );
+
+      final isReady = await readyCompleter.future.timeout(const Duration(seconds: 7), onTimeout: () => false);
+      if (!isReady || !_isLiveSession) {
+        await stopLiveSession();
+        await startListening(forceStandard: true);
+        return;
+      }
+
+      final micStream = await recorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+      );
+
+      _micStreamSub = micStream.listen(
+        (Uint8List pcmChunk) {
+          if (!_isLiveSession || _liveWs == null) return;
+          if (!_settings.isMuted) {
+            try {
+              _liveWs!.add(pcmChunk);
+            } catch (_) {}
+          }
+          _updateLiveMicWaveform(pcmChunk);
+        },
+        onError: (_) => unawaited(stopLiveSession()),
+      );
+    } catch (_) {
+      await stopLiveSession();
+      await startListening(forceStandard: true);
+    }
+  }
+
+  void _updateLiveMicWaveform(Uint8List pcmChunk) {
+    if (pcmChunk.length < 4) return;
+    _liveTickCount++;
+    if (_liveTickCount % 2 != 0) return;
+
+    double sumSq = 0;
+    final sampleCount = pcmChunk.length ~/ 2;
+    final bd = ByteData.sublistView(pcmChunk);
+    final step = math.max(1, sampleCount ~/ 32);
+    int counted = 0;
+    for (int i = 0; i < sampleCount; i += step) {
+      final s = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      sumSq += s * s;
+      counted++;
+    }
+    final rms = counted > 0 ? math.sqrt(sumSq / counted) : 0.0;
+    final level = (0.08 + rms * 3.8).clamp(0.06, 1.0);
+    _waveformBars.removeAt(0);
+    _waveformBars.add(level);
+    notifyListeners();
+  }
+
+  void _handleLiveAudioBytes(Uint8List pcmOut) {
+    if (_settings.isMuted) return;
+    _pcmPlaybackBuf.add(pcmOut);
+    // Flush quickly on first chunk (~200ms) for ~380-550ms audio start, then ~500ms blocks
+    final threshold = _isDrainingLiveWav || _liveWavQueue.isNotEmpty ? 24000 : 9600;
+    if (_pcmPlaybackBuf.length >= threshold) {
+      _flushPcmBufferToQueue();
+    }
+  }
+
+  void _flushPcmBufferToQueue() {
+    if (_pcmPlaybackBuf.isEmpty) return;
+    final raw = _pcmPlaybackBuf.takeBytes();
+    _liveWavQueue.add(pcm24kToWav(raw));
+    if (_state != VoiceSessionState.speaking) {
+      _state = VoiceSessionState.speaking;
+      _statusMessage = 'Speaking (Gemini 4 Live)';
+      notifyListeners();
+    }
+    if (_liveWavWakeup != null && !_liveWavWakeup!.isCompleted) {
+      _liveWavWakeup!.complete();
+    }
+    if (!_isDrainingLiveWav) {
+      unawaited(_drainLiveWavQueue(_liveGeneration));
+    }
+  }
+
+  Future<void> _drainLiveWavQueue(int gen) async {
+    if (_isDrainingLiveWav) return;
+    _isDrainingLiveWav = true;
+
+    try {
+      final player = _ensurePlayer();
+      await player.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+      while (_isLiveSession && gen == _liveGeneration) {
+        if (_liveWavQueue.isEmpty) {
+          if (_state == VoiceSessionState.speaking) {
+            _state = VoiceSessionState.listening;
+            _statusMessage = 'Live • Listening...';
+            notifyListeners();
+          }
+          _liveWavWakeup = Completer<void>();
+          await _liveWavWakeup!.future.timeout(const Duration(seconds: 20), onTimeout: () {});
+          continue;
+        }
+        final wavBytes = _liveWavQueue.removeFirst();
+        _segmentCompleter = Completer<void>();
+        try {
+          await player.play(BytesSource(wavBytes));
+          await _segmentCompleter!.future.timeout(const Duration(seconds: 10), onTimeout: () {});
+        } catch (_) {}
+      }
+    } finally {
+      _isDrainingLiveWav = false;
+    }
+  }
+
+  void _flushLiveUserTranscript() {
+    final userText = _liveUserBuf.toString().trim();
+    if (userText.isNotEmpty) {
+      _liveUserBuf.clear();
+      _lastUserPrompt = userText;
+      onStreamTranscript?.call(userText);
+    }
+  }
+
+  void _flushLiveAssistantTranscript() {
+    final replyText = _liveAssistantBuf.toString().trim();
+    if (replyText.isNotEmpty) {
+      _liveAssistantBuf.clear();
+      _lastSpokenText = replyText;
+      onStreamReply?.call(replyText);
+    }
+  }
+
+  void _handleLiveControlEvent(Map<String, dynamic> data) {
+    final type = data['type'] as String? ?? '';
+    if (type == 'input_transcript') {
+      final t = (data['text'] as String?) ?? '';
+      if (t.isNotEmpty) {
+        _liveUserBuf.write(t);
+        _statusMessage = 'You: ${_liveUserBuf.toString().trim()}';
+        notifyListeners();
+      }
+    } else if (type == 'output_transcript') {
+      _flushLiveUserTranscript();
+      final t = (data['text'] as String?) ?? '';
+      if (t.isNotEmpty) {
+        _liveAssistantBuf.write(t);
+        _currentSpokenSentence = _liveAssistantBuf.toString().trim();
+        notifyListeners();
+      }
+    } else if (type == 'action_result') {
+      _flushLiveUserTranscript();
+      final text = (data['text'] as String? ?? '').trim();
+      if (text.isNotEmpty) {
+        _lastSpokenText = text;
+        _liveAssistantBuf.clear();
+        onStreamReply?.call(text);
+      }
+    } else if (type == 'interrupted') {
+      _liveGeneration++;
+      _pcmPlaybackBuf.clear();
+      _liveWavQueue.clear();
+      if (_segmentCompleter != null && !_segmentCompleter!.isCompleted) {
+        _segmentCompleter!.complete();
+      }
+      unawaited(_player?.stop() ?? Future.value());
+      _flushLiveAssistantTranscript();
+      _currentSpokenSentence = '';
+      _state = VoiceSessionState.listening;
+      _statusMessage = 'Listening (Interrupted)...';
+      notifyListeners();
+    } else if (type == 'turn_complete') {
+      _flushPcmBufferToQueue();
+      _flushLiveUserTranscript();
+      _flushLiveAssistantTranscript();
+      _currentSpokenSentence = '';
+      if (onStreamCompleted != null) {
+        unawaited(onStreamCompleted!());
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<void> stopLiveSession() async {
+    final wasLive = _isLiveSession;
+    _isLiveSession = false;
+    _liveGeneration++;
+    _pcmPlaybackBuf.clear();
+    _liveWavQueue.clear();
+    if (_liveWavWakeup != null && !_liveWavWakeup!.isCompleted) {
+      _liveWavWakeup!.complete();
+    }
+    if (_segmentCompleter != null && !_segmentCompleter!.isCompleted) {
+      _segmentCompleter!.complete();
+    }
+
+    try {
+      await _micStreamSub?.cancel();
+    } catch (_) {}
+    _micStreamSub = null;
+
+    try {
+      _liveWs?.add(jsonEncode({'type': 'audio_end'}));
+      await _liveWs?.close();
+    } catch (_) {}
+    _liveWs = null;
+
+    try {
+      await _liveWsSub?.cancel();
+    } catch (_) {}
+    _liveWsSub = null;
+
+    try {
+      await _player?.stop();
+    } catch (_) {}
+    try {
+      if (_recorder != null && await _recorder!.isRecording()) {
+        await _recorder!.cancel();
+      }
+    } catch (_) {}
+
+    _flushLiveUserTranscript();
+    _flushLiveAssistantTranscript();
+    _currentSpokenSentence = '';
+    _resetWaveform();
+    if (wasLive || _state != VoiceSessionState.idle) {
+      _state = VoiceSessionState.idle;
+      _statusMessage = null;
+      notifyListeners();
+    }
+  }
+
   /// Starts real-time microphone listening with fast 600ms Voice Activity Detection (VAD).
-  Future<void> startListening() async {
+  Future<void> startListening({bool forceStandard = false}) async {
+    if (_settings.geminiLiveMode && !forceStandard) {
+      await startLiveSession();
+      return;
+    }
     await stopSpeaking(resetToIdle: false);
     _vadTimer?.cancel();
 
@@ -619,6 +1005,11 @@ class VoiceController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isLiveSession = false;
+    _liveGeneration++;
+    _micStreamSub?.cancel();
+    _liveWsSub?.cancel();
+    _liveWs?.close();
     _vadTimer?.cancel();
     _speakWaveTimer?.cancel();
     _recorder?.dispose();

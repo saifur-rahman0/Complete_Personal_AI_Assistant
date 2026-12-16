@@ -1,6 +1,9 @@
+import asyncio
 import json
 import logging
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from urllib.parse import urlencode
+import aiohttp
+from fastapi import APIRouter, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import StreamingResponse
 import httpx
 from gateway.chat_store import chat_store
@@ -102,3 +105,106 @@ async def transcribe_voice(request: Request):
         raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+def _router_ws_url(path: str, query_params: dict) -> str:
+    base = settings.ROUTER_SERVICE_URL.rstrip("/")
+    if base.startswith("https://"):
+        base = "wss://" + base[len("https://"):]
+    elif base.startswith("http://"):
+        base = "ws://" + base[len("http://"):]
+    qs = urlencode(query_params)
+    return f"{base}{path}?{qs}" if qs else f"{base}{path}"
+
+
+@router.websocket("/ws/live")
+async def proxy_live_voice_ws(
+    websocket: WebSocket,
+    voice_id: str = Query(default="bd_mix_female"),
+    language_mode: str = Query(default="bangla_mixed"),
+    emotional_intensity: float = Query(default=0.65),
+    device_context: str = Query(default="windows"),
+    device_id: str = Query(default="windows"),
+) -> None:
+    """Proxies bidirectional Gemini Live audio WebSocket to decision-router & persists chat turns."""
+    await websocket.accept()
+    upstream_url = _router_ws_url(
+        "/api/v1/router/voice/ws/live",
+        {
+            "voice_id": voice_id,
+            "language_mode": language_mode,
+            "emotional_intensity": emotional_intensity,
+            "device_context": device_context,
+        },
+    )
+
+    user_buf: list[str] = []
+    assistant_buf: list[str] = []
+
+    def _flush_turn() -> None:
+        user_text = "".join(user_buf).strip()
+        assistant_text = "".join(assistant_buf).strip()
+        user_buf.clear()
+        assistant_buf.clear()
+        if user_text:
+            chat_store.add_message(role="user", text=user_text, device=device_id)
+        if assistant_text:
+            chat_store.add_message(role="assistant", text=assistant_text, device="assistant")
+
+    async with aiohttp.ClientSession() as session:
+        try:
+            async with session.ws_connect(upstream_url, timeout=10.0) as upstream_ws:
+                async def _c2u() -> None:
+                    while True:
+                        msg = await websocket.receive()
+                        if msg.get("type") == "websocket.disconnect":
+                            break
+                        if msg.get("bytes"):
+                            await upstream_ws.send_bytes(msg["bytes"])
+                        elif msg.get("text"):
+                            await upstream_ws.send_str(msg["text"])
+
+                async def _u2c() -> None:
+                    async for msg in upstream_ws:
+                        if msg.type == aiohttp.WSMsgType.BINARY:
+                            await websocket.send_bytes(msg.data)
+                        elif msg.type == aiohttp.WSMsgType.TEXT:
+                            try:
+                                ev = json.loads(msg.data)
+                                etype = ev.get("type")
+                                if etype == "input_transcript" and ev.get("text"):
+                                    user_buf.append(ev["text"])
+                                elif etype == "output_transcript" and ev.get("text"):
+                                    assistant_buf.append(ev["text"])
+                                elif etype == "action_result" and ev.get("text"):
+                                    assistant_buf.clear()
+                                    assistant_buf.append(ev["text"])
+                                elif etype == "turn_complete":
+                                    _flush_turn()
+                            except Exception:
+                                pass
+                            await websocket.send_text(msg.data)
+                        elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                            break
+
+                t1 = asyncio.create_task(_c2u())
+                t2 = asyncio.create_task(_u2c())
+                done, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+                for p in pending:
+                    p.cancel()
+                for d in done:
+                    exc = d.exception()
+                    if exc and not isinstance(exc, WebSocketDisconnect):
+                        logger.debug(f"Gateway live voice proxy closed: {exc}")
+        except Exception as e:
+            logger.warning(f"Failed connecting live voice proxy to decision-router: {e}")
+            try:
+                await websocket.send_json({"type": "error", "detail": str(e)})
+            except Exception:
+                pass
+        finally:
+            _flush_turn()
+            try:
+                await websocket.close()
+            except Exception:
+                pass

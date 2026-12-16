@@ -41,6 +41,7 @@ class VoiceSettings {
   final bool handsFreeLoop;
   final bool bargeInEnabled;
   final bool isMuted;
+  final bool geminiLiveMode;
 
   const VoiceSettings({
     this.voiceId = 'bd_mix_female',
@@ -56,6 +57,7 @@ class VoiceSettings {
     this.handsFreeLoop = true,
     this.bargeInEnabled = true,
     this.isMuted = false,
+    this.geminiLiveMode = true,
   });
 
   VoiceSettings copyWith({
@@ -72,6 +74,7 @@ class VoiceSettings {
     bool? handsFreeLoop,
     bool? bargeInEnabled,
     bool? isMuted,
+    bool? geminiLiveMode,
   }) {
     return VoiceSettings(
       voiceId: voiceId ?? this.voiceId,
@@ -87,6 +90,7 @@ class VoiceSettings {
       handsFreeLoop: handsFreeLoop ?? this.handsFreeLoop,
       bargeInEnabled: bargeInEnabled ?? this.bargeInEnabled,
       isMuted: isMuted ?? this.isMuted,
+      geminiLiveMode: geminiLiveMode ?? this.geminiLiveMode,
     );
   }
 }

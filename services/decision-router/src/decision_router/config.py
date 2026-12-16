@@ -21,14 +21,16 @@ class RouterSettings(BaseSettings):
     # Millisecond threshold for fast path vs slow path
     CONFIDENCE_THRESHOLD: float = 0.75
 
-    # System One Neural Laya classifier configuration
-    USE_NEURAL_LAYA: bool = True
+    # System One Neural Laya classifier configuration (disabled by default to keep laptop CPU/RAM low)
+    USE_NEURAL_LAYA: bool = False
     LAYA_MODEL_NAME: str = "convaiinnovations/laya"
 
     # Online Cloud LLM provider configuration
     ONLINE_LLM_PROVIDER: str = "auto"  # "auto", "gemini", "groq", "openai", "ollama"
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-3.8-flash"
+    GEMINI_MODEL: str = "gemini-4-hydrogen"
+    GEMINI_LIVE_MODEL: str = "gemini-4-live"
+    GEMINI_LIVE_API_VERSION: str = "v1beta"
     GROQ_API_KEY: str | None = None
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     OPENAI_API_KEY: str | None = None

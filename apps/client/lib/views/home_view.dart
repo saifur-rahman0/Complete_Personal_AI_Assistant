@@ -60,6 +60,7 @@ class _HomeViewState extends State<HomeView> {
   Timer? _pollingTimer;
   Timer? _clockTimer;
   DateTime _now = DateTime.now();
+  int _pollTick = 0;
 
   @override
   void initState() {
@@ -95,7 +96,7 @@ class _HomeViewState extends State<HomeView> {
       await _refreshData(silent: true);
     };
     _refreshData();
-    _pollingTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _pollingTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (!_isSleepMode) {
         _refreshData(silent: true);
       }
@@ -122,7 +123,11 @@ class _HomeViewState extends State<HomeView> {
   }
 
   void _toggleMicFromUi() {
-    if (voiceController.isListening) {
+    if (voiceController.isLiveSession) {
+      voiceController.stopLiveSession();
+    } else if (voiceController.settings.geminiLiveMode) {
+      voiceController.startLiveSession();
+    } else if (voiceController.isListening) {
       voiceController.finishListeningAndTranscribe();
     } else if (voiceController.isSpeaking || voiceController.isPaused) {
       voiceController.interruptAndListen();
@@ -193,26 +198,37 @@ class _HomeViewState extends State<HomeView> {
       if (!mounted) return;
 
       if (online) {
-        final results = await Future.wait([
-          apiService.getTasks(),
-          apiService.getPendingApprovals(),
-          apiService.getChatHistory(),
-          apiService.getReminders(),
-          apiService.getMemories(),
-          apiService.getPairedDevices(),
-          apiService.getClusterHealth(),
-          apiService.getAuditLogs(limit: 15),
-        ]);
+        final bool fetchFull = !silent || (_pollTick % 4 == 0);
+        if (silent) {
+          _pollTick++;
+        }
+
+        final results = fetchFull
+            ? await Future.wait([
+                apiService.getTasks(),
+                apiService.getPendingApprovals(),
+                apiService.getChatHistory(),
+                apiService.getReminders(),
+                apiService.getMemories(),
+                apiService.getPairedDevices(),
+                apiService.getClusterHealth(),
+                apiService.getAuditLogs(limit: 15),
+              ])
+            : await Future.wait([
+                apiService.getTasks(),
+                apiService.getPendingApprovals(),
+                apiService.getChatHistory(),
+              ]);
 
         if (!mounted) return;
         final tasks = results[0] as List<TaskItem>;
         final approvals = results[1] as List<ApprovalItem>;
         final sharedChats = results[2] as List<Map<String, String>>;
-        final reminders = results[3] as List<ReminderItem>;
-        final memories = results[4] as List<MemoryEntryItem>;
-        final devices = results[5] as List<Map<String, dynamic>>;
-        final cluster = results[6] as Map<String, dynamic>?;
-        final audits = results[7] as List<Map<String, dynamic>>;
+        final reminders = fetchFull ? results[3] as List<ReminderItem> : _reminders;
+        final memories = fetchFull ? results[4] as List<MemoryEntryItem> : _memories;
+        final devices = fetchFull ? results[5] as List<Map<String, dynamic>> : _pairedDevices;
+        final cluster = fetchFull ? results[6] as Map<String, dynamic>? : _clusterHealth;
+        final audits = fetchFull ? results[7] as List<Map<String, dynamic>> : _auditLogs;
 
         setState(() {
           _isBackendOnline = true;
@@ -308,7 +324,7 @@ class _HomeViewState extends State<HomeView> {
         unawaited(voiceController.speakText(messageText, userPrompt: prompt));
       }
 
-      await _refreshData();
+      await _refreshData(silent: true);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -414,7 +430,7 @@ class _HomeViewState extends State<HomeView> {
                   title: title,
                   triggerAt: DateTime.now().toUtc().add(Duration(minutes: delayMinutes)),
                 );
-                await _refreshData();
+                await _refreshData(silent: true);
               },
               child: const Text('Schedule'),
             ),
@@ -650,7 +666,7 @@ class _HomeViewState extends State<HomeView> {
                   _StatusBadgePill(
                     icon: Icons.hub_outlined,
                     dotColor: const Color(0xFFC084FC),
-                    label: 'Laya + Gemini',
+                    label: 'Router + Gemini',
                     onTap: () => setState(() => _selectedTab = 4),
                   ),
                   const SizedBox(width: 6),

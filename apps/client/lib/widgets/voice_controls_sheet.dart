@@ -159,6 +159,13 @@ class VoiceControlsSheet extends StatelessWidget {
                     SwitchListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
+                      title: const Text('Gemini 4 Live Voice (Real-time emotional audio)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      value: s.geminiLiveMode,
+                      onChanged: (v) => controller.updateSettings(s.copyWith(geminiLiveMode: v)),
+                    ),
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
                       title: const Text('Speak AI replies automatically', style: TextStyle(color: Colors.white, fontSize: 13)),
                       value: s.autoSpeakReplies,
                       onChanged: (v) => controller.updateSettings(s.copyWith(autoSpeakReplies: v)),

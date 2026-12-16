@@ -1,6 +1,8 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ai_assistant_apps/main.dart';
+import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
@@ -277,6 +279,32 @@ void main() {
     );
     final listView = tester.widget<ListView>(chatListFinder);
     expect(listView.reverse, isTrue);
+  });
+
+  testWidgets('Gemini 4 Live PCM24k WAV wrapper, WS URI builder, and VoiceControlsSheet toggle', (WidgetTester tester) async {
+    final pcm = Uint8List.fromList([0, 1, 2, 3, 4, 5]);
+    final wav = VoiceController.pcm24kToWav(pcm);
+    expect(wav.length, 44 + pcm.length);
+    expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+    expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+    final bd = ByteData.sublistView(wav);
+    expect(bd.getUint32(24, Endian.little), 24000);
+    expect(bd.getUint16(34, Endian.little), 16);
+
+    const settings = VoiceSettings(voiceId: 'bd_mix_female', geminiLiveMode: true);
+    expect(settings.geminiLiveMode, isTrue);
+    final uris = ApiService().buildLiveVoiceUris(settings);
+    expect(uris.length, 2);
+    expect(uris[0].scheme, 'ws');
+    expect(uris[0].path, '/api/v1/voice/ws/live');
+    expect(uris[1].path, '/api/v1/router/voice/ws/live');
+
+    final controller = VoiceController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: VoiceControlsSheet(controller: controller)),
+    ));
+    expect(find.text('Gemini 4 Live Voice (Real-time emotional audio)'), findsOneWidget);
   });
 }
 

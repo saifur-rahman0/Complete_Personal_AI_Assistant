@@ -244,5 +244,51 @@ def test_llm_extractor_groq_online():
                 assert reply == "Hello! Ultra-fast response from Groq Llama 3.3."
 
 
+def test_router_defaults_and_gemini4_thinking_config():
+    from unittest.mock import MagicMock, patch
+    from decision_router.classifiers.llm_extractor import LLMToolExtractor
+    from decision_router.config import RouterSettings, settings
+
+    fresh_defaults = RouterSettings(_env_file=None)
+    assert fresh_defaults.USE_NEURAL_LAYA is False
+    assert fresh_defaults.GEMINI_MODEL == "gemini-4-hydrogen"
+
+    extractor = LLMToolExtractor()
+    unavailable_resp = MagicMock()
+    unavailable_resp.status_code = 503
+    ok_resp = MagicMock()
+    ok_resp.status_code = 200
+    ok_resp.json.return_value = {
+        "candidates": [{"content": {"parts": [{"text": "Fallback ok!"}]}}]
+    }
+    ok_resp.raise_for_status = MagicMock()
+
+    mock_client = MagicMock()
+    mock_client.post.side_effect = [unavailable_resp, ok_resp]
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = None
+
+    with patch.object(settings, "GEMINI_API_KEY", "test-gemini-key"):
+        with patch.object(settings, "GEMINI_MODEL", "gemini-4-hydrogen"):
+            with patch("decision_router.classifiers.llm_extractor.httpx.Client", return_value=mock_client):
+                reply = extractor.generate_chat_response("hello")
+                assert reply == "Fallback ok!"
+                first_call_json = mock_client.post.call_args_list[0].kwargs["json"]
+                assert first_call_json["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
+                assert "gemini-4-hydrogen" not in extractor._get_gemini_models()
+
+    extracted = extractor._extract_candidate_text({
+        "candidates": [{
+            "content": {
+                "parts": [
+                    {"text": "internal reasoning", "thought": True},
+                    {"text": "Final answer!"},
+                ]
+            }
+        }]
+    })
+    assert extracted == "Final answer!"
+
+
 
 

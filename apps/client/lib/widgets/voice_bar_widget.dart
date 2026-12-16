@@ -62,7 +62,11 @@ class VoiceBarWidget extends StatelessWidget {
                   // Animated Mic / Stop Trigger
                   InkWell(
                     onTap: () {
-                      if (isListening) {
+                      if (controller.isLiveSession) {
+                        controller.stopLiveSession();
+                      } else if (controller.settings.geminiLiveMode && !isBusy && !isSpeaking && !isPaused) {
+                        controller.startLiveSession();
+                      } else if (isListening) {
                         controller.finishListeningAndTranscribe();
                       } else if (isSpeaking || isPaused) {
                         controller.interruptAndListen();
@@ -74,29 +78,33 @@ class VoiceBarWidget extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
-                        gradient: isListening
+                        gradient: (isListening || controller.isLiveSession)
                             ? const LinearGradient(colors: [Color(0xFF22D3EE), Color(0xFF3B82F6)])
                             : (isSpeaking
                                 ? const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFFEC4899)])
                                 : null),
-                        color: (isListening || isSpeaking) ? null : const Color(0xFF22283D),
+                        color: (isListening || isSpeaking || controller.isLiveSession) ? null : const Color(0xFF22283D),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            isListening
-                                ? Icons.stop_rounded
-                                : (isSpeaking ? Icons.record_voice_over_rounded : Icons.mic_rounded),
+                            controller.isLiveSession
+                                ? Icons.call_end_rounded
+                                : (isListening
+                                    ? Icons.stop_rounded
+                                    : (isSpeaking ? Icons.record_voice_over_rounded : Icons.mic_rounded)),
                             size: 16,
                             color: Colors.white,
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            isListening
-                                ? 'Send Voice'
-                                : (isSpeaking ? 'Interrupt' : 'Speak'),
+                            controller.isLiveSession
+                                ? 'End Live'
+                                : (isListening
+                                    ? 'Send Voice'
+                                    : (isSpeaking ? 'Interrupt' : 'Speak')),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,
@@ -170,7 +178,9 @@ class VoiceBarWidget extends StatelessWidget {
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: EdgeInsets.zero,
                       onPressed: () {
-                        if (isListening) {
+                        if (controller.isLiveSession) {
+                          controller.stopLiveSession();
+                        } else if (isListening) {
                           controller.cancelListening();
                         } else {
                           controller.stopSpeaking();

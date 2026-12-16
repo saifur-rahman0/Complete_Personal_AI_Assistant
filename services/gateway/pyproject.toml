@@ -8,6 +8,7 @@ dependencies = [
     "uvicorn>=0.30.0",
     "pydantic>=2.7.0",
     "httpx>=0.27.0",
+    "aiohttp>=3.10.0",
     "contracts",
 ]
 readme = "README.md"

@@ -870,6 +870,29 @@ class ApiService {
       body,
     );
   }
+
+  /// Builds primary Gateway and fallback Router WebSocket URIs for Gemini 4 Live audio.
+  List<Uri> buildLiveVoiceUris(VoiceSettings settings) {
+    final context = Platform.isAndroid ? 'android' : 'windows';
+    final query = {
+      'voice_id': settings.voiceId,
+      'language_mode': settings.languageMode,
+      'emotional_intensity': settings.emotionalIntensity.toStringAsFixed(2),
+      'device_context': context,
+      'device_id': context,
+    };
+
+    Uri toWsUri(String httpBase, String path) {
+      final parsed = Uri.parse(httpBase);
+      final wsScheme = parsed.scheme == 'https' ? 'wss' : 'ws';
+      return parsed.replace(scheme: wsScheme, path: path, queryParameters: query);
+    }
+
+    return [
+      toWsUri(gatewayBaseUrl, '/api/v1/voice/ws/live'),
+      toWsUri(routerServiceBaseUrl, '/api/v1/router/voice/ws/live'),
+    ];
+  }
 }
 
 final apiService = ApiService();

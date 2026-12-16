@@ -131,3 +131,73 @@ def test_chats_get_and_post():
     messages = resp2.json()
     assert any(m["text"] == "Hello from Phone" for m in messages)
 
+
+def test_live_voice_ws_proxy_persists_turns():
+    import json
+    import aiohttp
+    from types import SimpleNamespace
+
+    class _FakeUpstreamWs:
+        def __init__(self):
+            self.sent_bytes = []
+            self._msgs = [
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({"type": "ready", "model": "gemini-4-live", "voice_name": "Aoede"}),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({"type": "input_transcript", "text": "Hello Jarvis"}),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.BINARY,
+                    data=b"\xAA\xBB",
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({"type": "output_transcript", "text": "Hi! Great to hear from you."}),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({"type": "turn_complete"}),
+                ),
+            ]
+
+        async def send_bytes(self, data: bytes):
+            self.sent_bytes.append(data)
+
+        async def send_str(self, data: str):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            import asyncio
+            if not self._msgs:
+                await asyncio.sleep(0.05)
+                raise StopAsyncIteration
+            return self._msgs.pop(0)
+
+    fake_upstream = _FakeUpstreamWs()
+
+    with patch("aiohttp.ClientSession.ws_connect", return_value=fake_upstream):
+        with client.websocket_connect("/api/v1/voice/ws/live?voice_id=bd_mix_female&device_id=win-test") as ws:
+            ready = ws.receive_json()
+            assert ready["model"] == "gemini-4-live"
+            ws.send_bytes(b"\x01\x02")
+            assert ws.receive_json()["type"] == "input_transcript"
+            assert ws.receive_bytes() == b"\xAA\xBB"
+            assert ws.receive_json()["type"] == "output_transcript"
+            assert ws.receive_json()["type"] == "turn_complete"
+
+    chats = client.get("/api/v1/chats").json()
+    assert any(m["text"] == "Hello Jarvis" for m in chats)
+    assert any(m["text"] == "Hi! Great to hear from you." for m in chats)
+
