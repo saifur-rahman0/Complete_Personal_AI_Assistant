@@ -112,6 +112,10 @@ class VoiceController extends ChangeNotifier {
   final StringBuffer _liveUserBuf = StringBuffer();
   final StringBuffer _liveAssistantBuf = StringBuffer();
   int _liveTickCount = 0;
+  Timer? _liveMicWatchdog;
+  int _liveChunksReceived = 0;
+  bool _liveSpeechActive = false;
+  int _liveQuietMs = 0;
 
   Future<void> Function(String transcript)? onTranscriptReady;
   void Function(String transcript)? onStreamTranscript;
@@ -279,6 +283,10 @@ class VoiceController extends ChangeNotifier {
       _liveUserBuf.clear();
       _liveAssistantBuf.clear();
       _liveTickCount = 0;
+      _liveChunksReceived = 0;
+      _liveSpeechActive = false;
+      _liveQuietMs = 0;
+      _liveMicWatchdog?.cancel();
 
       final readyCompleter = Completer<bool>();
       final int sessionGen = _liveGeneration;
@@ -332,18 +340,40 @@ class VoiceController extends ChangeNotifier {
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
           numChannels: 1,
+          bitRate: 256000,
+          autoGain: true,
+          echoCancel: true,
+          noiseSuppress: true,
         ),
       );
+
+      _liveMicWatchdog = Timer(const Duration(seconds: 3), () {
+        if (!_isLiveSession || sessionGen != _liveGeneration) return;
+        if (_liveChunksReceived == 0) {
+          _statusMessage = 'Mic stream idle — switching to standard voice...';
+          notifyListeners();
+          unawaited(() async {
+            await stopLiveSession();
+            await startListening(forceStandard: true);
+          }());
+        }
+      });
 
       _micStreamSub = micStream.listen(
         (Uint8List pcmChunk) {
           if (!_isLiveSession || _liveWs == null) return;
-          if (!_settings.isMuted) {
-            try {
-              _liveWs!.add(pcmChunk);
-            } catch (_) {}
+          if (pcmChunk.isNotEmpty) {
+            if (_liveChunksReceived == 0) {
+              _liveMicWatchdog?.cancel();
+            }
+            _liveChunksReceived++;
+            if (!_settings.isMuted) {
+              try {
+                _liveWs!.add(pcmChunk);
+              } catch (_) {}
+            }
+            _updateLiveMicWaveform(pcmChunk);
           }
-          _updateLiveMicWaveform(pcmChunk);
         },
         onError: (_) => unawaited(stopLiveSession()),
       );
@@ -356,7 +386,6 @@ class VoiceController extends ChangeNotifier {
   void _updateLiveMicWaveform(Uint8List pcmChunk) {
     if (pcmChunk.length < 4) return;
     _liveTickCount++;
-    if (_liveTickCount % 2 != 0) return;
 
     double sumSq = 0;
     final sampleCount = pcmChunk.length ~/ 2;
@@ -369,10 +398,44 @@ class VoiceController extends ChangeNotifier {
       counted++;
     }
     final rms = counted > 0 ? math.sqrt(sumSq / counted) : 0.0;
+    final chunkMs = ((pcmChunk.length * 1000) ~/ 32000).clamp(20, 250);
+
+    bool statusChanged = false;
+    if (!_settings.isMuted && _state == VoiceSessionState.listening) {
+      if (rms > 0.018) {
+        _liveSpeechActive = true;
+        _liveQuietMs = 0;
+        if (_liveUserBuf.isEmpty && _statusMessage != 'Live • Hearing you...') {
+          _statusMessage = 'Live • Hearing you...';
+          statusChanged = true;
+        }
+      } else if (_liveSpeechActive) {
+        _liveQuietMs += chunkMs;
+        if (_liveQuietMs >= 1100) {
+          flushLiveTurn();
+        }
+      }
+    }
+
+    if (_liveTickCount % 2 != 0 && !statusChanged) return;
     final level = (0.08 + rms * 3.8).clamp(0.06, 1.0);
     _waveformBars.removeAt(0);
     _waveformBars.add(level);
     notifyListeners();
+  }
+
+  /// Signals end-of-utterance on the open Live WebSocket so Gemini responds immediately.
+  void flushLiveTurn() {
+    if (!_isLiveSession || _liveWs == null) return;
+    _liveSpeechActive = false;
+    _liveQuietMs = 0;
+    try {
+      _liveWs!.add(jsonEncode({'type': 'audio_end'}));
+      if (_state == VoiceSessionState.listening) {
+        _statusMessage = 'Live • Thinking...';
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   void _handleLiveAudioBytes(Uint8List pcmOut) {
@@ -457,7 +520,24 @@ class VoiceController extends ChangeNotifier {
 
   void _handleLiveControlEvent(Map<String, dynamic> data) {
     final type = data['type'] as String? ?? '';
-    if (type == 'input_transcript') {
+    if (type == 'voice_activity') {
+      final activity = (data['activity'] as String?) ?? '';
+      if (activity == 'ACTIVITY_START') {
+        _liveSpeechActive = true;
+        _liveQuietMs = 0;
+        if (_state == VoiceSessionState.listening) {
+          _statusMessage = 'Live • Hearing you...';
+          notifyListeners();
+        }
+      } else if (activity == 'ACTIVITY_END') {
+        _liveSpeechActive = false;
+        _liveQuietMs = 0;
+        if (_state == VoiceSessionState.listening) {
+          _statusMessage = 'Live • Thinking...';
+          notifyListeners();
+        }
+      }
+    } else if (type == 'input_transcript') {
       final t = (data['text'] as String?) ?? '';
       if (t.isNotEmpty) {
         _liveUserBuf.write(t);
@@ -509,6 +589,11 @@ class VoiceController extends ChangeNotifier {
     final wasLive = _isLiveSession;
     _isLiveSession = false;
     _liveGeneration++;
+    _liveMicWatchdog?.cancel();
+    _liveMicWatchdog = null;
+    _liveChunksReceived = 0;
+    _liveSpeechActive = false;
+    _liveQuietMs = 0;
     _pcmPlaybackBuf.clear();
     _liveWavQueue.clear();
     if (_liveWavWakeup != null && !_liveWavWakeup!.isCompleted) {

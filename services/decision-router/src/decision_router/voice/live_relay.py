@@ -212,7 +212,7 @@ async def relay_live_voice_session(
                     b64_pcm = base64.b64encode(pcm_bytes).decode("ascii")
                     await gemini_ws.send_str(json.dumps({
                         "realtimeInput": {
-                            "mediaChunks": [{"mimeType": "audio/pcm;rate=16000", "data": b64_pcm}]
+                            "audio": {"mimeType": "audio/pcm;rate=16000", "data": b64_pcm}
                         }
                     }))
                     continue
@@ -249,7 +249,11 @@ async def relay_live_voice_session(
                 except Exception:
                     continue
 
-                # 1. Server audio, transcriptions, interruption & turn boundaries
+                # 1. Server audio, transcriptions, VAD, interruption & turn boundaries
+                va = data.get("voiceActivity")
+                if va and va.get("type"):
+                    await client_ws.send_json({"type": "voice_activity", "activity": va.get("type")})
+
                 sc = data.get("serverContent")
                 if sc:
                     in_tx = (sc.get("inputTranscription") or {}).get("text")

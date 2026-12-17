@@ -115,6 +115,30 @@ class VoiceBarWidget extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // End Turn cleanly in Live mode without closing the stream
+                  if (controller.isLiveSession && isListening) ...[
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: controller.flushLiveTurn,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1F2A44),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFF22D3EE).withValues(alpha: 0.4)),
+                        ),
+                        child: const Text(
+                          'Send Turn',
+                          style: TextStyle(
+                            color: Color(0xFF67E8F9),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(width: 12),
 
                   // Animated Audio Waveform

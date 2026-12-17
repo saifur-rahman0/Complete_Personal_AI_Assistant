@@ -121,6 +121,12 @@ def test_live_relay_ws_bidirectional_and_tool_call(client):
                 SimpleNamespace(
                     type=aiohttp.WSMsgType.TEXT,
                     data=json.dumps({
+                        "voiceActivity": {"type": "ACTIVITY_START"},
+                    }),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
                         "serverContent": {
                             "inputTranscription": {"text": "Find my PDFs"},
                             "outputTranscription": {"text": "Checking now!"},
@@ -172,8 +178,10 @@ def test_live_relay_ws_bidirectional_and_tool_call(client):
             return self
 
         async def __anext__(self):
+            import asyncio
             if not self._msgs:
                 raise StopAsyncIteration
+            await asyncio.sleep(0.02)
             return self._msgs.pop(0)
 
     fake_ws = _FakeGeminiWs()
@@ -195,7 +203,7 @@ def test_live_relay_ws_bidirectional_and_tool_call(client):
 
                 seen_types = []
                 seen_binary = []
-                for _ in range(7):
+                for _ in range(8):
                     msg = ws.receive()
                     if msg.get("bytes"):
                         seen_binary.append(msg["bytes"])
@@ -206,11 +214,17 @@ def test_live_relay_ws_bidirectional_and_tool_call(client):
                             break
 
                 assert seen_binary == [pcm_sample]
+                assert "voice_activity" in seen_types
                 assert "input_transcript" in seen_types
                 assert "output_transcript" in seen_types
                 assert "action_result" in seen_types
                 assert "interrupted" in seen_types
                 assert "turn_complete" in seen_types
+                assert any(
+                    "realtimeInput" in s and s["realtimeInput"].get("audio", {}).get("mimeType") == "audio/pcm;rate=16000"
+                    for s in fake_ws.sent
+                )
+                assert all("mediaChunks" not in (s.get("realtimeInput") or {}) for s in fake_ws.sent)
                 assert any("toolResponse" in s for s in fake_ws.sent)
 
 
