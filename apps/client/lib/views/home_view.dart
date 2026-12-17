@@ -59,7 +59,6 @@ class _HomeViewState extends State<HomeView> {
   int? _batteryPercent;
   final List<double> _cpuHistory = [];
 
-  Timer? _pollingTimer;
   Timer? _clockTimer;
   DateTime _now = DateTime.now();
   int _pollTick = 0;
@@ -98,11 +97,6 @@ class _HomeViewState extends State<HomeView> {
       await _refreshData(silent: true);
     };
     _refreshData();
-    _pollingTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (!_isSleepMode) {
-        _refreshData(silent: true);
-      }
-    });
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -114,7 +108,6 @@ class _HomeViewState extends State<HomeView> {
     voiceController.onStreamTranscript = null;
     voiceController.onStreamReply = null;
     voiceController.onStreamCompleted = null;
-    _pollingTimer?.cancel();
     _clockTimer?.cancel();
     _chatScrollController.dispose();
     _historySearchController.dispose();

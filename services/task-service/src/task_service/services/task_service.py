@@ -11,12 +11,15 @@ from contracts.approvals.models import (
     ApprovalResponse,
     ApprovalStatus,
 )
+from task_service.notifier import task_notifier
 from task_service.repositories.task_repository import task_repository
 
 
 class TaskService:
     def create_task(self, req: TaskCreateRequest) -> TaskResponse:
-        return task_repository.create_task(req)
+        task = task_repository.create_task(req)
+        task_notifier.notify("task_available", task_id=task.id)
+        return task
 
     def get_task(self, task_id: str) -> Optional[TaskResponse]:
         return task_repository.get_task(task_id)
@@ -61,6 +64,8 @@ class TaskService:
                     error_message=f"Action rejected by user: {req.reason}" if not req.approved else None,
                 ),
             )
+            if req.approved:
+                task_notifier.notify("task_available", task_id=approval.task_id)
         return approval
 
 

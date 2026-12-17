@@ -97,3 +97,20 @@ def test_approval_lifecycle(client):
     # Task status resumes
     task_final = client.get(f"/api/v1/tasks/{task_id}").json()
     assert task_final["status"] == "running"
+
+
+def test_task_ws_push_notifies_on_create(client):
+    with client.websocket_connect("/api/v1/tasks/ws") as ws:
+        hello = ws.receive_json()
+        assert hello["type"] in ("connected", "task_available")
+
+        res = client.post(
+            "/api/v1/tasks",
+            json={"title": "Push test task", "target_device": "windows"},
+        )
+        assert res.status_code == 201
+        created_id = res.json()["id"]
+
+        pushed = ws.receive_json()
+        assert pushed["type"] == "task_available"
+        assert pushed["task_id"] == created_id

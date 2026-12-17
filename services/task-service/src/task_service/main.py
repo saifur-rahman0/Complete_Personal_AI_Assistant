@@ -1,8 +1,11 @@
+import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from task_service.api.router import api_router
 from task_service.config import settings
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @asynccontextmanager

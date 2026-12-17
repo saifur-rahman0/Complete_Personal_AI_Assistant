@@ -1,5 +1,6 @@
+import asyncio
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from contracts.tasks.models import (
     TaskCreateRequest,
     TaskListResponse,
@@ -7,10 +8,33 @@ from contracts.tasks.models import (
     TaskStatus,
     TaskUpdateRequest,
 )
+from task_service.notifier import task_notifier
 from task_service.schemas.errors import ErrorResponse
 from task_service.services.task_service import task_service
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
+
+
+@router.websocket("/ws")
+async def task_events_ws(websocket: WebSocket) -> None:
+    """Push channel waking device agents immediately when a new task arrives without polling."""
+    await websocket.accept()
+    loop = asyncio.get_running_loop()
+    task_notifier.register(websocket, loop)
+    try:
+        pending = task_service.list_tasks(status=TaskStatus.PENDING)
+        await websocket.send_json({
+            "type": "task_available" if pending.total > 0 else "connected",
+            "pending_count": pending.total,
+        })
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        task_notifier.unregister(websocket)
 
 
 @router.post(
