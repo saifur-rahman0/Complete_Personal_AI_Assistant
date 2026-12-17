@@ -438,21 +438,41 @@ class ApiService {
     }
   }
 
-  /// Fetches shared cross-device chat history from Gateway
-  Future<List<Map<String, String>>> getChatHistory() async {
+  /// Fetches shared cross-device chat history from Gateway database
+  Future<List<Map<String, String>>> getChatHistory({int limit = 100, String? query}) async {
     try {
-      final data = await _httpGet('$gatewayBaseUrl/api/v1/chats');
+      final params = <String, String>{'limit': '$limit'};
+      if (query != null && query.trim().isNotEmpty) {
+        params['q'] = query.trim();
+      }
+      final uri = Uri.parse('$gatewayBaseUrl/api/v1/chats').replace(queryParameters: params);
+      final data = await _httpGet(uri.toString());
       final list = (data as List<dynamic>?) ?? [];
       return list.map((item) {
         final map = item as Map<String, dynamic>;
         return {
+          'id': (map['id'] as String?) ?? '',
           'role': (map['role'] as String?) ?? 'assistant',
           'text': (map['text'] as String?) ?? '',
+          'device': (map['device'] as String?) ?? 'unknown',
           'created_at': (map['created_at'] as String?) ?? '',
         };
       }).toList();
     } catch (_) {
       return [];
+    }
+  }
+
+  /// Clears synchronized chat history in Gateway database
+  Future<bool> clearChatHistory() async {
+    try {
+      final uri = Uri.parse('$gatewayBaseUrl/api/v1/chats');
+      final request = await _client.deleteUrl(uri);
+      final response = await request.close();
+      await response.drain<void>();
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -743,6 +763,7 @@ class ApiService {
       'expressiveness': settings.expressiveness,
       'emotional_intensity': settings.emotionalIntensity,
       'mix_bangla_english': settings.mixBanglaEnglish,
+      'use_live_voice': settings.geminiLiveMode,
     };
     try {
       final data = await _httpPost('$gatewayBaseUrl/api/v1/voice/synthesize', body);
@@ -832,6 +853,7 @@ class ApiService {
       'expressiveness': settings.expressiveness,
       'emotional_intensity': settings.emotionalIntensity,
       'mix_bangla_english': settings.mixBanglaEnglish,
+      'use_live_voice': settings.geminiLiveMode,
     };
     return _postNdjsonStream(
       '$gatewayBaseUrl/api/v1/voice/synthesize/stream',
@@ -863,6 +885,7 @@ class ApiService {
       'emotional_intensity': settings.emotionalIntensity,
       'mix_bangla_english': settings.mixBanglaEnglish,
       'speak_reply': speakReply,
+      'use_live_voice': settings.geminiLiveMode,
     };
     return _postNdjsonStream(
       '$gatewayBaseUrl/api/v1/voice/converse/stream',

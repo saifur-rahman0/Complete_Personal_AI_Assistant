@@ -378,8 +378,8 @@ class VoiceController extends ChangeNotifier {
   void _handleLiveAudioBytes(Uint8List pcmOut) {
     if (_settings.isMuted) return;
     _pcmPlaybackBuf.add(pcmOut);
-    // Flush quickly on first chunk (~200ms) for ~380-550ms audio start, then ~500ms blocks
-    final threshold = _isDrainingLiveWav || _liveWavQueue.isNotEmpty ? 24000 : 9600;
+    // Buffer ~600ms on first chunk and ~1.5s afterward to avoid choppy MediaFoundation gaps
+    final threshold = _isDrainingLiveWav || _liveWavQueue.isNotEmpty ? 72000 : 28800;
     if (_pcmPlaybackBuf.length >= threshold) {
       _flushPcmBufferToQueue();
     }
@@ -388,7 +388,7 @@ class VoiceController extends ChangeNotifier {
   void _flushPcmBufferToQueue() {
     if (_pcmPlaybackBuf.isEmpty) return;
     final raw = _pcmPlaybackBuf.takeBytes();
-    _liveWavQueue.add(pcm24kToWav(raw));
+    _liveWavQueue.add(raw);
     if (_state != VoiceSessionState.speaking) {
       _state = VoiceSessionState.speaking;
       _statusMessage = 'Speaking (Gemini 4 Live)';
@@ -420,11 +420,16 @@ class VoiceController extends ChangeNotifier {
           await _liveWavWakeup!.future.timeout(const Duration(seconds: 20), onTimeout: () {});
           continue;
         }
-        final wavBytes = _liveWavQueue.removeFirst();
+        // Coalesce all currently buffered PCM segments into one seamless WAV playback
+        final merged = BytesBuilder(copy: false);
+        while (_liveWavQueue.isNotEmpty) {
+          merged.add(_liveWavQueue.removeFirst());
+        }
+        final wavBytes = pcm24kToWav(merged.takeBytes());
         _segmentCompleter = Completer<void>();
         try {
           await player.play(BytesSource(wavBytes));
-          await _segmentCompleter!.future.timeout(const Duration(seconds: 10), onTimeout: () {});
+          await _segmentCompleter!.future.timeout(const Duration(seconds: 15), onTimeout: () {});
         } catch (_) {}
       }
     } finally {
@@ -606,13 +611,13 @@ class VoiceController extends ChangeNotifier {
 
       if (_state == VoiceSessionState.listening) {
         _listeningTicks++;
-        if (db > -36.0) {
+        if (db > -45.0) {
           _speechDetected = true;
           _silenceTicks = 0;
         } else if (_speechDetected) {
           _silenceTicks++;
-          // Fast 600ms end-of-utterance pause for real-time conversational turn-taking
-          if (_silenceTicks >= 6) {
+          // Fast 700ms end-of-utterance pause for real-time conversational turn-taking
+          if (_silenceTicks >= 7) {
             await finishListeningAndTranscribe();
             return;
           }
@@ -785,8 +790,77 @@ class VoiceController extends ChangeNotifier {
     await startListening();
   }
 
+  /// Sends a text prompt over a single NDJSON stream returning both reply and immediate Gemini Live audio.
+  Future<void> dispatchTextWithVoiceStream({
+    required String prompt,
+    required void Function(String replyText) onReply,
+  }) async {
+    if (prompt.trim().isEmpty) return;
+    _lastUserPrompt = prompt;
+    await stopSpeaking(resetToIdle: false);
+
+    final int gen = ++_speechGeneration;
+    _audioQueue.clear();
+    _streamFinished = false;
+    bool receivedReply = false;
+
+    _state = VoiceSessionState.thinking;
+    _statusMessage = 'Thinking...';
+    notifyListeners();
+
+    try {
+      await for (final event in apiService.converseVoiceStream(
+        prompt: prompt,
+        settings: _settings,
+        speakReply: !_settings.isMuted,
+      )) {
+        if (gen != _speechGeneration) break;
+        final type = event['type'] as String? ?? '';
+        if (type == 'reply') {
+          receivedReply = true;
+          final replyText = (event['text'] as String? ?? '').trim();
+          if (replyText.isNotEmpty) {
+            _lastSpokenText = replyText;
+            onReply(replyText);
+          }
+          if (!_settings.isMuted && replyText.isNotEmpty) {
+            _state = VoiceSessionState.speaking;
+            _statusMessage = 'Speaking...';
+            _startSpeakingWaveformAnimation();
+            unawaited(_drainAudioQueue(gen, autoContinueHandsFree: false));
+          }
+          notifyListeners();
+        } else if (type == 'meta') {
+          _currentEmotion = (event['emotion'] as String?) ?? 'warm_neutral';
+          notifyListeners();
+        } else if (type == 'audio_chunk') {
+          _audioQueue.add(SpeechSegmentItem.fromJson(event));
+          _wakeQueue();
+        } else if (type == 'error' || type == 'tts_error') {
+          final detail = (event['detail'] as String?) ?? 'Voice stream error';
+          _statusMessage = detail;
+          if (!receivedReply) {
+            onReply(detail);
+          }
+          notifyListeners();
+        } else if (type == 'done') {
+          _streamFinished = true;
+          _wakeQueue();
+        }
+      }
+    } finally {
+      _streamFinished = true;
+      _wakeQueue();
+      if (_settings.isMuted && gen == _speechGeneration) {
+        _state = VoiceSessionState.idle;
+        _statusMessage = null;
+        notifyListeners();
+      }
+    }
+  }
+
   /// Streams and speaks text sentence-by-sentence in real time.
-  Future<void> speakText(String text, {String? userPrompt}) async {
+  Future<void> speakText(String text, {String? userPrompt, bool autoContinueHandsFree = false}) async {
     if (text.trim().isEmpty) return;
     _lastSpokenText = text;
     if (userPrompt != null) _lastUserPrompt = userPrompt;
@@ -804,7 +878,7 @@ class VoiceController extends ChangeNotifier {
     if (_settings.handsFreeLoop && _settings.bargeInEnabled) {
       unawaited(_startBargeInMonitor());
     }
-    unawaited(_drainAudioQueue(gen));
+    unawaited(_drainAudioQueue(gen, autoContinueHandsFree: autoContinueHandsFree));
 
     await for (final event in apiService.synthesizeVoiceStream(
       text: text,
@@ -838,7 +912,7 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> _drainAudioQueue(int gen) async {
+  Future<void> _drainAudioQueue(int gen, {bool autoContinueHandsFree = true}) async {
     if (_isPlayingQueue) return;
     _isPlayingQueue = true;
 
@@ -889,7 +963,7 @@ class VoiceController extends ChangeNotifier {
         _currentSpokenSentence = '';
         _resetWaveform();
 
-        if (_settings.handsFreeLoop) {
+        if (autoContinueHandsFree && _settings.handsFreeLoop) {
           await startListening();
         } else {
           _state = VoiceSessionState.idle;

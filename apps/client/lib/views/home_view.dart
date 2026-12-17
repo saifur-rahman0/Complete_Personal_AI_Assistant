@@ -41,6 +41,8 @@ class _HomeViewState extends State<HomeView> {
   ];
 
   final ScrollController _chatScrollController = ScrollController();
+  final TextEditingController _historySearchController = TextEditingController();
+  String _chatSearchQuery = '';
 
   bool _isLoading = false;
   bool _isResolvingApproval = false;
@@ -115,6 +117,7 @@ class _HomeViewState extends State<HomeView> {
     _pollingTimer?.cancel();
     _clockTimer?.cancel();
     _chatScrollController.dispose();
+    _historySearchController.dispose();
     super.dispose();
   }
 
@@ -207,7 +210,7 @@ class _HomeViewState extends State<HomeView> {
             ? await Future.wait([
                 apiService.getTasks(),
                 apiService.getPendingApprovals(),
-                apiService.getChatHistory(),
+                apiService.getChatHistory(query: _chatSearchQuery.isEmpty ? null : _chatSearchQuery),
                 apiService.getReminders(),
                 apiService.getMemories(),
                 apiService.getPairedDevices(),
@@ -217,7 +220,7 @@ class _HomeViewState extends State<HomeView> {
             : await Future.wait([
                 apiService.getTasks(),
                 apiService.getPendingApprovals(),
-                apiService.getChatHistory(),
+                apiService.getChatHistory(query: _chatSearchQuery.isEmpty ? null : _chatSearchQuery),
               ]);
 
         if (!mounted) return;
@@ -242,7 +245,7 @@ class _HomeViewState extends State<HomeView> {
 
           _extractTelemetryFromTasks(tasks);
 
-          if (sharedChats.isNotEmpty) {
+          if (sharedChats.isNotEmpty || _chatSearchQuery.isNotEmpty) {
             _messages.clear();
             _messages.addAll(sharedChats);
           }
@@ -295,9 +298,29 @@ class _HomeViewState extends State<HomeView> {
     _scrollChatToBottom();
 
     try {
+      final shouldSpeak = voiceMode || voiceController.settings.autoSpeakReplies;
+      if (shouldSpeak && !_isQuietMode && !voiceController.settings.isMuted) {
+        await voiceController.dispatchTextWithVoiceStream(
+          prompt: prompt,
+          onReply: (messageText) {
+            if (!mounted) return;
+            setState(() {
+              _messages.add({
+                'role': 'assistant',
+                'text': messageText,
+                'created_at': DateTime.now().toIso8601String(),
+              });
+            });
+            _scrollChatToBottom();
+          },
+        );
+        await _refreshData(silent: true);
+        return;
+      }
+
       final result = await apiService.dispatchPrompt(
         prompt,
-        voiceMode: voiceMode || voiceController.settings.autoSpeakReplies,
+        voiceMode: false,
         languageMode: voiceController.settings.languageMode,
         emotionalIntensity: voiceController.settings.emotionalIntensity,
       );
@@ -318,11 +341,6 @@ class _HomeViewState extends State<HomeView> {
         });
       });
       _scrollChatToBottom();
-
-      final shouldSpeak = voiceMode || voiceController.settings.autoSpeakReplies;
-      if (shouldSpeak && !_isQuietMode && !voiceController.settings.isMuted) {
-        unawaited(voiceController.speakText(messageText, userPrompt: prompt));
-      }
 
       await _refreshData(silent: true);
     } catch (e) {
@@ -938,12 +956,93 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  Future<void> _searchChatHistory(String query) async {
+    setState(() => _chatSearchQuery = query.trim());
+    final filtered = await apiService.getChatHistory(
+      limit: 150,
+      query: _chatSearchQuery.isEmpty ? null : _chatSearchQuery,
+    );
+    if (!mounted) return;
+    if (_isBackendOnline) {
+      setState(() {
+        _messages.clear();
+        _messages.addAll(filtered);
+      });
+    }
+  }
+
+  Future<void> _clearChatHistory() async {
+    final ok = await apiService.clearChatHistory();
+    if (!mounted) return;
+    if (ok) {
+      _historySearchController.clear();
+      _chatSearchQuery = '';
+      await _refreshData(silent: true);
+    }
+  }
+
   Widget _buildChatView() {
     return Column(
       children: [
         VoiceBarWidget(
           controller: voiceController,
           onOpenVoiceSettings: _openVoiceSettings,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 34,
+                  child: TextField(
+                    controller: _historySearchController,
+                    onSubmitted: _searchChatHistory,
+                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                    decoration: InputDecoration(
+                      hintText: 'Search chat history...',
+                      hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+                      prefixIcon: Icon(Icons.search_rounded, size: 16, color: Colors.grey.shade400),
+                      suffixIcon: _chatSearchQuery.isNotEmpty
+                          ? IconButton(
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.close_rounded, size: 15, color: Colors.white60),
+                              onPressed: () {
+                                _historySearchController.clear();
+                                _searchChatHistory('');
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: const Color(0xFF141826),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${_messages.length} msgs',
+                style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: 'Clear Chat History',
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18, color: Colors.white54),
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                onPressed: _clearChatHistory,
+              ),
+            ],
+          ),
         ),
         Expanded(
           child: ListView.builder(

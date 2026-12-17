@@ -3,33 +3,85 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, List
+import sqlite3
+import threading
+from typing import Any, Dict, List, Optional
 import uuid
 
 logger = logging.getLogger("gateway.chat_store")
 
+INITIAL_GREETING = (
+    "Hello! I am Jarvis, your personal AI assistant. "
+    "You can give me file management commands, search instructions, or ask questions."
+)
+
 
 class ChatMessageStore:
-    """Synchronized cross-device message store for PC and Companion apps."""
+    """
+    Database-backed synchronized cross-device chat history store.
 
-    def __init__(self, max_history: int = 200, persist_path: str | None = None, database_url: str | None = None) -> None:
+    Uses PostgreSQL when ``DATABASE_URL`` is configured and reachable; otherwise
+    uses a local SQLite database (WAL mode) so chat history is ACID-persistent,
+    searchable, and automatically migrates any legacy ``chat_history.json``.
+    """
+
+    def __init__(
+        self,
+        max_history: int = 200,
+        persist_path: str | None = None,
+        database_url: str | None = None,
+        sqlite_path: str | None = None,
+    ) -> None:
         self.max_history = max_history
+        self._lock = threading.RLock()
         self.database_url = database_url if database_url is not None else os.environ.get("DATABASE_URL")
+
+        gateway_root = Path(__file__).resolve().parent.parent.parent
         self.persist_path = persist_path or os.environ.get(
             "CHAT_PERSIST_PATH",
-            str(Path(__file__).resolve().parent.parent.parent / "chat_history.json"),
+            str(gateway_root / "chat_history.json"),
         )
-        self._messages: List[Dict[str, Any]] = []
+        self.sqlite_path = sqlite_path or os.environ.get(
+            "CHAT_DB_PATH",
+            str(gateway_root / "data" / "chat_history.db"),
+        )
+
+        self.backend_name = "sqlite"
         if self.database_url:
-            self._init_pg()
+            if self._init_pg():
+                self.backend_name = "postgresql"
+            else:
+                self.database_url = None
+                self._init_sqlite()
         else:
-            self._load_from_disk()
+            self._init_sqlite()
 
     def _pg_connect(self):
         import psycopg
+
         return psycopg.connect(self.database_url, autocommit=True)
 
-    def _init_pg(self) -> None:
+    def _sqlite_connect(self) -> sqlite3.Connection:
+        Path(self.sqlite_path).parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.sqlite_path, check_same_thread=False, timeout=10.0)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        return conn
+
+    def _load_legacy_json_messages(self) -> List[Dict[str, Any]]:
+        path = Path(self.persist_path)
+        if not path.exists():
+            return []
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                return [item for item in data if isinstance(item, dict) and item.get("text")]
+        except Exception as e:
+            logger.warning(f"Could not read legacy chat_history.json for migration: {e}")
+        return []
+
+    def _init_pg(self) -> bool:
         try:
             with self._pg_connect() as conn:
                 conn.execute(
@@ -43,56 +95,79 @@ class ChatMessageStore:
                     )
                     """
                 )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages (created_at DESC)"
+                )
                 row = conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()
                 if row and row[0] == 0:
-                    conn.execute(
-                        "INSERT INTO chat_messages (id, role, text, device, created_at) VALUES (%s, %s, %s, %s, %s)",
-                        (
-                            "msg_initial",
-                            "assistant",
-                            "Hello! I am your AI assistant. You can give me file management commands, search instructions, or ask questions.",
-                            "system",
-                            datetime.now(timezone.utc),
-                        ),
+                    legacy = self._load_legacy_json_messages()
+                    if legacy:
+                        for item in legacy:
+                            conn.execute(
+                                "INSERT INTO chat_messages (id, role, text, device, created_at) "
+                                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+                                (
+                                    str(item.get("id") or f"msg_{uuid.uuid4().hex[:8]}"),
+                                    str(item.get("role") or "assistant"),
+                                    str(item.get("text") or ""),
+                                    str(item.get("device") or "unknown"),
+                                    str(item.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                                ),
+                            )
+                        logger.info(f"Migrated {len(legacy)} chat message(s) into PostgreSQL.")
+                    else:
+                        conn.execute(
+                            "INSERT INTO chat_messages (id, role, text, device, created_at) VALUES (%s, %s, %s, %s, %s)",
+                            ("msg_initial", "assistant", INITIAL_GREETING, "system", datetime.now(timezone.utc)),
+                        )
+            return True
+        except Exception as e:
+            logger.warning(f"PostgreSQL chat_store init failed ({e}); using SQLite database.")
+            return False
+
+    def _init_sqlite(self) -> None:
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS chat_messages (
+                        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                        id TEXT NOT NULL UNIQUE,
+                        role TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        device TEXT NOT NULL DEFAULT 'unknown',
+                        created_at TEXT NOT NULL
                     )
-        except Exception as e:
-            logger.warning(f"PostgreSQL chat_store init failed ({e}); falling back to local disk.")
-            self.database_url = None
-            self._load_from_disk()
+                    """
+                )
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages (created_at DESC)"
+                )
+                row = conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()
+                if row and row[0] == 0:
+                    legacy = self._load_legacy_json_messages()
+                    if legacy:
+                        for item in legacy:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO chat_messages (id, role, text, device, created_at) "
+                                "VALUES (?, ?, ?, ?, ?)",
+                                (
+                                    str(item.get("id") or f"msg_{uuid.uuid4().hex[:8]}"),
+                                    str(item.get("role") or "assistant"),
+                                    str(item.get("text") or ""),
+                                    str(item.get("device") or "unknown"),
+                                    str(item.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                                ),
+                            )
+                        logger.info(f"Migrated {len(legacy)} legacy chat message(s) to SQLite ({self.sqlite_path}).")
+                    else:
+                        conn.execute(
+                            "INSERT INTO chat_messages (id, role, text, device, created_at) VALUES (?, ?, ?, ?, ?)",
+                            ("msg_initial", "assistant", INITIAL_GREETING, "system", datetime.now(timezone.utc).isoformat()),
+                        )
+                conn.commit()
 
-    def _load_from_disk(self) -> None:
-        try:
-            path = Path(self.persist_path)
-            if path.exists():
-                with open(path, "r", encoding="utf-8") as f:
-                    self._messages = json.load(f)
-                    return
-        except Exception as e:
-            logger.debug(f"Could not load chat history from disk: {e}")
-
-        # Default greeting if empty
-        self._messages = [
-            {
-                "id": "msg_initial",
-                "role": "assistant",
-                "text": "Hello! I am your AI assistant. You can give me file management commands, search instructions, or ask questions.",
-                "device": "system",
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-        ]
-
-    def _save_to_disk(self) -> None:
-        try:
-            path = Path(self.persist_path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(self._messages[-self.max_history :], f, indent=2)
-        except Exception as e:
-            logger.debug(f"Could not save chat history to disk: {e}")
-
-    def add_message(
-        self, role: str, text: str, device: str = "unknown"
-    ) -> Dict[str, Any]:
+    def add_message(self, role: str, text: str, device: str = "unknown") -> Dict[str, Any]:
         now = datetime.now(timezone.utc)
         msg = {
             "id": f"msg_{uuid.uuid4().hex[:8]}",
@@ -112,20 +187,37 @@ class ChatMessageStore:
             except Exception as e:
                 logger.warning(f"Failed to persist chat message to PostgreSQL: {e}")
 
-        self._messages.append(msg)
-        if len(self._messages) > self.max_history:
-            self._messages = self._messages[-self.max_history :]
-        self._save_to_disk()
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                conn.execute(
+                    "INSERT INTO chat_messages (id, role, text, device, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (msg["id"], role, text, device, msg["created_at"]),
+                )
+                conn.commit()
         return msg
 
-    def get_messages(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def get_messages(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        query: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clean_query = (query or "").strip()
         if self.database_url:
             try:
                 with self._pg_connect() as conn:
-                    rows = conn.execute(
-                        "SELECT id, role, text, device, created_at FROM chat_messages ORDER BY created_at DESC LIMIT %s",
-                        (limit,),
-                    ).fetchall()
+                    if clean_query:
+                        rows = conn.execute(
+                            "SELECT id, role, text, device, created_at FROM chat_messages "
+                            "WHERE text ILIKE %s ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                            (f"%{clean_query}%", limit, offset),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            "SELECT id, role, text, device, created_at FROM chat_messages "
+                            "ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                            (limit, offset),
+                        ).fetchall()
                 return [
                     {
                         "id": r[0],
@@ -138,7 +230,58 @@ class ChatMessageStore:
                 ]
             except Exception as e:
                 logger.warning(f"Failed to read chat messages from PostgreSQL: {e}")
-        return self._messages[-limit:]
+
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                if clean_query:
+                    rows = conn.execute(
+                        "SELECT id, role, text, device, created_at FROM chat_messages "
+                        "WHERE LOWER(text) LIKE LOWER(?) ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?",
+                        (f"%{clean_query}%", limit, offset),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT id, role, text, device, created_at FROM chat_messages "
+                        "ORDER BY created_at DESC, seq DESC LIMIT ? OFFSET ?",
+                        (limit, offset),
+                    ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "role": r[1],
+                "text": r[2],
+                "device": r[3],
+                "created_at": str(r[4]),
+            }
+            for r in reversed(rows)
+        ]
+
+    def count_messages(self, query: Optional[str] = None) -> int:
+        clean_query = (query or "").strip()
+        if self.database_url:
+            try:
+                with self._pg_connect() as conn:
+                    if clean_query:
+                        row = conn.execute(
+                            "SELECT COUNT(*) FROM chat_messages WHERE text ILIKE %s",
+                            (f"%{clean_query}%",),
+                        ).fetchone()
+                    else:
+                        row = conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()
+                    return int(row[0]) if row else 0
+            except Exception as e:
+                logger.warning(f"Failed to count chat messages in PostgreSQL: {e}")
+
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                if clean_query:
+                    row = conn.execute(
+                        "SELECT COUNT(*) FROM chat_messages WHERE LOWER(text) LIKE LOWER(?)",
+                        (f"%{clean_query}%",),
+                    ).fetchone()
+                else:
+                    row = conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()
+                return int(row[0]) if row else 0
 
     def update_task_message(self, task_id: str, new_text: str) -> bool:
         """Updates any placeholder 'Dispatched task... (Task ID: ...)' message with completed result."""
@@ -154,14 +297,56 @@ class ChatMessageStore:
             except Exception as e:
                 logger.warning(f"Failed to update task message in PostgreSQL: {e}")
 
-        updated = False
-        for msg in self._messages:
-            if target_str in msg.get("text", ""):
-                msg["text"] = new_text
-                updated = True
-        if updated:
-            self._save_to_disk()
-        return updated
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                cur = conn.execute(
+                    "UPDATE chat_messages SET text = ? WHERE text LIKE ?",
+                    (new_text, f"%{target_str}%"),
+                )
+                conn.commit()
+                return cur.rowcount > 0
+
+    def delete_message(self, message_id: str) -> bool:
+        if self.database_url:
+            try:
+                with self._pg_connect() as conn:
+                    cur = conn.execute("DELETE FROM chat_messages WHERE id = %s", (message_id,))
+                    return cur.rowcount > 0
+            except Exception as e:
+                logger.warning(f"Failed to delete chat message in PostgreSQL: {e}")
+
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                cur = conn.execute("DELETE FROM chat_messages WHERE id = ?", (message_id,))
+                conn.commit()
+                return cur.rowcount > 0
+
+    def clear_messages(self, keep_greeting: bool = True) -> int:
+        if self.database_url:
+            try:
+                with self._pg_connect() as conn:
+                    cur = conn.execute("DELETE FROM chat_messages")
+                    deleted = cur.rowcount or 0
+                    if keep_greeting:
+                        conn.execute(
+                            "INSERT INTO chat_messages (id, role, text, device, created_at) VALUES (%s, %s, %s, %s, %s)",
+                            ("msg_initial", "assistant", INITIAL_GREETING, "system", datetime.now(timezone.utc)),
+                        )
+                    return deleted
+            except Exception as e:
+                logger.warning(f"Failed to clear chat messages in PostgreSQL: {e}")
+
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                cur = conn.execute("DELETE FROM chat_messages")
+                deleted = cur.rowcount or 0
+                if keep_greeting:
+                    conn.execute(
+                        "INSERT INTO chat_messages (id, role, text, device, created_at) VALUES (?, ?, ?, ?, ?)",
+                        ("msg_initial", "assistant", INITIAL_GREETING, "system", datetime.now(timezone.utc).isoformat()),
+                    )
+                conn.commit()
+                return deleted
 
 
 chat_store = ChatMessageStore()

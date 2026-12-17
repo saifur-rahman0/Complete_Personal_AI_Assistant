@@ -100,6 +100,7 @@ class VoiceSynthesisRequest(BaseModel):
     expressiveness: float = Field(default=0.7, ge=0.0, le=1.0)
     emotional_intensity: float = Field(default=0.65, ge=0.0, le=1.0)
     mix_bangla_english: bool = Field(default=True)
+    use_live_voice: bool = Field(default=True)
 
 
 class SpeechSegmentOut(BaseModel):

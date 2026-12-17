@@ -279,6 +279,8 @@ void main() {
     );
     final listView = tester.widget<ListView>(chatListFinder);
     expect(listView.reverse, isTrue);
+    expect(find.byTooltip('Clear Chat History'), findsOneWidget);
+    expect(find.text('Search chat history...'), findsOneWidget);
   });
 
   testWidgets('Gemini 4 Live PCM24k WAV wrapper, WS URI builder, and VoiceControlsSheet toggle', (WidgetTester tester) async {

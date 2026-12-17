@@ -74,6 +74,8 @@ class LLMToolExtractor:
         self.base_url = (base_url or settings.OLLAMA_BASE_URL).rstrip("/")
         self.model = model or settings.OLLAMA_MODEL
         self._model_cooldowns: Dict[str, float] = {}
+        self._promoted_model: Optional[str] = None
+        self._promoted_until: float = 0.0
 
     def generate_chat_response(
         self,
@@ -172,7 +174,7 @@ class LLMToolExtractor:
             )
             try:
                 with httpx.Client(timeout=12.0, headers=headers) as client:
-                    resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
+                    resp = client.post(url, json=payload)
                     if resp.status_code in (404, 500, 503, 429):
                         self._mark_model_cooldown(model_name, resp.status_code)
                         continue
@@ -198,21 +200,33 @@ class LLMToolExtractor:
         return None
 
     def _mark_model_cooldown(self, model_name: str, status_code: Optional[int] = None) -> None:
-        ttl = 3600.0 if status_code == 404 else 45.0
+        ttl = 3600.0 if status_code == 404 else 180.0
         self._model_cooldowns[model_name] = time.monotonic() + ttl
+        if self._promoted_model == model_name:
+            self._promoted_model = None
+            self._promoted_until = 0.0
+
+    def _promote_model(self, model_name: str) -> None:
+        if model_name != (settings.GEMINI_MODEL or "gemini-flash-lite-latest"):
+            self._promoted_model = model_name
+            self._promoted_until = time.monotonic() + 300.0
 
     def _get_gemini_models(self) -> List[str]:
-        configured = settings.GEMINI_MODEL or "gemini-4-hydrogen"
-        defaults = [
+        configured = settings.GEMINI_MODEL or "gemini-flash-lite-latest"
+        now = time.monotonic()
+        defaults = []
+        if self._promoted_model and self._promoted_until > now:
+            defaults.append(self._promoted_model)
+        defaults.extend([
             configured,
-            "gemini-4-hydrogen",
             "gemini-flash-lite-latest",
-            "gemini-3.8-flash",
-            "gemini-flash-latest",
-        ]
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-4-hydrogen",
+        ])
         seen = set()
         unique = [x for x in defaults if not (x in seen or seen.add(x))]
-        now = time.monotonic()
         active = [m for m in unique if self._model_cooldowns.get(m, 0.0) <= now]
         return active or [configured]
 
@@ -324,8 +338,8 @@ class LLMToolExtractor:
                 "generationConfig": gen_cfg,
             }
             try:
-                with httpx.Client(timeout=7.0, headers=headers) as client:
-                    resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
+                with httpx.Client(timeout=5.5, headers=headers) as client:
+                    resp = client.post(url, json=payload)
                     # If systemInstruction returned 400 on older endpoint, fallback without systemInstruction
                     if resp.status_code == 400 and "systemInstruction" in payload:
                         fallback_payload = {
@@ -334,7 +348,7 @@ class LLMToolExtractor:
                             ],
                             "generationConfig": gen_cfg,
                         }
-                        resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=fallback_payload)
+                        resp = client.post(url, json=fallback_payload)
 
                     if resp.status_code in (404, 500, 503, 429):
                         self._mark_model_cooldown(model_name, resp.status_code)
@@ -344,6 +358,7 @@ class LLMToolExtractor:
                     data = resp.json()
                     text = self._extract_candidate_text(data)
                     if text:
+                        self._promote_model(model_name)
                         logger.info(f"Gemini chat response served by {model_name}.")
                         return text
             except Exception as e:
@@ -472,8 +487,8 @@ class LLMToolExtractor:
                     response_mime_type="application/json",
                 )
                 try:
-                    with httpx.Client(timeout=8.0, headers=headers) as client:
-                        resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
+                    with httpx.Client(timeout=6.0, headers=headers) as client:
+                        resp = client.post(url, json=payload)
                         if resp.status_code in (404, 500, 503, 429):
                             self._mark_model_cooldown(model_name, resp.status_code)
                             continue
@@ -563,8 +578,8 @@ Instructions:
                         max_output_tokens=450,
                     )
                     try:
-                        with httpx.Client(timeout=7.0, headers=headers) as client:
-                            resp = client.post(f"{url}?key={settings.GEMINI_API_KEY}", json=payload)
+                        with httpx.Client(timeout=6.0, headers=headers) as client:
+                            resp = client.post(url, json=payload)
                             if resp.status_code in (404, 500, 503, 429):
                                 self._mark_model_cooldown(model_name, resp.status_code)
                                 continue

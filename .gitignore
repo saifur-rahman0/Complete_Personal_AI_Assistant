@@ -76,8 +76,12 @@ desktop.ini
 
 # Docker and local database data directories
 infrastructure/data/
+services/gateway/data/
 postgres_data/
 rabbitmq_data/
+*.db
+*.db-wal
+*.db-shm
 
 # Local project docs and agent memory
 docs/

@@ -2,9 +2,11 @@
 
 import asyncio
 import base64
+from collections import OrderedDict
 import json
 import logging
-from typing import Any, Callable, Dict, List, Optional
+import struct
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 import aiohttp
 from fastapi import WebSocket, WebSocketDisconnect
@@ -12,8 +14,11 @@ from fastapi import WebSocket, WebSocketDisconnect
 from contracts.router.models import RouteRequest
 from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
+from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
 
 logger = logging.getLogger("decision_router.voice.live_relay")
+_LIVE_TTS_CACHE: "OrderedDict[Tuple[str, str, str], List[Dict[str, Any]]]" = OrderedDict()
+_LIVE_TTS_CACHE_MAX = 80
 
 # Map companion voice profiles onto Gemini Live prebuilt expressive voices
 LIVE_VOICE_MAP: Dict[str, str] = {
@@ -98,7 +103,13 @@ def build_live_setup_payload(
 
 def _candidate_live_models() -> List[str]:
     configured = settings.GEMINI_LIVE_MODEL or "gemini-4-live"
-    candidates = [configured, "gemini-4-live", "gemini-3.8-live", "gemini-2.5-flash-native-audio-latest"]
+    candidates = [
+        configured,
+        "gemini-4-live",
+        "gemini-3.8-live",
+        "gemini-3.1-flash-live-preview",
+        "gemini-2.5-flash-native-audio-latest",
+    ]
     seen = set()
     return [m for m in candidates if not (m in seen or seen.add(m))]
 
@@ -109,6 +120,7 @@ async def _connect_gemini_live(
     voice_id: str,
     language_mode: str,
     emotional_intensity: float,
+    setup_builder: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> tuple[aiohttp.ClientWebSocketResponse, str]:
     api_key = settings.GEMINI_API_KEY
     if not api_key:
@@ -117,19 +129,24 @@ async def _connect_gemini_live(
     version = settings.GEMINI_LIVE_API_VERSION or "v1beta"
     ws_url = (
         f"wss://generativelanguage.googleapis.com/ws/"
-        f"google.ai.generativelanguage.{version}.GenerativeService.BidiGenerateContent?key={api_key}"
+        f"google.ai.generativelanguage.{version}.GenerativeService.BidiGenerateContent"
     )
+    ws_headers = {"x-goog-api-key": api_key}
 
     last_err: Optional[Exception] = None
     for model_name in _candidate_live_models():
         ws: Optional[aiohttp.ClientWebSocketResponse] = None
         try:
-            ws = await session.ws_connect(ws_url, timeout=10.0, heartbeat=25.0)
-            setup_payload = build_live_setup_payload(
-                model_name=model_name,
-                voice_id=voice_id,
-                language_mode=language_mode,
-                emotional_intensity=emotional_intensity,
+            ws = await session.ws_connect(ws_url, headers=ws_headers, timeout=10.0, heartbeat=25.0)
+            setup_payload = (
+                setup_builder(model_name)
+                if setup_builder is not None
+                else build_live_setup_payload(
+                    model_name=model_name,
+                    voice_id=voice_id,
+                    language_mode=language_mode,
+                    emotional_intensity=emotional_intensity,
+                )
             )
             await ws.send_str(json.dumps(setup_payload))
 
@@ -322,3 +339,171 @@ async def relay_live_voice_session(
                 await client_ws.close()
             except Exception:
                 pass
+
+
+def pcm24k_to_wav_bytes(pcm_bytes: bytes) -> bytes:
+    """Wraps raw 24 kHz 16-bit mono little-endian PCM into a WAV container."""
+    sample_rate = 24000
+    channels = 1
+    bits_per_sample = 16
+    byte_rate = sample_rate * channels * (bits_per_sample // 8)
+    block_align = channels * (bits_per_sample // 8)
+    data_len = len(pcm_bytes)
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF",
+        36 + data_len,
+        b"WAVE",
+        b"fmt ",
+        16,
+        1,
+        channels,
+        sample_rate,
+        byte_rate,
+        block_align,
+        bits_per_sample,
+        b"data",
+        data_len,
+    )
+    return header + pcm_bytes
+
+
+def build_live_readback_setup(
+    *,
+    model_name: str,
+    voice_id: str = "bd_mix_female",
+    emotion: str = "warm_neutral",
+    emotional_intensity: float = 0.65,
+) -> Dict[str, Any]:
+    voice_name = resolve_live_voice_name(voice_id)
+    tone_hint = {
+        "happy": "bright, warm, and genuinely cheerful",
+        "enthusiastic": "upbeat and warmly energetic",
+        "calm": "steady, reassuring, and clear",
+        "empathetic": "gentle, caring, and supportive",
+    }.get(emotion, "warm, friendly, and naturally conversational")
+    return {
+        "setup": {
+            "model": f"models/{model_name}",
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}
+                },
+            },
+            "systemInstruction": {
+                "parts": [
+                    {
+                        "text": (
+                            f"You are Jarvis, an expressive human-sounding voice companion. "
+                            f"Speak ONLY the exact message provided by the user, word for word, "
+                            f"with natural conversational pacing, authentic pauses, and a {tone_hint} tone "
+                            f"(emotional intensity {emotional_intensity:.2f}). "
+                            f"Pronounce both English and Bengali naturally. Never add extra words or commentary."
+                        )
+                    }
+                ]
+            },
+        }
+    }
+
+
+async def synthesize_live_tts_stream(
+    *,
+    text: str,
+    voice_id: str = "bd_mix_female",
+    user_prompt: Optional[str] = None,
+    emotional_intensity: float = 0.65,
+) -> AsyncIterator[Dict[str, Any]]:
+    """
+    Streams natural emotional WAV audio chunks (~200-500ms blocks) from Gemini 4 Live
+    with in-memory LRU caching so spoken replies start in ~320-700ms.
+    """
+    spoken = sanitize_text_for_speech(text)
+    emotion = detect_emotion(text, user_prompt=user_prompt)
+    voice_name = resolve_live_voice_name(voice_id)
+    yield {"type": "meta", "emotion": emotion, "voice_id": voice_id, "total_segments": 1 if spoken else 0}
+    if not spoken:
+        return
+
+    cache_key = (spoken, voice_id, emotion)
+    if cache_key in _LIVE_TTS_CACHE:
+        _LIVE_TTS_CACHE.move_to_end(cache_key)
+        for idx, cached_chunk in enumerate(_LIVE_TTS_CACHE[cache_key]):
+            yield {"type": "audio_chunk", "index": idx, **cached_chunk}
+        return
+
+    async with aiohttp.ClientSession() as session:
+        gemini_ws, active_model = await _connect_gemini_live(
+            session,
+            voice_id=voice_id,
+            language_mode="bangla_mixed",
+            emotional_intensity=emotional_intensity,
+            setup_builder=lambda m: build_live_readback_setup(
+                model_name=m,
+                voice_id=voice_id,
+                emotion=emotion,
+                emotional_intensity=emotional_intensity,
+            ),
+        )
+        try:
+            await gemini_ws.send_str(json.dumps({
+                "clientContent": {
+                    "turns": [{"role": "user", "parts": [{"text": spoken}]}],
+                    "turnComplete": True,
+                }
+            }))
+
+            pcm_buf = bytearray()
+            chunk_idx = 0
+            cached_chunks: List[Dict[str, Any]] = []
+            while True:
+                msg = await asyncio.wait_for(gemini_ws.receive(), timeout=12.0)
+                if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                    break
+                if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                    continue
+                raw_str = msg.data if isinstance(msg.data, str) else msg.data.decode("utf-8", errors="ignore")
+                data = json.loads(raw_str)
+                sc = data.get("serverContent") or {}
+                for part in (sc.get("modelTurn") or {}).get("parts", []):
+                    inline = part.get("inlineData")
+                    if inline and inline.get("data"):
+                        pcm_buf.extend(base64.b64decode(inline["data"]))
+                        # Flush only on large 4-second boundaries (192,000 bytes @ 24kHz PCM16)
+                        # so normal replies play as one seamless WAV without mid-word breaks.
+                        if len(pcm_buf) >= 192000:
+                            wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(bytes(pcm_buf))).decode("ascii")
+                            pcm_buf.clear()
+                            payload = {
+                                "text": spoken if chunk_idx == 0 else "",
+                                "voice_used": f"{active_model}/{voice_name}",
+                                "pause_after_ms": 0,
+                                "audio_base64": wav_b64,
+                            }
+                            cached_chunks.append(payload)
+                            yield {"type": "audio_chunk", "index": chunk_idx, **payload}
+                            chunk_idx += 1
+
+                if sc.get("turnComplete"):
+                    if pcm_buf:
+                        wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(bytes(pcm_buf))).decode("ascii")
+                        pcm_buf.clear()
+                        payload = {
+                            "text": spoken if chunk_idx == 0 else "",
+                            "voice_used": f"{active_model}/{voice_name}",
+                            "pause_after_ms": 0,
+                            "audio_base64": wav_b64,
+                        }
+                        cached_chunks.append(payload)
+                        yield {"type": "audio_chunk", "index": chunk_idx, **payload}
+                    break
+
+            if cached_chunks:
+                _LIVE_TTS_CACHE[cache_key] = cached_chunks
+                _LIVE_TTS_CACHE.move_to_end(cache_key)
+                if len(_LIVE_TTS_CACHE) > _LIVE_TTS_CACHE_MAX:
+                    _LIVE_TTS_CACHE.popitem(last=False)
+        finally:
+            if not gemini_ws.closed:
+                await gemini_ws.close()

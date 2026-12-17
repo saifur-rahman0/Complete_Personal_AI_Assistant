@@ -28,7 +28,7 @@ class RouterSettings(BaseSettings):
     # Online Cloud LLM provider configuration
     ONLINE_LLM_PROVIDER: str = "auto"  # "auto", "gemini", "groq", "openai", "ollama"
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-4-hydrogen"
+    GEMINI_MODEL: str = "gemini-flash-lite-latest"
     GEMINI_LIVE_MODEL: str = "gemini-4-live"
     GEMINI_LIVE_API_VERSION: str = "v1beta"
     GROQ_API_KEY: str | None = None

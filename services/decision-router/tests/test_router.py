@@ -251,7 +251,7 @@ def test_router_defaults_and_gemini4_thinking_config():
 
     fresh_defaults = RouterSettings(_env_file=None)
     assert fresh_defaults.USE_NEURAL_LAYA is False
-    assert fresh_defaults.GEMINI_MODEL == "gemini-4-hydrogen"
+    assert fresh_defaults.GEMINI_MODEL == "gemini-flash-lite-latest"
 
     extractor = LLMToolExtractor()
     unavailable_resp = MagicMock()
@@ -273,9 +273,12 @@ def test_router_defaults_and_gemini4_thinking_config():
             with patch("decision_router.classifiers.llm_extractor.httpx.Client", return_value=mock_client):
                 reply = extractor.generate_chat_response("hello")
                 assert reply == "Fallback ok!"
-                first_call_json = mock_client.post.call_args_list[0].kwargs["json"]
+                first_call = mock_client.post.call_args_list[0]
+                assert "key=" not in first_call.args[0]
+                first_call_json = first_call.kwargs["json"]
                 assert first_call_json["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
                 assert "gemini-4-hydrogen" not in extractor._get_gemini_models()
+                assert extractor._get_gemini_models()[0] == "gemini-flash-lite-latest"
 
     extracted = extractor._extract_candidate_text({
         "candidates": [{

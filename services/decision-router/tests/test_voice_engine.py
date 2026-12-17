@@ -212,3 +212,51 @@ def test_live_relay_ws_bidirectional_and_tool_call(client):
                 assert "interrupted" in seen_types
                 assert "turn_complete" in seen_types
                 assert any("toolResponse" in s for s in fake_ws.sent)
+
+
+def test_synthesize_stream_uses_live_voice_and_falls_back_to_edge(client):
+    async def _fake_live_stream(*args, **kwargs):
+        yield {"type": "meta", "emotion": "happy", "voice_id": "bd_mix_female", "total_segments": 1}
+        yield {
+            "type": "audio_chunk",
+            "index": 0,
+            "text": "Hello!",
+            "voice_used": "gemini-4-live/Aoede",
+            "pause_after_ms": 0,
+            "audio_base64": "UklGRg==",
+        }
+
+    with patch("decision_router.config.settings.GEMINI_API_KEY", "test-key"):
+        with patch("decision_router.api.routes.voice.synthesize_live_tts_stream", side_effect=_fake_live_stream):
+            res = client.post(
+                "/api/v1/router/voice/synthesize/stream",
+                json={"text": "Hello!", "voice_id": "bd_mix_female", "use_live_voice": True},
+            )
+            assert res.status_code == 200
+            lines = [line for line in res.text.strip().splitlines() if line]
+            assert any("gemini-4-live/Aoede" in ln for ln in lines)
+
+    async def _failing_live(*args, **kwargs):
+        raise RuntimeError("Live quota reached")
+        yield  # pragma: no cover
+
+    async def _edge_stream(*args, **kwargs):
+        yield {"type": "meta", "emotion": "warm_neutral", "voice_id": "bd_mix_female", "total_segments": 1}
+        yield {
+            "type": "audio_chunk",
+            "index": 0,
+            "text": "Hello!",
+            "voice_used": "en-IN-NeerjaNeural",
+            "pause_after_ms": 0,
+            "audio_base64": "SUQzAw==",
+        }
+
+    with patch("decision_router.config.settings.GEMINI_API_KEY", "test-key"):
+        with patch("decision_router.api.routes.voice.synthesize_live_tts_stream", side_effect=_failing_live):
+            with patch("decision_router.api.routes.voice.voice_engine.synthesize_stream", side_effect=_edge_stream):
+                res = client.post(
+                    "/api/v1/router/voice/synthesize/stream",
+                    json={"text": "Hello!", "voice_id": "bd_mix_female", "use_live_voice": True},
+                )
+                assert res.status_code == 200
+                assert "en-IN-NeerjaNeural" in res.text

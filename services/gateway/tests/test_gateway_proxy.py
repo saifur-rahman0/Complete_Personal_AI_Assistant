@@ -2,9 +2,24 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
 import httpx
+from gateway.api.routes import chats as chats_route, dispatch as dispatch_route, voice as voice_route
+from gateway.chat_store import ChatMessageStore
 from gateway.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def isolated_chat_store(tmp_path, monkeypatch):
+    temp_store = ChatMessageStore(
+        persist_path=str(tmp_path / "missing.json"),
+        database_url="",
+        sqlite_path=str(tmp_path / "test_gateway.db"),
+    )
+    monkeypatch.setattr(chats_route, "chat_store", temp_store)
+    monkeypatch.setattr(dispatch_route, "chat_store", temp_store)
+    monkeypatch.setattr(voice_route, "chat_store", temp_store)
+    yield temp_store
 
 
 def test_proxy_dispatch_success():

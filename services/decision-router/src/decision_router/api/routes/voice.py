@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from contracts.router.models import RouteRequest
 from decision_router.api.routes.route import dispatch_prompt
 from decision_router.classifiers.llm_extractor import llm_extractor
+from decision_router.config import settings
 from decision_router.voice.engine import (
     VOICE_PROFILES,
     VoiceProfile,
@@ -15,7 +16,7 @@ from decision_router.voice.engine import (
     VoiceSynthesisResponse,
     voice_engine,
 )
-from decision_router.voice.live_relay import relay_live_voice_session
+from decision_router.voice.live_relay import relay_live_voice_session, synthesize_live_tts_stream
 
 logger = logging.getLogger("decision_router.api.voice")
 router = APIRouter(prefix="/api/v1/router/voice", tags=["voice"])
@@ -49,6 +50,30 @@ class ConverseStreamRequest(BaseModel):
     emotional_intensity: float = Field(default=0.65, ge=0.0, le=1.0)
     mix_bangla_english: bool = Field(default=True)
     speak_reply: bool = Field(default=True)
+    use_live_voice: bool = Field(default=True)
+
+
+async def _stream_tts_with_fallback(req: VoiceSynthesisRequest):
+    """Streams Gemini 4 Live emotional voice first, falling back seamlessly to Edge TTS."""
+    if req.use_live_voice and settings.GEMINI_API_KEY:
+        emitted_audio = False
+        try:
+            async for item in synthesize_live_tts_stream(
+                text=req.text,
+                voice_id=req.voice_id,
+                user_prompt=req.user_prompt,
+                emotional_intensity=req.emotional_intensity,
+            ):
+                if item.get("type") == "audio_chunk":
+                    emitted_audio = True
+                yield item
+            if emitted_audio:
+                return
+        except Exception as e:
+            logger.warning(f"Gemini Live TTS fallback to Edge TTS: {e}")
+
+    async for item in voice_engine.synthesize_stream(req):
+        yield item
 
 
 @router.get("/voices", response_model=List[VoiceProfile], summary="List available AI personality voices")
@@ -72,7 +97,7 @@ async def synthesize_voice(req: VoiceSynthesisRequest) -> VoiceSynthesisResponse
 async def synthesize_voice_stream(req: VoiceSynthesisRequest):
     async def _gen():
         try:
-            async for item in voice_engine.synthesize_stream(req):
+            async for item in _stream_tts_with_fallback(req):
                 yield json.dumps(item) + "\n"
             yield json.dumps({"type": "done"}) + "\n"
         except Exception as e:
@@ -153,9 +178,10 @@ async def converse_voice_stream(req: ConverseStreamRequest):
                 expressiveness=req.expressiveness,
                 emotional_intensity=req.emotional_intensity,
                 mix_bangla_english=req.mix_bangla_english,
+                use_live_voice=req.use_live_voice,
             )
             try:
-                async for item in voice_engine.synthesize_stream(synth_req):
+                async for item in _stream_tts_with_fallback(synth_req):
                     yield json.dumps(item) + "\n"
             except Exception as e:
                 logger.warning(f"TTS stream error: {e}")
