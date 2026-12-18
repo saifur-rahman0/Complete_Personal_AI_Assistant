@@ -880,6 +880,7 @@ class ApiService {
       'expressiveness': settings.expressiveness,
       'emotional_intensity': settings.emotionalIntensity,
       'mix_bangla_english': settings.mixBanglaEnglish,
+      'language_mode': settings.languageMode,
       'use_live_voice': settings.geminiLiveMode,
     };
     try {
@@ -970,6 +971,7 @@ class ApiService {
       'expressiveness': settings.expressiveness,
       'emotional_intensity': settings.emotionalIntensity,
       'mix_bangla_english': settings.mixBanglaEnglish,
+      'language_mode': settings.languageMode,
       'use_live_voice': settings.geminiLiveMode,
     };
     return _postNdjsonStream(
@@ -1018,6 +1020,10 @@ class ApiService {
       'voice_id': settings.voiceId,
       'language_mode': settings.languageMode,
       'emotional_intensity': settings.emotionalIntensity.toStringAsFixed(2),
+      'speed': settings.speed.toStringAsFixed(2),
+      'pitch': settings.pitch.toString(),
+      'pause_ms': settings.pauseMs.toString(),
+      'expressiveness': settings.expressiveness.toStringAsFixed(2),
       'device_context': context,
       'device_id': context,
     };

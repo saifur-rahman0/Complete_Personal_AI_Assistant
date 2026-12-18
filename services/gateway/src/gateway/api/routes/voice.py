@@ -123,6 +123,10 @@ async def proxy_live_voice_ws(
     voice_id: str = Query(default="bd_mix_female"),
     language_mode: str = Query(default="bangla_mixed"),
     emotional_intensity: float = Query(default=0.65),
+    speed: float = Query(default=1.0),
+    pitch: int = Query(default=0),
+    pause_ms: int = Query(default=320),
+    expressiveness: float = Query(default=0.75),
     device_context: str = Query(default="windows"),
     device_id: str = Query(default="windows"),
 ) -> None:
@@ -134,6 +138,10 @@ async def proxy_live_voice_ws(
             "voice_id": voice_id,
             "language_mode": language_mode,
             "emotional_intensity": emotional_intensity,
+            "speed": speed,
+            "pitch": pitch,
+            "pause_ms": pause_ms,
+            "expressiveness": expressiveness,
             "device_context": device_context,
         },
     )

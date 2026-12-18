@@ -18,7 +18,7 @@ class VoiceControlsSheet extends StatelessWidget {
           child: VoiceControlsSheet(controller: controller),
         ),
       ),
-    );
+    ).whenComplete(() => controller.applyLiveSettingsIfNeeded());
   }
 
   @override
@@ -44,7 +44,10 @@ class VoiceControlsSheet extends StatelessWidget {
                   ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, color: Colors.white60),
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      controller.applyLiveSettingsIfNeeded();
+                    },
                   ),
                 ],
               ),
@@ -199,13 +202,9 @@ class VoiceControlsSheet extends StatelessWidget {
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () {
-                        controller.speakText(
-                          'হ্যালো! আমি Jarvis বলছি। তোমার কাজগুলো smoothly গুছিয়ে দিতে আমি ready আছি!',
-                        );
-                      },
+                      onPressed: controller.testVoiceSettings,
                       icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
-                      label: const Text('Test Bangla + EN Voice'),
+                      label: Text(s.languageMode == 'english' ? 'Test English Voice' : 'Test Bangla + EN Voice'),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -214,7 +213,10 @@ class VoiceControlsSheet extends StatelessWidget {
                       backgroundColor: const Color(0xFF8B5CF6),
                       foregroundColor: Colors.white,
                     ),
-                    onPressed: () => Navigator.pop(context),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      controller.applyLiveSettingsIfNeeded();
+                    },
                     child: const Text('Done'),
                   ),
                 ],

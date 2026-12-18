@@ -17,21 +17,22 @@ from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
+from decision_router.voice.pcm_dsp import adjust_pcm24k_pauses, apply_pcm24k_prosody
 
 logger = logging.getLogger("decision_router.voice.live_relay")
-_LIVE_TTS_CACHE: "OrderedDict[Tuple[str, str, str], List[Dict[str, Any]]]" = OrderedDict()
+_LIVE_TTS_CACHE: "OrderedDict[Tuple[Any, ...], List[Dict[str, Any]]]" = OrderedDict()
 _LIVE_TTS_CACHE_MAX = 80
 
-# Map companion voice profiles onto Gemini Live prebuilt expressive voices
+# Map companion voice profiles onto distinct Gemini Live prebuilt expressive voices
 LIVE_VOICE_MAP: Dict[str, str] = {
     "bd_mix_female": "Aoede",
     "bd_female_warm": "Kore",
     "en_bd_female": "Leda",
-    "intl_ava": "Aoede",
+    "intl_ava": "Zephyr",
     "bd_mix_male": "Charon",
     "bd_male_calm": "Puck",
     "en_bd_male": "Fenrir",
-    "intl_andrew": "Charon",
+    "intl_andrew": "Orus",
 }
 
 
@@ -40,12 +41,71 @@ def resolve_live_voice_name(voice_id: str) -> str:
     return LIVE_VOICE_MAP.get(voice_id, "Aoede")
 
 
+def _build_prosody_guidance(
+    *,
+    speed: float = 1.0,
+    pitch: int = 0,
+    pause_ms: int = 320,
+    expressiveness: float = 0.75,
+    emotional_intensity: float = 0.65,
+) -> str:
+    if speed >= 1.2:
+        pace_hint = "lively, brisk pace"
+    elif speed >= 1.08:
+        pace_hint = "slightly upbeat conversational pace"
+    elif speed <= 0.82:
+        pace_hint = "deliberate, relaxed slow pace"
+    elif speed <= 0.92:
+        pace_hint = "unhurried, calm pace"
+    else:
+        pace_hint = "natural conversational pace"
+
+    if pause_ms >= 650:
+        pause_hint = "noticeable thoughtful pauses between sentences"
+    elif pause_ms >= 450:
+        pause_hint = "gentle unhurried pauses between sentences"
+    elif pause_ms <= 200:
+        pause_hint = "crisp brief pauses between sentences"
+    else:
+        pause_hint = "realistic conversational pauses"
+
+    if expressiveness >= 0.82:
+        expr_hint = "vivid, animated vocal inflection with clear word emphasis and lively warmth"
+    elif expressiveness >= 0.62:
+        expr_hint = "warm, expressive conversational intonation"
+    elif expressiveness >= 0.40:
+        expr_hint = "balanced, natural intonation"
+    elif expressiveness >= 0.22:
+        expr_hint = "calm, understated, gentle intonation"
+    else:
+        expr_hint = "steady, even, restrained neutral delivery with minimal pitch swings"
+
+    pitch_hint = (
+        "slightly brighter/higher vocal register"
+        if pitch >= 4
+        else ("slightly deeper/warmer vocal register" if pitch <= -4 else "natural pitch register")
+    )
+    return (
+        f"Delivery Style Guidance: speak with a {pace_hint}, {pause_hint}, {expr_hint}, "
+        f"{pitch_hint}, and emotional intensity {emotional_intensity:.2f}."
+    )
+
+
+def _live_temperature(expressiveness: float, emotional_intensity: float) -> float:
+    temp = 0.45 + 0.55 * max(0.0, min(1.0, expressiveness)) + 0.20 * max(0.0, min(1.0, emotional_intensity))
+    return round(max(0.45, min(1.25, temp)), 2)
+
+
 def build_live_setup_payload(
     *,
     model_name: str,
     voice_id: str = "bd_mix_female",
     language_mode: str = "bangla_mixed",
     emotional_intensity: float = 0.65,
+    speed: float = 1.0,
+    pitch: int = 0,
+    pause_ms: int = 320,
+    expressiveness: float = 0.75,
     memory_context: str = "",
 ) -> Dict[str, Any]:
     """Builds the initial BidiGenerateContentSetup JSON frame for Gemini Live."""
@@ -56,9 +116,17 @@ def build_live_setup_payload(
         emotional_intensity=emotional_intensity,
         memory_context=memory_context,
     )
+    prosody_line = _build_prosody_guidance(
+        speed=speed,
+        pitch=pitch,
+        pause_ms=pause_ms,
+        expressiveness=expressiveness,
+        emotional_intensity=emotional_intensity,
+    )
     live_instruction = (
         f"{base_instruction}\n\n"
-        "Real-Time Spoken Companion Rules:\n"
+        f"Real-Time Spoken Companion Rules:\n"
+        f"- {prosody_line}\n"
         "- Speak expressively with natural human warmth, cadence, subtle sighs/pauses, and authentic emotion matching the user.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n"
         "- For files, folders, apps, CPU/battery telemetry, reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first.\n"
@@ -69,6 +137,7 @@ def build_live_setup_payload(
         "setup": {
             "model": f"models/{model_name}",
             "generationConfig": {
+                "temperature": _live_temperature(expressiveness, emotional_intensity),
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
                     "voiceConfig": {
@@ -163,6 +232,10 @@ async def _connect_gemini_live(
     voice_id: str,
     language_mode: str,
     emotional_intensity: float,
+    speed: float = 1.0,
+    pitch: int = 0,
+    pause_ms: int = 320,
+    expressiveness: float = 0.75,
     memory_context: str = "",
     setup_builder: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> tuple[aiohttp.ClientWebSocketResponse, str]:
@@ -190,6 +263,10 @@ async def _connect_gemini_live(
                     voice_id=voice_id,
                     language_mode=language_mode,
                     emotional_intensity=emotional_intensity,
+                    speed=speed,
+                    pitch=pitch,
+                    pause_ms=pause_ms,
+                    expressiveness=expressiveness,
                     memory_context=memory_context,
                 )
             )
@@ -222,6 +299,10 @@ async def relay_live_voice_session(
     voice_id: str = "bd_mix_female",
     language_mode: str = "bangla_mixed",
     emotional_intensity: float = 0.65,
+    speed: float = 1.0,
+    pitch: int = 0,
+    pause_ms: int = 320,
+    expressiveness: float = 0.75,
     device_context: str = "windows",
 ) -> None:
     """Runs bidirectional audio + tool-calling relay between client WebSocket and Gemini Live."""
@@ -234,6 +315,8 @@ async def relay_live_voice_session(
     )
     turn_user_buf: List[str] = []
     turn_assistant_buf: List[str] = []
+    dsp_pcm_buf = bytearray()
+    needs_dsp = abs(speed - 1.0) >= 0.02 or pitch != 0 or not (0.55 <= expressiveness <= 0.80)
 
     async with aiohttp.ClientSession() as session:
         try:
@@ -242,6 +325,10 @@ async def relay_live_voice_session(
                 voice_id=voice_id,
                 language_mode=language_mode,
                 emotional_intensity=emotional_intensity,
+                speed=speed,
+                pitch=pitch,
+                pause_ms=pause_ms,
+                expressiveness=expressiveness,
                 memory_context=live_memory_context,
             )
         except Exception as e:
@@ -327,11 +414,35 @@ async def relay_live_voice_session(
                         if inline and inline.get("data"):
                             pcm_out = base64.b64decode(inline["data"])
                             if pcm_out:
-                                await client_ws.send_bytes(pcm_out)
+                                if needs_dsp:
+                                    dsp_pcm_buf.extend(pcm_out)
+                                    if len(dsp_pcm_buf) >= 14400:
+                                        mod = apply_pcm24k_prosody(
+                                            bytes(dsp_pcm_buf),
+                                            speed=speed,
+                                            pitch=pitch,
+                                            expressiveness=expressiveness,
+                                        )
+                                        dsp_pcm_buf.clear()
+                                        if mod:
+                                            await client_ws.send_bytes(mod)
+                                else:
+                                    await client_ws.send_bytes(pcm_out)
 
                     if sc.get("interrupted"):
+                        dsp_pcm_buf.clear()
                         await client_ws.send_json({"type": "interrupted"})
                     if sc.get("turnComplete"):
+                        if needs_dsp and dsp_pcm_buf:
+                            mod = apply_pcm24k_prosody(
+                                bytes(dsp_pcm_buf),
+                                speed=speed,
+                                pitch=pitch,
+                                expressiveness=expressiveness,
+                            )
+                            dsp_pcm_buf.clear()
+                            if mod:
+                                await client_ws.send_bytes(mod)
                         u_txt = "".join(turn_user_buf).strip()
                         a_txt = "".join(turn_assistant_buf).strip()
                         turn_user_buf.clear()
@@ -485,6 +596,11 @@ def build_live_readback_setup(
     voice_id: str = "bd_mix_female",
     emotion: str = "warm_neutral",
     emotional_intensity: float = 0.65,
+    speed: float = 1.0,
+    pitch: int = 0,
+    pause_ms: int = 320,
+    expressiveness: float = 0.75,
+    language_mode: str = "bangla_mixed",
 ) -> Dict[str, Any]:
     voice_name = resolve_live_voice_name(voice_id)
     tone_hint = {
@@ -493,10 +609,23 @@ def build_live_readback_setup(
         "calm": "steady, reassuring, and clear",
         "empathetic": "gentle, caring, and supportive",
     }.get(emotion, "warm, friendly, and naturally conversational")
+    prosody_hint = _build_prosody_guidance(
+        speed=speed,
+        pitch=pitch,
+        pause_ms=pause_ms,
+        expressiveness=expressiveness,
+        emotional_intensity=emotional_intensity,
+    )
+    lang_hint = (
+        "Use crisp natural English pronunciation."
+        if language_mode == "english"
+        else "Pronounce both English and Bengali smoothly and naturally."
+    )
     return {
         "setup": {
             "model": f"models/{model_name}",
             "generationConfig": {
+                "temperature": _live_temperature(expressiveness, emotional_intensity),
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
                     "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}
@@ -508,9 +637,8 @@ def build_live_readback_setup(
                         "text": (
                             f"You are Jarvis, an expressive human-sounding voice companion. "
                             f"Speak ONLY the exact message provided by the user, word for word, "
-                            f"with natural conversational pacing, authentic pauses, and a {tone_hint} tone "
-                            f"(emotional intensity {emotional_intensity:.2f}). "
-                            f"Pronounce both English and Bengali naturally. Never add extra words or commentary."
+                            f"with a {tone_hint} tone. {prosody_hint} {lang_hint} "
+                            f"Never add extra words or commentary."
                         )
                     }
                 ]
@@ -524,11 +652,16 @@ async def synthesize_live_tts_stream(
     text: str,
     voice_id: str = "bd_mix_female",
     user_prompt: Optional[str] = None,
+    speed: float = 1.0,
+    pitch: int = 0,
+    pause_ms: int = 320,
+    expressiveness: float = 0.75,
     emotional_intensity: float = 0.65,
+    language_mode: str = "bangla_mixed",
 ) -> AsyncIterator[Dict[str, Any]]:
     """
-    Streams natural emotional WAV audio chunks (~200-500ms blocks) from Gemini 4 Live
-    with in-memory LRU caching so spoken replies start in ~320-700ms.
+    Streams natural emotional WAV audio from Gemini 4 Live with full prosody control
+    (voice, speed, pitch, pause_ms, expressiveness, emotion) and accurate caching.
     """
     spoken = sanitize_text_for_speech(text)
     emotion = detect_emotion(text, user_prompt=user_prompt)
@@ -537,7 +670,17 @@ async def synthesize_live_tts_stream(
     if not spoken:
         return
 
-    cache_key = (spoken, voice_id, emotion)
+    cache_key = (
+        spoken,
+        voice_id,
+        emotion,
+        round(speed, 2),
+        int(pitch),
+        int(pause_ms),
+        round(expressiveness, 2),
+        round(emotional_intensity, 2),
+        language_mode,
+    )
     if cache_key in _LIVE_TTS_CACHE:
         _LIVE_TTS_CACHE.move_to_end(cache_key)
         for idx, cached_chunk in enumerate(_LIVE_TTS_CACHE[cache_key]):
@@ -548,13 +691,22 @@ async def synthesize_live_tts_stream(
         gemini_ws, active_model = await _connect_gemini_live(
             session,
             voice_id=voice_id,
-            language_mode="bangla_mixed",
+            language_mode=language_mode,
             emotional_intensity=emotional_intensity,
+            speed=speed,
+            pitch=pitch,
+            pause_ms=pause_ms,
+            expressiveness=expressiveness,
             setup_builder=lambda m: build_live_readback_setup(
                 model_name=m,
                 voice_id=voice_id,
                 emotion=emotion,
                 emotional_intensity=emotional_intensity,
+                speed=speed,
+                pitch=pitch,
+                pause_ms=pause_ms,
+                expressiveness=expressiveness,
+                language_mode=language_mode,
             ),
         )
         try:
@@ -585,7 +737,14 @@ async def synthesize_live_tts_stream(
                         # (15s = 720,000 bytes @ 24kHz PCM16) so audioplayers never
                         # inserts mid-sentence gaps between chunks.
                         if len(pcm_buf) >= 720000:
-                            wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(bytes(pcm_buf))).decode("ascii")
+                            processed = apply_pcm24k_prosody(
+                                bytes(pcm_buf),
+                                speed=speed,
+                                pitch=pitch,
+                                expressiveness=expressiveness,
+                            )
+                            processed = adjust_pcm24k_pauses(processed, pause_ms=pause_ms)
+                            wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(processed)).decode("ascii")
                             pcm_buf.clear()
                             payload = {
                                 "text": spoken if chunk_idx == 0 else "",
@@ -599,7 +758,14 @@ async def synthesize_live_tts_stream(
 
                 if sc.get("turnComplete"):
                     if pcm_buf:
-                        wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(bytes(pcm_buf))).decode("ascii")
+                        processed = apply_pcm24k_prosody(
+                            bytes(pcm_buf),
+                            speed=speed,
+                            pitch=pitch,
+                            expressiveness=expressiveness,
+                        )
+                        processed = adjust_pcm24k_pauses(processed, pause_ms=pause_ms)
+                        wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(processed)).decode("ascii")
                         pcm_buf.clear()
                         payload = {
                             "text": spoken if chunk_idx == 0 else "",

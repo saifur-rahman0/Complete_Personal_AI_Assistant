@@ -62,7 +62,12 @@ async def _stream_tts_with_fallback(req: VoiceSynthesisRequest):
                 text=req.text,
                 voice_id=req.voice_id,
                 user_prompt=req.user_prompt,
+                speed=req.speed,
+                pitch=req.pitch,
+                pause_ms=req.pause_ms,
+                expressiveness=req.expressiveness,
                 emotional_intensity=req.emotional_intensity,
+                language_mode=req.language_mode,
             ):
                 if item.get("type") == "audio_chunk":
                     emitted_audio = True
@@ -178,6 +183,7 @@ async def converse_voice_stream(req: ConverseStreamRequest):
                 expressiveness=req.expressiveness,
                 emotional_intensity=req.emotional_intensity,
                 mix_bangla_english=req.mix_bangla_english,
+                language_mode=req.language_mode,
                 use_live_voice=req.use_live_voice,
             )
             try:
@@ -217,6 +223,10 @@ async def voice_live_ws(
     voice_id: str = Query(default="bd_mix_female"),
     language_mode: str = Query(default="bangla_mixed"),
     emotional_intensity: float = Query(default=0.65, ge=0.0, le=1.0),
+    speed: float = Query(default=1.0, ge=0.7, le=1.4),
+    pitch: int = Query(default=0, ge=-15, le=15),
+    pause_ms: int = Query(default=320, ge=80, le=1200),
+    expressiveness: float = Query(default=0.75, ge=0.0, le=1.0),
     device_context: str = Query(default="windows"),
 ) -> None:
     """Bidirectional Stonic-style Gemini Live (gemini-4-live) audio relay."""
@@ -226,5 +236,9 @@ async def voice_live_ws(
         voice_id=voice_id,
         language_mode=language_mode,
         emotional_intensity=emotional_intensity,
+        speed=speed,
+        pitch=pitch,
+        pause_ms=pause_ms,
+        expressiveness=expressiveness,
         device_context=device_context,
     )

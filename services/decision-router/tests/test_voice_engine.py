@@ -346,3 +346,84 @@ def test_synthesize_live_tts_stream_keeps_multi_chunk_reply_in_single_wav():
     decoded = base64.b64decode(audio_chunks[0]["audio_base64"])
     assert decoded[:4] == b"RIFF"
     assert len(decoded) == 44 + len(chunk_a) + len(chunk_b)
+
+
+def test_pcm_dsp_prosody_distinct_voices_and_cache_sensitivity():
+    import asyncio
+    import base64
+    import json
+    import math
+    import struct
+    import aiohttp
+    from types import SimpleNamespace
+    from decision_router.voice.engine import VOICE_PROFILES
+    from decision_router.voice.live_relay import (
+        LIVE_VOICE_MAP,
+        _LIVE_TTS_CACHE,
+        synthesize_live_tts_stream,
+    )
+    from decision_router.voice.pcm_dsp import adjust_pcm24k_pauses, apply_pcm24k_prosody
+
+    # Every profile maps to a unique Gemini Live prebuilt voice
+    mapped = [LIVE_VOICE_MAP[vid] for vid in VOICE_PROFILES]
+    assert len(mapped) == len(set(mapped)) == len(VOICE_PROFILES)
+
+    # 1.0 second 220 Hz sine wave @ 24kHz PCM16
+    tone = struct.pack("<24000h", *(int(8000 * math.sin(2 * math.pi * 220 * i / 24000)) for i in range(24000)))
+    faster = apply_pcm24k_prosody(tone, speed=1.35, pitch=0)
+    slower = apply_pcm24k_prosody(tone, speed=0.75, pitch=0)
+    pitched = apply_pcm24k_prosody(tone, speed=1.0, pitch=12)
+    vivid = apply_pcm24k_prosody(tone, speed=1.0, pitch=0, expressiveness=1.0)
+    calm = apply_pcm24k_prosody(tone, speed=1.0, pitch=0, expressiveness=0.1)
+    assert len(faster) < len(tone) * 0.85
+    assert len(slower) > len(tone) * 1.2
+    assert abs(len(pitched) - len(tone)) < len(tone) * 0.08
+    assert pitched != tone
+    assert vivid != tone and calm != tone and vivid != calm
+
+    # Pause resizing shrinks or expands internal silence gaps deterministically
+    speech_half = struct.pack("<7200h", *(int(6000 * math.sin(2 * math.pi * 300 * i / 24000)) for i in range(7200)))  # 300ms
+    gap_240ms = b"\x00\x00" * 5760  # 240ms internal pause
+    two_sentence_pcm = speech_half + gap_240ms + speech_half
+    short_pause = adjust_pcm24k_pauses(two_sentence_pcm, pause_ms=100)
+    long_pause = adjust_pcm24k_pauses(two_sentence_pcm, pause_ms=900)
+    assert len(short_pause) < len(two_sentence_pcm) - 4000
+    assert len(long_pause) > len(two_sentence_pcm) + 25000
+
+    # Cache key must vary when speed/pitch change
+    _LIVE_TTS_CACHE.clear()
+    calls = 0
+
+    class _FakeWs:
+        closed = False
+
+        async def send_str(self, _):
+            return None
+
+        async def close(self):
+            self.closed = True
+
+        async def receive(self):
+            return SimpleNamespace(
+                type=aiohttp.WSMsgType.TEXT,
+                data=json.dumps({
+                    "serverContent": {
+                        "modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(tone[:4800]).decode("ascii")}}]},
+                        "turnComplete": True,
+                    }
+                }),
+            )
+
+    async def _fake_connect(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return _FakeWs(), "gemini-4-live"
+
+    async def _run(spd: float, pt: int):
+        with patch("decision_router.voice.live_relay._connect_gemini_live", side_effect=_fake_connect):
+            return [e async for e in synthesize_live_tts_stream(text="Testing voice sliders.", speed=spd, pitch=pt)]
+
+    asyncio.run(_run(1.0, 0))
+    asyncio.run(_run(1.3, 8))
+    assert calls == 2
+

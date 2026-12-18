@@ -43,6 +43,22 @@ class VoiceController extends ChangeNotifier {
       description: 'Calm, confident male companion voice for mixed Bangla & English.',
     ),
     VoiceProfileItem(
+      id: 'bd_female_warm',
+      label: 'Nabanita (Bangladeshi Bangla & EN)',
+      accent: 'Bangladeshi',
+      gender: 'Female',
+      primaryVoice: 'bn-BD-NabanitaNeural',
+      description: 'Native Bangladeshi female voice handling Bangla and English smoothly.',
+    ),
+    VoiceProfileItem(
+      id: 'bd_male_calm',
+      label: 'Pradeep (Bangladeshi Bangla & EN)',
+      accent: 'Bangladeshi',
+      gender: 'Male',
+      primaryVoice: 'bn-BD-PradeepNeural',
+      description: 'Native Bangladeshi male voice with steady conversational pacing.',
+    ),
+    VoiceProfileItem(
       id: 'en_bd_female',
       label: 'Neerja Expressive (South Asian English)',
       accent: 'South Asian English',
@@ -119,6 +135,7 @@ class VoiceController extends ChangeNotifier {
   int _liveChunksReceived = 0;
   bool _liveSpeechActive = false;
   int _liveQuietMs = 0;
+  bool _liveNeedsReconnect = false;
   // Stonic [ears] 1.0s preroll ring buffer + 800ms hangover noise gate & [hold] echo guard
   final Queue<Uint8List> _livePrerollChunks = Queue<Uint8List>();
   int _livePrerollBytes = 0;
@@ -179,6 +196,18 @@ class VoiceController extends ChangeNotifier {
   }
 
   void updateSettings(VoiceSettings next) {
+    final liveRestartNeeded = _isLiveSession &&
+        (next.voiceId != _settings.voiceId ||
+            next.languageMode != _settings.languageMode ||
+            next.speed != _settings.speed ||
+            next.pitch != _settings.pitch ||
+            next.pauseMs != _settings.pauseMs ||
+            next.expressiveness != _settings.expressiveness ||
+            next.emotionalIntensity != _settings.emotionalIntensity ||
+            next.geminiLiveMode != _settings.geminiLiveMode);
+    if (liveRestartNeeded) {
+      _liveNeedsReconnect = true;
+    }
     _settings = next;
     final effectiveVol = _settings.isMuted ? 0.0 : _settings.volume;
     if (_player != null) {
@@ -186,6 +215,31 @@ class VoiceController extends ChangeNotifier {
     }
     _pcmPlayer.setVolume(effectiveVol);
     notifyListeners();
+  }
+
+  /// Reconnects an active Gemini Live session if voice/personality settings were modified.
+  Future<void> applyLiveSettingsIfNeeded() async {
+    if (!_liveNeedsReconnect) return;
+    _liveNeedsReconnect = false;
+    if (_isLiveSession) {
+      await stopLiveSession();
+      if (_settings.geminiLiveMode) {
+        await startLiveSession();
+      }
+    }
+  }
+
+  /// Plays a sample phrase matching the current voice, language, speed, pitch & emotion settings.
+  Future<void> testVoiceSettings() async {
+    if (_settings.isMuted) {
+      _statusMessage = 'Voice is muted — unmute to test playback.';
+      notifyListeners();
+      return;
+    }
+    final sample = _settings.languageMode == 'english'
+        ? "Hello! I am Jarvis, speaking with your customized voice, pace, and tone. Let's get things done together!"
+        : 'হ্যালো! আমি Jarvis বলছি। তোমার customized voice, speed, আর tone অনুযায়ী আমি এখন কথা বলছি!';
+    await speakText(sample, userPrompt: 'Great news test sample!');
   }
 
   void toggleMute() {
