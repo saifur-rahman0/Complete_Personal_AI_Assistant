@@ -50,8 +50,23 @@ def build_chat_system_prompt(
     voice_mode: bool = False,
     emotional_intensity: float = 0.65,
     memory_context: str = "",
+    character_profile: Optional[Any] = None,
 ) -> str:
     extra = []
+    if character_profile is not None:
+        char_name = getattr(character_profile, "name", "Jarvis")
+        tagline = getattr(character_profile, "persona_tagline", "")
+        mood = getattr(character_profile, "mood", "calm")
+        mood_val = mood.value if hasattr(mood, "value") else str(mood)
+        warmth = float(getattr(character_profile, "warmth", 0.85))
+        playfulness = float(getattr(character_profile, "playfulness", 0.65))
+        custom = getattr(character_profile, "custom_persona", "")
+        extra.append(
+            f"You are {char_name}, not a robotic tool—an emotional living character inside the user's PC ({tagline}). "
+            f"Current mood: {mood_val}, warmth: {warmth:.2f}, playfulness: {playfulness:.2f}."
+        )
+        if custom:
+            extra.append(f"Character trait instructions: {custom}")
     if language_mode == "english":
         extra.append("Respond in clear, warm, natural English.")
     elif language_mode == "bangla_mixed":
@@ -95,6 +110,7 @@ class LLMToolExtractor:
         voice_mode: bool = False,
         emotional_intensity: float = 0.65,
         memory_context: str = "",
+        character_profile: Optional[Any] = None,
     ) -> Optional[str]:
         """
         Generates conversational response using configured provider with multi-turn context
@@ -109,6 +125,7 @@ class LLMToolExtractor:
             voice_mode=voice_mode,
             emotional_intensity=emotional_intensity,
             memory_context=memory_context,
+            character_profile=character_profile,
         )
 
         # 1. Google Gemini Cloud API

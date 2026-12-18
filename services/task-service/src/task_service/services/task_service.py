@@ -1,4 +1,7 @@
-from typing import List, Optional
+import threading
+from typing import Any, Dict, List, Optional
+import httpx
+from contracts.gateway.models import GatewayEventType
 from contracts.tasks.models import (
     TaskCreateRequest,
     TaskListResponse,
@@ -11,14 +14,34 @@ from contracts.approvals.models import (
     ApprovalResponse,
     ApprovalStatus,
 )
+from task_service.config import settings
 from task_service.notifier import task_notifier
 from task_service.repositories.task_repository import task_repository
+
+
+def _emit_gateway_event(event_type: GatewayEventType, payload: Dict[str, Any]) -> None:
+    gateway_url = (settings.GATEWAY_URL or "").strip().rstrip("/")
+    if not gateway_url:
+        return
+
+    def _send() -> None:
+        try:
+            with httpx.Client(base_url=gateway_url, timeout=2.0) as client:
+                client.post(
+                    "/api/v1/internal/events",
+                    json={"event_type": event_type.value, "payload": payload},
+                )
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, daemon=True).start()
 
 
 class TaskService:
     def create_task(self, req: TaskCreateRequest) -> TaskResponse:
         task = task_repository.create_task(req)
         task_notifier.notify("task_available", task_id=task.id)
+        _emit_gateway_event(GatewayEventType.QUEUE_UPDATED, {"task": task.model_dump(mode="json")})
         return task
 
     def get_task(self, task_id: str) -> Optional[TaskResponse]:
@@ -29,7 +52,28 @@ class TaskService:
         return TaskListResponse(items=items, total=len(items))
 
     def update_task(self, task_id: str, req: TaskUpdateRequest) -> Optional[TaskResponse]:
-        return task_repository.update_task(task_id, req)
+        updated = task_repository.update_task(task_id, req)
+        if updated:
+            task_notifier.notify("task_updated", task_id=updated.id)
+            ev_type = (
+                GatewayEventType.AGENT_COMPLETED
+                if updated.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)
+                else GatewayEventType.TASK_STATUS_CHANGED
+            )
+            _emit_gateway_event(ev_type, {"task": updated.model_dump(mode="json")})
+        return updated
+
+    def cancel_task(self, task_id: str) -> Optional[TaskResponse]:
+        return self.update_task(
+            task_id,
+            TaskUpdateRequest(status=TaskStatus.CANCELLED, error_message="Cancelled by user."),
+        )
+
+    def delete_task(self, task_id: str) -> bool:
+        deleted = task_repository.delete_task(task_id)
+        if deleted:
+            _emit_gateway_event(GatewayEventType.QUEUE_UPDATED, {"deleted_task_id": task_id})
+        return deleted
 
     def create_approval(
         self,
@@ -43,6 +87,10 @@ class TaskService:
         task_repository.update_task(
             task_id,
             TaskUpdateRequest(status=TaskStatus.AWAITING_APPROVAL),
+        )
+        _emit_gateway_event(
+            GatewayEventType.APPROVAL_REQUESTED,
+            {"approval": approval.model_dump(mode="json")},
         )
         return approval
 

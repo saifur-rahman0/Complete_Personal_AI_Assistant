@@ -114,3 +114,35 @@ def test_task_ws_push_notifies_on_create(client):
         pushed = ws.receive_json()
         assert pushed["type"] == "task_available"
         assert pushed["task_id"] == created_id
+
+
+def test_pending_queue_orders_by_priority_and_supports_cancel(client):
+    from task_service.repositories.task_repository import task_repository
+
+    t_low = client.post(
+        "/api/v1/tasks",
+        json={"title": "Low priority cleanup", "priority": "low", "agent_role": "file_agent"},
+    ).json()
+    t_crit = client.post(
+        "/api/v1/tasks",
+        json={"title": "Critical check", "priority": "critical", "agent_role": "desktop_agent"},
+    ).json()
+    t_high = client.post(
+        "/api/v1/tasks",
+        json={"title": "High check", "priority": "high", "agent_role": "research_agent"},
+    ).json()
+
+    pending = client.get("/api/v1/tasks?status=pending").json()["items"]
+    ids_in_order = [t["id"] for t in pending]
+    assert ids_in_order.index(t_crit["id"]) < ids_in_order.index(t_high["id"])
+    assert ids_in_order.index(t_high["id"]) < ids_in_order.index(t_low["id"])
+
+    # Update priority + cancel works cleanly
+    patch_res = client.patch(f"/api/v1/tasks/{t_low['id']}", json={"priority": "high"})
+    assert patch_res.status_code == 200
+    assert patch_res.json()["priority"] == "high"
+
+    cancel_res = client.post(f"/api/v1/tasks/{t_low['id']}/cancel")
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "cancelled"
+    assert task_repository.delete_task(t_crit["id"]) is True

@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
+import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
@@ -31,6 +34,13 @@ class _HomeViewState extends State<HomeView> {
   List<Map<String, dynamic>> _pairedDevices = [];
   List<Map<String, dynamic>> _auditLogs = [];
   Map<String, dynamic>? _clusterHealth;
+  List<AgentWorkerItem> _agentWorkers = [];
+  CharacterProfileItem _character = const CharacterProfileItem();
+  DeviceActivityItem? _deviceActivity;
+
+  WebSocket? _eventsWs;
+  StreamSubscription<dynamic>? _eventsWsSub;
+  bool _disposed = false;
 
   final List<Map<String, String>> _messages = [
     {
@@ -152,8 +162,119 @@ class _HomeViewState extends State<HomeView> {
     });
   }
 
+  Future<void> _connectEventStream() async {
+    if (_disposed || _eventsWs != null) return;
+    try {
+      final ws = await WebSocket.connect(apiService.buildEventsWsUri().toString()).timeout(const Duration(seconds: 4));
+      if (_disposed) {
+        await ws.close();
+        return;
+      }
+      _eventsWs = ws;
+      _eventsWsSub = ws.listen(
+        (dynamic raw) {
+          if (!mounted || raw is! String) return;
+          try {
+            final ev = jsonDecode(raw) as Map<String, dynamic>;
+            _handleGatewayEvent(ev);
+          } catch (_) {}
+        },
+        onError: (_) => _disconnectEventStream(),
+        onDone: () => _disconnectEventStream(),
+        cancelOnError: true,
+      );
+    } catch (_) {
+      // Offline tests / startup tolerate no live WS silently
+    }
+  }
+
+  void _disconnectEventStream() {
+    _eventsWsSub?.cancel();
+    _eventsWsSub = null;
+    try {
+      _eventsWs?.close();
+    } catch (_) {}
+    _eventsWs = null;
+  }
+
+  void _handleGatewayEvent(Map<String, dynamic> ev) {
+    final type = ev['event_type'] as String? ?? '';
+    final payload = (ev['payload'] as Map<String, dynamic>?) ?? {};
+
+    if (type == 'character.state_changed' && payload['character'] is Map<String, dynamic>) {
+      setState(() {
+        _character = CharacterProfileItem.fromJson(payload['character'] as Map<String, dynamic>);
+      });
+      return;
+    }
+
+    if (type == 'telemetry.updated' && payload['activity'] is Map<String, dynamic>) {
+      final snap = DeviceActivityItem.fromJson(payload['activity'] as Map<String, dynamic>);
+      setState(() {
+        _deviceActivity = snap;
+        _cpuPercent = snap.cpuPercent;
+        _ramPercent = snap.ramPercent;
+        if (snap.batteryPercent != null) _batteryPercent = snap.batteryPercent;
+      });
+      return;
+    }
+
+    if (type == 'proactive.checkin' || (type == 'agent.completed' && payload['job_id'] != null)) {
+      final msg = (payload['message'] as String? ?? '').trim();
+      final mood = payload['mood'] as String?;
+      if (mood != null) {
+        setState(() {
+          _character = CharacterProfileItem(
+            name: _character.name,
+            personaTagline: _character.personaTagline,
+            warmth: _character.warmth,
+            playfulness: _character.playfulness,
+            proactiveEnabled: _character.proactiveEnabled,
+            awarenessEnabled: _character.awarenessEnabled,
+            cameraAwarenessEnabled: _character.cameraAwarenessEnabled,
+            mood: mood,
+          );
+        });
+      }
+      if (msg.isNotEmpty) {
+        setState(() {
+          _messages.add({
+            'role': 'assistant',
+            'text': msg,
+            'created_at': DateTime.now().toIso8601String(),
+          });
+        });
+        _scrollChatToBottom();
+
+        final speakAloud = payload['speak_aloud'] as bool? ?? true;
+        final canSpeak = speakAloud &&
+            !_isQuietMode &&
+            !_isSleepMode &&
+            !voiceController.settings.isMuted &&
+            !voiceController.isListening &&
+            !voiceController.isSpeaking;
+        if (canSpeak) {
+          unawaited(voiceController.speakText(msg));
+        }
+      }
+      unawaited(_refreshData(silent: true, forceMemories: true));
+      return;
+    }
+
+    if (type == 'queue.updated' ||
+        type == 'agent.progress' ||
+        type == 'agent.completed' ||
+        type == 'task.status_changed' ||
+        type == 'approval.requested' ||
+        type == 'approval.resolved') {
+      unawaited(_refreshData(silent: true, forceMemories: _selectedTab == 3));
+    }
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    _disconnectEventStream();
     voiceController.onTranscriptReady = null;
     voiceController.onStreamTranscript = null;
     voiceController.onStreamReply = null;
@@ -285,6 +406,7 @@ class _HomeViewState extends State<HomeView> {
                 apiService.getPairedDevices(),
                 apiService.getClusterHealth(),
                 apiService.getAuditLogs(limit: 15),
+                apiService.getAgentsStatus(),
               ])
             : await Future.wait([
                 apiService.getTasks(),
@@ -301,6 +423,7 @@ class _HomeViewState extends State<HomeView> {
         final devices = fetchFull ? results[5] as List<Map<String, dynamic>> : _pairedDevices;
         final cluster = fetchFull ? results[6] as Map<String, dynamic>? : _clusterHealth;
         final audits = fetchFull ? results[7] as List<Map<String, dynamic>> : _auditLogs;
+        final agentPayload = fetchFull ? results[8] as Map<String, dynamic>? : null;
 
         setState(() {
           _isBackendOnline = true;
@@ -311,6 +434,18 @@ class _HomeViewState extends State<HomeView> {
           _pairedDevices = devices;
           _clusterHealth = cluster;
           _auditLogs = audits;
+          if (agentPayload != null) {
+            final rawWorkers = (agentPayload['workers'] as List<dynamic>?) ?? [];
+            _agentWorkers = rawWorkers
+                .map((w) => AgentWorkerItem.fromJson(w as Map<String, dynamic>))
+                .toList();
+            if (agentPayload['character'] is Map<String, dynamic>) {
+              _character = CharacterProfileItem.fromJson(agentPayload['character'] as Map<String, dynamic>);
+            }
+            if (agentPayload['activity'] is Map<String, dynamic>) {
+              _deviceActivity = DeviceActivityItem.fromJson(agentPayload['activity'] as Map<String, dynamic>);
+            }
+          }
 
           _extractTelemetryFromTasks(tasks);
 
@@ -340,6 +475,9 @@ class _HomeViewState extends State<HomeView> {
           _schedulePendingTaskPoll();
         } else {
           _pendingTaskPollsRemaining = 0;
+        }
+        if (_eventsWs == null) {
+          unawaited(_connectEventStream());
         }
       } else {
         if (!mounted) return;
@@ -762,7 +900,8 @@ class _HomeViewState extends State<HomeView> {
       ),
       child: Row(
         children: [
-          Expanded(
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240),
             child: Text(
               _tabTitle(),
               style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
@@ -770,13 +909,14 @@ class _HomeViewState extends State<HomeView> {
             ),
           ),
           const SizedBox(width: 8),
-          Flexible(
-            flex: 0,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                   _StatusBadgePill(
                     dotColor: _isBackendOnline ? const Color(0xFF34D399) : Colors.redAccent,
                     label: _isBackendOnline ? (apiService.isPaired ? 'Synced' : 'Online') : 'Offline',
@@ -784,10 +924,24 @@ class _HomeViewState extends State<HomeView> {
                   ),
                   const SizedBox(width: 6),
                   _StatusBadgePill(
+                    dotColor: _character.awarenessEnabled ? const Color(0xFF34D399) : Colors.grey,
+                    icon: Icons.visibility_outlined,
+                    label: _character.awarenessEnabled ? 'Awareness On' : 'Awareness Off',
+                    onTap: () async {
+                      final updated = await apiService.updateCharacterProfile({
+                        'awareness_enabled': !_character.awarenessEnabled,
+                      });
+                      if (updated != null && mounted) {
+                        setState(() => _character = updated);
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  _StatusBadgePill(
                     icon: Icons.hub_outlined,
                     dotColor: const Color(0xFFC084FC),
-                    label: 'Router + Gemini',
-                    onTap: () => _selectTab(4),
+                    label: 'Agents (${_agentWorkers.where((w) => w.isWorking).length} active)',
+                    onTap: () => _selectTab(2),
                   ),
                   const SizedBox(width: 6),
                   ListenableBuilder(
@@ -831,6 +985,7 @@ class _HomeViewState extends State<HomeView> {
               ),
             ),
           ),
+          ),
         ],
       ),
     );
@@ -871,12 +1026,25 @@ class _HomeViewState extends State<HomeView> {
           tasks: _tasks,
           pendingApprovals: _pendingApprovals,
           reminders: _reminders,
+          agentWorkers: _agentWorkers,
+          deviceActivity: _deviceActivity,
           isResolvingApproval: _isResolvingApproval,
           onResolveApproval: _handleResolveApproval,
           onDismissReminder: _handleDismissReminder,
           onOpenNewReminder: _openNewReminderDialog,
           onDispatchCommand: (cmd) => _handleCommand(cmd),
           onRefresh: () => _refreshData(forceMemories: true),
+          onPromoteTask: (t) async {
+            final nextPrio = t.priority == 'high' ? 'critical' : 'high';
+            if (await apiService.updateTaskPriority(t.id, nextPrio)) {
+              await _refreshData(forceMemories: true);
+            }
+          },
+          onCancelTask: (t) async {
+            if (await apiService.cancelTask(t.id)) {
+              await _refreshData(forceMemories: true);
+            }
+          },
         );
       case 3:
         return MemoryKnowledgeView(
@@ -909,6 +1077,13 @@ class _HomeViewState extends State<HomeView> {
           onToggleQuiet: () => setState(() => _isQuietMode = !_isQuietMode),
           onToggleSleep: () => setState(() => _isSleepMode = !_isSleepMode),
           onRefreshAll: () => _refreshData(),
+          characterProfile: _character,
+          onUpdateCharacter: (patch) async {
+            final updated = await apiService.updateCharacterProfile(patch);
+            if (updated != null && mounted) {
+              setState(() => _character = updated);
+            }
+          },
         );
       default:
         return _buildHomeOrbHub();
@@ -920,15 +1095,16 @@ class _HomeViewState extends State<HomeView> {
       listenable: voiceController,
       builder: (context, _) {
         final vState = voiceController.state;
+        final charName = _character.name.toUpperCase();
         final orbStatus = _isSleepMode
-            ? 'JARVIS • SLEEPING'
+            ? '$charName • SLEEPING'
             : (vState == VoiceSessionState.listening
-                ? 'JARVIS • LISTENING...'
+                ? '$charName • LISTENING...'
                 : (vState == VoiceSessionState.speaking
-                    ? 'JARVIS • SPEAKING...'
+                    ? '$charName • SPEAKING...'
                     : (_isLoading || vState == VoiceSessionState.thinking
-                        ? 'JARVIS • THINKING...'
-                        : 'JARVIS • READY')));
+                        ? '$charName • THINKING...'
+                        : '$charName • ${_character.mood.toUpperCase()}')));
 
         return Container(
           decoration: const BoxDecoration(

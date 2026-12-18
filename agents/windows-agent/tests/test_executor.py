@@ -170,3 +170,54 @@ def test_executor_move_file_rejected(sandbox_env):
     final_update = fake_client.task_updates[-1]
     assert final_update["status"] == TaskStatus.FAILED
     assert "rejected" in final_update["error_message"].lower()
+
+
+def test_parallel_worker_and_activity_monitor():
+    from unittest.mock import patch
+    from windows_agent.activity_monitor import DeviceActivityMonitor, _categorize_window
+    from windows_agent.worker import WindowsAgentWorker
+
+    assert _categorize_window("main.py - Visual Studio Code") == "coding"
+    assert _categorize_window("Google Chrome") == "browser"
+
+    mon = DeviceActivityMonitor()
+    with patch.object(mon, "get_foreground_window_title", return_value="VS Code"), patch.object(
+        mon, "get_idle_seconds", return_value=2.0
+    ):
+        snap = mon.sample()
+        assert snap.active_app_category == "coding"
+        assert snap.cpu_percent >= 0.0
+
+    executed = []
+
+    class _FakeExecutor:
+        def execute(self, task):
+            executed.append(task.id)
+
+    now = datetime.now(timezone.utc)
+    fake_tasks = [
+        TaskResponse(
+            id=f"t-{i}",
+            title=f"Parallel task {i}",
+            status=TaskStatus.PENDING,
+            priority=TaskPriority.HIGH if i == 0 else TaskPriority.NORMAL,
+            target_device=TaskTargetDevice.WINDOWS,
+            payload={"action": "system_telemetry"},
+            created_at=now,
+            updated_at=now,
+        )
+        for i in range(3)
+    ]
+
+    worker = WindowsAgentWorker(max_workers=3)
+    worker.running = True
+    try:
+        with patch("windows_agent.worker.task_client.list_tasks", return_value=fake_tasks), patch(
+            "windows_agent.worker.task_executor", _FakeExecutor()
+        ):
+            count = worker.poll_and_execute()
+            assert count == 3
+            worker._executor_pool.shutdown(wait=True)
+            assert set(executed) == {"t-0", "t-1", "t-2"}
+    finally:
+        worker.running = False

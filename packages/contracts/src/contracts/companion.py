@@ -1,0 +1,71 @@
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Optional
+from pydantic import BaseModel, Field
+
+
+class CharacterMood(str, Enum):
+    CALM = "calm"
+    HAPPY = "happy"
+    CARING = "caring"
+    PLAYFUL = "playful"
+    CONCERNED = "concerned"
+    CURIOUS = "curious"
+    FOCUSED = "focused"
+
+
+class CharacterProfile(BaseModel):
+    name: str = Field(default="Jarvis", min_length=1, max_length=60)
+    persona_tagline: str = Field(
+        default="A warm, observant companion living inside your workstation."
+    )
+    warmth: float = Field(default=0.85, ge=0.0, le=1.0)
+    playfulness: float = Field(default=0.65, ge=0.0, le=1.0)
+    proactive_enabled: bool = Field(default=True)
+    awareness_enabled: bool = Field(default=True)
+    camera_awareness_enabled: bool = Field(default=False)
+    min_checkin_gap_minutes: int = Field(default=12, ge=1, le=180)
+    long_session_alert_hours: float = Field(default=3.0, ge=0.25, le=24.0)
+    high_cpu_threshold: float = Field(default=85.0, ge=30.0, le=100.0)
+    low_battery_threshold: int = Field(default=20, ge=5, le=60)
+    mood: CharacterMood = Field(default=CharacterMood.CALM)
+    custom_persona: str = Field(default="", max_length=500)
+
+
+class DeviceActivitySnapshot(BaseModel):
+    device_id: str = Field(default="windows-laptop-01")
+    active_window_title: str = Field(default="")
+    active_app_category: str = Field(default="general")
+    continuous_active_minutes: float = Field(default=0.0, ge=0.0)
+    idle_seconds: float = Field(default=0.0, ge=0.0)
+    cpu_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    ram_percent: float = Field(default=0.0, ge=0.0, le=100.0)
+    battery_percent: Optional[int] = Field(default=None, ge=0, le=100)
+    is_charging: Optional[bool] = None
+    downloads_file_count: int = Field(default=0, ge=0)
+    camera_enabled: bool = Field(default=False)
+    camera_note: Optional[str] = None
+    captured_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class AgentWorkerStatus(BaseModel):
+    role: str
+    label: str
+    state: str = Field(default="idle")  # idle | working | queued | waiting_approval
+    current_task_id: Optional[str] = None
+    current_task_title: Optional[str] = None
+    queued_count: int = Field(default=0, ge=0)
+    completed_count: int = Field(default=0, ge=0)
+    last_summary: Optional[str] = None
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ProactiveCheckInEvent(BaseModel):
+    event_id: str
+    message: str
+    mood: CharacterMood = Field(default=CharacterMood.CARING)
+    reason: str = Field(default="awareness_monitor")
+    speak_aloud: bool = Field(default=True)
+    priority: str = Field(default="normal")
+    suggested_action: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

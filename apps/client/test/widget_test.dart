@@ -6,6 +6,7 @@ import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
+import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/device_pairing.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
@@ -168,7 +169,7 @@ void main() {
 
     expect(find.text('Jarvis AI'), findsAtLeastNWidgets(1));
     expect(find.text('Jarvis AI — Desktop Companion'), findsOneWidget);
-    expect(find.text('JARVIS • READY'), findsOneWidget);
+    expect(find.text('JARVIS • CALM'), findsOneWidget);
     expect(find.text('Quick Controls'), findsOneWidget);
     expect(find.text('Current Task & Memory'), findsOneWidget);
     expect(find.text('Recent Activity Feed'), findsOneWidget);
@@ -386,6 +387,68 @@ void main() {
     expect(find.text('Add Memory'), findsOneWidget);
     expect(find.text('Search memories...'), findsOneWidget);
     expect(find.byTooltip('Refresh Memories'), findsOneWidget);
+  });
+
+  testWidgets('Multi-Agent Swarm Status and Priority Queue render in WorkspacesTasksView', (WidgetTester tester) async {
+    final now = DateTime.now();
+    final charProfile = CharacterProfileItem.fromJson({
+      'name': 'Jarvis',
+      'mood': 'caring',
+      'proactive_enabled': true,
+      'awareness_enabled': true,
+      'camera_awareness_enabled': false,
+    });
+    expect(charProfile.mood, 'caring');
+
+    final workers = [
+      AgentWorkerItem.fromJson({
+        'role': 'file_agent',
+        'label': 'File & Workspace Agent',
+        'state': 'working',
+        'current_task_title': 'Organize Downloads',
+        'queued_count': 2,
+        'completed_count': 4,
+      }),
+    ];
+    final tasks = [
+      TaskItem.fromJson({
+        'id': 't-q1',
+        'title': 'Check CPU Telemetry',
+        'status': 'pending',
+        'priority': 'high',
+        'agent_role': 'desktop_agent',
+        'target_device': 'windows',
+        'created_at': now.toIso8601String(),
+        'updated_at': now.toIso8601String(),
+      }),
+    ];
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: WorkspacesTasksView(
+          tasks: tasks,
+          pendingApprovals: const [],
+          reminders: const [],
+          agentWorkers: workers,
+          deviceActivity: const DeviceActivityItem(activeAppCategory: 'coding', continuousActiveMinutes: 35),
+          isResolvingApproval: false,
+          onResolveApproval: (_, _) {},
+          onDismissReminder: (_) {},
+          onOpenNewReminder: _noop,
+          onDispatchCommand: (_) {},
+          onPromoteTask: (_) {},
+          onCancelTask: (_) {},
+        ),
+      ),
+    ));
+
+    expect(find.text('MULTI-AGENT SWARM STATUS'), findsOneWidget);
+    expect(find.text('File & Workspace Agent'), findsOneWidget);
+    expect(find.text('PRIORITY QUEUE & TASKS (1)'), findsOneWidget);
+    expect(find.text('HIGH'), findsOneWidget);
+    expect(find.text('DESKTOP AGENT'), findsOneWidget);
+    expect(find.text('Prioritize'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
   });
 }
 

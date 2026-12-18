@@ -1,4 +1,5 @@
 from contracts.tasks.models import (
+    AgentRole,
     TaskCreateRequest,
     TaskListResponse,
     TaskPriority,
@@ -13,6 +14,7 @@ from contracts.tasks.events import (
 )
 
 __all__ = [
+    "AgentRole",
     "TaskStatus",
     "TaskPriority",
     "TaskTargetDevice",

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
+import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/route_result.dart';
@@ -1042,6 +1043,82 @@ class ApiService {
       toWsUri(gatewayBaseUrl, '/api/v1/voice/ws/live'),
       toWsUri(routerServiceBaseUrl, '/api/v1/router/voice/ws/live'),
     ];
+  }
+
+  /// Builds Gateway WebSocket URI for real-time agent queue & proactive companion events.
+  Uri buildEventsWsUri() {
+    final device = Platform.isAndroid ? 'android' : 'windows';
+    final parsed = Uri.parse(gatewayBaseUrl);
+    final wsScheme = parsed.scheme == 'https' ? 'wss' : 'ws';
+    return parsed.replace(scheme: wsScheme, path: '/ws/events/$device');
+  }
+
+  Future<Map<String, dynamic>?> getAgentsStatus() async {
+    try {
+      return await _httpGet('$gatewayBaseUrl/api/v1/agents/status') as Map<String, dynamic>;
+    } catch (_) {
+      try {
+        return await _httpGet('$routerServiceBaseUrl/api/v1/router/agents/status') as Map<String, dynamic>;
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<CharacterProfileItem?> getCharacterProfile() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/character');
+      return CharacterProfileItem.fromJson(data as Map<String, dynamic>);
+    } catch (_) {
+      try {
+        final data = await _httpGet('$routerServiceBaseUrl/api/v1/router/character');
+        return CharacterProfileItem.fromJson(data as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<CharacterProfileItem?> updateCharacterProfile(Map<String, dynamic> patch) async {
+    try {
+      final data = await _httpRequest('PATCH', '$gatewayBaseUrl/api/v1/character', body: patch);
+      return CharacterProfileItem.fromJson(data as Map<String, dynamic>);
+    } catch (_) {
+      try {
+        final data = await _httpRequest('PATCH', '$routerServiceBaseUrl/api/v1/router/character', body: patch);
+        return CharacterProfileItem.fromJson(data as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<bool> updateTaskPriority(String taskId, String priority) async {
+    try {
+      await _httpRequest('PATCH', '$gatewayBaseUrl/api/v1/tasks/$taskId', body: {'priority': priority});
+      return true;
+    } catch (_) {
+      try {
+        await _httpRequest('PATCH', '$taskServiceBaseUrl/api/v1/tasks/$taskId', body: {'priority': priority});
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  Future<bool> cancelTask(String taskId) async {
+    try {
+      await _httpPost('$gatewayBaseUrl/api/v1/tasks/$taskId/cancel', {});
+      return true;
+    } catch (_) {
+      try {
+        await _httpPost('$taskServiceBaseUrl/api/v1/tasks/$taskId/cancel', {});
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
   }
 }
 

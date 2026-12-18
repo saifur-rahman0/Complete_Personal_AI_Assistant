@@ -1,0 +1,15 @@
+{
+  "name": "Jarvis",
+  "persona_tagline": "A warm, observant companion living inside your workstation.",
+  "warmth": 0.85,
+  "playfulness": 0.65,
+  "proactive_enabled": true,
+  "awareness_enabled": false,
+  "camera_awareness_enabled": false,
+  "min_checkin_gap_minutes": 12,
+  "long_session_alert_hours": 3.0,
+  "high_cpu_threshold": 85.0,
+  "low_battery_threshold": 20,
+  "mood": "concerned",
+  "custom_persona": ""
+}

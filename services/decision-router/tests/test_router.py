@@ -13,6 +13,7 @@ from decision_router.config import settings
 def disable_neural_for_router_tests(monkeypatch):
     """Ensures test_router.py tests run fast offline heuristics."""
     monkeypatch.setattr(settings, "USE_NEURAL_LAYA", False)
+    monkeypatch.setattr(settings, "USE_DECISION_SUPERVISOR", False)
 
 
 @pytest.fixture
@@ -307,6 +308,65 @@ def test_conversational_quick_tools_classification(client):
         body = res.json()
         assert body["intent"] == expected_intent, f"{prompt} -> {body}"
         assert body["structured_action"] == expected_action, f"{prompt} -> {body}"
+
+
+def test_gemini_decision_2_multi_agent_supervisor_and_character_api(client, monkeypatch):
+    from unittest.mock import MagicMock, patch
+    from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
+
+    monkeypatch.setattr(settings, "USE_DECISION_SUPERVISOR", True)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(gemini_decision_supervisor, "_down_until", 0.0)
+
+    decision_resp = MagicMock()
+    decision_resp.status_code = 200
+    decision_resp.raise_for_status = MagicMock()
+    decision_resp.json.return_value = {
+        "answers": {
+            "primary_agent": {"choice": "file_agent", "confidence": 0.94, "type": "choice"},
+            "multi_agent": {"noul": 0.92, "confidence": 0.92, "type": "noul"},
+            "needs_file_agent": {"noul": 0.95, "confidence": 0.95, "type": "noul"},
+            "needs_desktop_agent": {"noul": 0.91, "confidence": 0.91, "type": "noul"},
+            "needs_research_agent": {"noul": 0.04, "confidence": 0.96, "type": "noul"},
+            "needs_scheduler_agent": {"noul": 0.02, "confidence": 0.98, "type": "noul"},
+            "priority": {"choice": "high", "confidence": 0.85, "type": "choice"},
+            "requires_deep_extraction": {"noul": 0.1, "confidence": 0.9, "type": "noul"},
+            "requires_approval": {"noul": 0.05, "confidence": 0.95, "type": "noul"},
+        }
+    }
+    mock_client = MagicMock()
+    mock_client.post.return_value = decision_resp
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = None
+
+    with patch("decision_router.classifiers.gemini_decision.httpx.Client", return_value=mock_client):
+        res = client.post(
+            "/api/v1/router/classify",
+            json={"prompt": "Find all PDFs in Downloads and also check my CPU"},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["priority"] == "high"
+        assert "file_agent" in body["multi_agent_roles"]
+        assert "desktop_agent" in body["multi_agent_roles"]
+
+    # Character profile & agent dashboard status endpoints
+    char_res = client.patch(
+        "/api/v1/router/character",
+        json={"name": "Ayla", "mood": "happy", "awareness_enabled": True, "camera_awareness_enabled": False},
+    )
+    assert char_res.status_code == 200
+    assert char_res.json()["name"] == "Ayla"
+    assert char_res.json()["mood"] == "happy"
+
+    status_res = client.get("/api/v1/router/agents/status")
+    assert status_res.status_code == 200
+    st = status_res.json()
+    roles = {w["role"] for w in st["workers"]}
+    assert {"supervisor", "file_agent", "desktop_agent", "research_agent", "scheduler_agent", "awareness_agent"}.issubset(roles)
+    assert st["character"]["name"] == "Ayla"
+    # Restore default name for clean test isolation
+    client.patch("/api/v1/router/character", json={"name": "Jarvis", "mood": "calm"})
 
 
 

@@ -5,8 +5,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class AgentSettings(BaseSettings):
     TASK_SERVICE_URL: str = "http://localhost:8001"
+    ROUTER_SERVICE_URL: str = "http://localhost:8002"
+    GATEWAY_URL: str = "http://localhost:8000"
     DEVICE_ID: str = "windows-laptop-01"
     POLL_INTERVAL_SECONDS: float = 2.5
+    AWARENESS_INTERVAL_SECONDS: float = 60.0
     ALLOWED_ROOT_PATHS: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

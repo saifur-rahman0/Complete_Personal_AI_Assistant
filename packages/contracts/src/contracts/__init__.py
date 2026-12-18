@@ -1,5 +1,13 @@
 from contracts.events import EventEnvelope
+from contracts.companion import (
+    AgentWorkerStatus,
+    CharacterMood,
+    CharacterProfile,
+    DeviceActivitySnapshot,
+    ProactiveCheckInEvent,
+)
 from contracts.tasks import (
+    AgentRole,
     TaskCreateRequest,
     TaskCreatedPayload,
     TaskListResponse,
@@ -76,6 +84,12 @@ from contracts.gateway import (
 
 __all__ = [
     "EventEnvelope",
+    "AgentWorkerStatus",
+    "CharacterMood",
+    "CharacterProfile",
+    "DeviceActivitySnapshot",
+    "ProactiveCheckInEvent",
+    "AgentRole",
     "TaskStatus",
     "TaskPriority",
     "TaskTargetDevice",

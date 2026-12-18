@@ -5,12 +5,35 @@ import 'package:personal_ai_assistant_apps/services/api_service.dart';
 
 class TaskCard extends StatelessWidget {
   final TaskItem task;
+  final VoidCallback? onPromotePriority;
+  final VoidCallback? onCancel;
 
-  const TaskCard({super.key, required this.task});
+  const TaskCard({
+    super.key,
+    required this.task,
+    this.onPromotePriority,
+    this.onCancel,
+  });
+
+  static Color _priorityColor(String priority) {
+    switch (priority.toLowerCase()) {
+      case 'critical':
+        return Colors.redAccent;
+      case 'high':
+        return const Color(0xFFFBBF24);
+      case 'low':
+        return Colors.grey.shade400;
+      case 'normal':
+      default:
+        return const Color(0xFF60A5FA);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final statusColor = _statusColor(task.status);
+    final prioColor = _priorityColor(task.priority);
+    final roleLabel = task.agentRole.replaceAll('_', ' ').toUpperCase();
 
     return Card(
       elevation: 2,
@@ -42,7 +65,19 @@ class TaskCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: prioColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    task.priority.toUpperCase(),
+                    style: TextStyle(color: prioColor, fontSize: 10, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
@@ -72,6 +107,37 @@ class TaskCard extends StatelessWidget {
                     ],
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF8B5CF6).withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    roleLabel,
+                    style: const TextStyle(color: Color(0xFFC084FC), fontSize: 10, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const Spacer(),
+                if (task.isPending && onPromotePriority != null && task.priority != 'critical')
+                  TextButton.icon(
+                    onPressed: onPromotePriority,
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 26)),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 13, color: Color(0xFFFBBF24)),
+                    label: const Text('Prioritize', style: TextStyle(fontSize: 11, color: Color(0xFFFBBF24))),
+                  ),
+                if ((task.isPending || task.isRunning) && onCancel != null)
+                  TextButton.icon(
+                    onPressed: onCancel,
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 26)),
+                    icon: const Icon(Icons.close_rounded, size: 13, color: Colors.redAccent),
+                    label: const Text('Cancel', style: TextStyle(fontSize: 11, color: Colors.redAccent)),
+                  ),
               ],
             ),
             if (task.description != null && task.description!.isNotEmpty && task.description != task.title) ...[

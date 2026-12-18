@@ -44,6 +44,46 @@ async def get_task(task_id: str):
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
+@router.patch("/tasks/{task_id}", summary="Update task priority or status")
+async def update_task(task_id: str, request: Request):
+    body = await request.json()
+    try:
+        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+            resp = await client.patch(f"/api/v1/tasks/{task_id}", json=body)
+            resp.raise_for_status()
+            return resp.json()
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.post("/tasks/{task_id}/cancel", summary="Cancel queued or active task")
+async def cancel_task(task_id: str):
+    try:
+        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+            resp = await client.post(f"/api/v1/tasks/{task_id}/cancel")
+            resp.raise_for_status()
+            return resp.json()
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.delete("/tasks/{task_id}", summary="Delete a task")
+async def delete_task(task_id: str):
+    try:
+        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+            resp = await client.delete(f"/api/v1/tasks/{task_id}")
+            resp.raise_for_status()
+            return resp.json()
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
 @router.get("/approvals", summary="List approval requests")
 async def list_approvals(request: Request):
     try:

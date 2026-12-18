@@ -7,12 +7,22 @@ from fastapi import APIRouter, HTTPException, status
 import httpx
 from pydantic import BaseModel, Field
 from contracts.router.models import IntentType, RouteDecision, RouteRequest
-from contracts.tasks.models import TaskCreateRequest, TaskResponse, TaskStatus, TaskTargetDevice
+from contracts.tasks.models import AgentRole, TaskCreateRequest, TaskPriority, TaskResponse, TaskStatus, TaskTargetDevice
+from decision_router.agents.orchestrator import agent_orchestrator, character_store
+from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.laya_classifier import neural_laya_classifier
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
+
+_INTENT_TO_AGENT_ROLE: Dict[IntentType, str] = {
+    IntentType.FILE_MANAGEMENT: AgentRole.FILE_AGENT.value,
+    IntentType.DESKTOP_AUTOMATION: AgentRole.DESKTOP_AGENT.value,
+    IntentType.WEB_RESEARCH: AgentRole.RESEARCH_AGENT.value,
+    IntentType.REMINDER: AgentRole.SCHEDULER_AGENT.value,
+    IntentType.GENERAL_QUERY: "companion_chat",
+}
 
 logger = logging.getLogger("decision_router.api")
 router = APIRouter(prefix="/api/v1/router", tags=["router"])
@@ -54,6 +64,31 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
         decision = neural_laya_classifier.classify(req)
     else:
         decision = system_one_classifier.classify(req)
+
+    if decision.agent_role == "supervisor":
+        decision.agent_role = _INTENT_TO_AGENT_ROLE.get(decision.intent, "companion_chat")
+
+    # 1b. If compound/multi-task OR uncertain, ask Gemini Decision 2 (~150ms, 0 output tokens)
+    is_compound = bool(re.search(r"\b(and also|and then|and\s+(?:check|find|open|launch|remind|organize|search))\b", req.prompt, re.IGNORECASE))
+    if gemini_decision_supervisor.is_enabled() and (
+        is_compound or decision.requires_deep_reasoning or decision.confidence < settings.CONFIDENCE_THRESHOLD
+    ):
+        sup_decision = gemini_decision_supervisor.classify_work(req)
+        if sup_decision is not None:
+            if len(sup_decision.multi_agent_roles) > 1 or decision.confidence < settings.CONFIDENCE_THRESHOLD:
+                decision.priority = sup_decision.priority
+                decision.agent_role = sup_decision.agent_role
+                decision.multi_agent_roles = sup_decision.multi_agent_roles
+                if sup_decision.intent != IntentType.GENERAL_QUERY and decision.intent == IntentType.GENERAL_QUERY:
+                    decision.intent = sup_decision.intent
+                    decision.target_service = sup_decision.target_service
+                    if sup_decision.structured_action:
+                        decision.structured_action = sup_decision.structured_action
+                    if sup_decision.structured_payload:
+                        decision.structured_payload = {**decision.structured_payload, **sup_decision.structured_payload}
+                if decision.confidence < sup_decision.confidence:
+                    decision.confidence = sup_decision.confidence
+                decision.requires_deep_reasoning = sup_decision.requires_deep_reasoning
 
     # 2. If System One requires deep reasoning or has low confidence, try LLM extraction for file candidates
     prompt_lower = req.prompt.lower()
@@ -195,6 +230,7 @@ def _format_conversational_response(
         voice_mode=voice_mode,
         emotional_intensity=emotional_intensity,
         memory_context=memory_context,
+        character_profile=character_store.get(),
     )
     if llm_reply:
         return llm_reply
@@ -259,12 +295,31 @@ def dispatch_prompt(req: RouteRequest) -> DispatchResponse:
     return _finalize_dispatch(req, result.decision, result)
 
 
-def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
+def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True) -> DispatchResponse:
     try:
         decision = classify_prompt(req)
     except Exception as e:
         logger.warning(f"Classification encountered an error ({e}); gracefully falling back to System One.")
         decision = system_one_classifier.classify(req)
+
+    # Parallel multi-agent fan-out when Gemini Decision 2 detects 2+ distinct tasks
+    if allow_multi_agent and len(decision.multi_agent_roles) > 1:
+        multi_out = agent_orchestrator.run_multi_agent(
+            req=req,
+            decision=decision,
+            single_dispatch_fn=lambda sub_r: _dispatch_prompt_inner(sub_r, allow_multi_agent=False),
+        )
+        if multi_out:
+            return DispatchResponse(
+                decision=decision,
+                task=multi_out.get("primary_task"),
+                message=multi_out["combined_message"],
+            )
+
+    try:
+        task_prio = TaskPriority(str(decision.priority or "normal").lower())
+    except ValueError:
+        task_prio = TaskPriority.NORMAL
 
     # If it is a file management action for the Windows agent, create the task
     if decision.intent == IntentType.FILE_MANAGEMENT and decision.structured_action:
@@ -288,8 +343,11 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
             title=f"File Action: {decision.structured_action.replace('_', ' ').title()}",
             description=req.prompt,
             target_device=TaskTargetDevice.WINDOWS,
+            priority=task_prio,
+            agent_role=AgentRole.FILE_AGENT,
             payload=task_payload,
         )
+        agent_orchestrator.mark_worker_started(AgentRole.FILE_AGENT.value, task_title=task_create.title)
 
         try:
             with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
@@ -300,6 +358,9 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
                 # Await quick task completion for instant results in chat
                 completed = _wait_for_task_completion(created_task.id, timeout_seconds=7.0)
                 if completed and completed.status == TaskStatus.COMPLETED:
+                    agent_orchestrator.mark_worker_finished(
+                        AgentRole.FILE_AGENT.value, summary=completed.result_summary
+                    )
                     files_list = (completed.result_data or {}).get("files", [])
                     folder_label = (completed.result_data or {}).get("folder", "Downloads")
                     local_file_reply = None
@@ -317,12 +378,18 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
                         message=local_file_reply or completed.result_summary or f"Task '{completed.title}' completed successfully.",
                     )
                 elif completed and completed.status == TaskStatus.AWAITING_APPROVAL:
+                    agent_orchestrator.mark_worker_finished(
+                        AgentRole.FILE_AGENT.value, summary="Awaiting user approval", awaiting_approval=True
+                    )
                     return DispatchResponse(
                         decision=decision,
                         task=completed,
                         message=f"Action '{created_task.title}' requires your authorization. Please check Pending Approvals.",
                     )
                 elif completed and completed.status == TaskStatus.FAILED:
+                    agent_orchestrator.mark_worker_finished(
+                        AgentRole.FILE_AGENT.value, summary=completed.error_message, failed=True
+                    )
                     return DispatchResponse(
                         decision=decision,
                         task=completed,
@@ -335,6 +402,7 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
                     message=f"Dispatched task '{created_task.title}' to Windows Agent (Task ID: {created_task.id})",
                 )
         except Exception as e:
+            agent_orchestrator.mark_worker_finished(AgentRole.FILE_AGENT.value, summary=str(e), failed=True)
             logger.warning(f"Could not forward to task-service: {e}")
             return DispatchResponse(
                 decision=decision,
@@ -352,17 +420,21 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
             "target_device": "any",
         }
 
+        agent_orchestrator.mark_worker_started(AgentRole.SCHEDULER_AGENT.value, task_title=reminder_create["title"])
         try:
             with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
                 resp = client.post("/api/v1/reminders", json=reminder_create)
                 resp.raise_for_status()
                 data = resp.json()
+                msg = f"Scheduled reminder: '{data['title']}' (triggers at {data['trigger_at']})"
+                agent_orchestrator.mark_worker_finished(AgentRole.SCHEDULER_AGENT.value, summary=msg)
                 return DispatchResponse(
                     decision=decision,
                     task=None,
-                    message=f"Scheduled reminder: '{data['title']}' (triggers at {data['trigger_at']})",
+                    message=msg,
                 )
         except Exception as e:
+            agent_orchestrator.mark_worker_finished(AgentRole.SCHEDULER_AGENT.value, summary=str(e), failed=True)
             logger.warning(f"Could not forward to automation-service: {e}")
             return DispatchResponse(
                 decision=decision,
@@ -379,17 +451,21 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
             str(raw_query).strip(),
             flags=re.IGNORECASE,
         ).strip() or str(raw_query).strip()
+        agent_orchestrator.mark_worker_started(AgentRole.RESEARCH_AGENT.value, task_title=research_query[:70])
         try:
             with httpx.Client(base_url=settings.WEB_RESEARCH_SERVICE_URL, timeout=15.0) as client:
                 resp = client.post("/api/v1/research/search", json={"query": research_query, "max_sources": 3})
                 resp.raise_for_status()
                 data = resp.json()
+                msg = f"Web Research: {data['summary']}"
+                agent_orchestrator.mark_worker_finished(AgentRole.RESEARCH_AGENT.value, summary=msg)
                 return DispatchResponse(
                     decision=decision,
                     task=None,
-                    message=f"Web Research: {data['summary']}",
+                    message=msg,
                 )
         except Exception as e:
+            agent_orchestrator.mark_worker_finished(AgentRole.RESEARCH_AGENT.value, summary=str(e), failed=True)
             logger.warning(f"Could not forward to web-research: {e}")
             return DispatchResponse(
                 decision=decision,
@@ -408,8 +484,11 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
             title=f"Desktop Action: {decision.structured_action.replace('_', ' ').title()}",
             description=req.prompt,
             target_device=TaskTargetDevice.WINDOWS,
+            priority=task_prio,
+            agent_role=AgentRole.DESKTOP_AGENT,
             payload=task_payload,
         )
+        agent_orchestrator.mark_worker_started(AgentRole.DESKTOP_AGENT.value, task_title=task_create.title)
 
         try:
             with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
@@ -420,12 +499,27 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
                 # Await quick task completion for instant telemetry/status results in chat
                 completed = _wait_for_task_completion(created_task.id, timeout_seconds=3.0)
                 if completed and completed.status == TaskStatus.COMPLETED:
+                    agent_orchestrator.mark_worker_finished(
+                        AgentRole.DESKTOP_AGENT.value, summary=completed.result_summary
+                    )
                     return DispatchResponse(
                         decision=decision,
                         task=completed,
                         message=completed.result_summary or f"Action '{completed.title}' completed successfully.",
                     )
+                elif completed and completed.status == TaskStatus.AWAITING_APPROVAL:
+                    agent_orchestrator.mark_worker_finished(
+                        AgentRole.DESKTOP_AGENT.value, summary="Awaiting user approval", awaiting_approval=True
+                    )
+                    return DispatchResponse(
+                        decision=decision,
+                        task=completed,
+                        message=f"Action '{created_task.title}' requires your authorization. Please check Pending Approvals.",
+                    )
                 elif completed and completed.status == TaskStatus.FAILED:
+                    agent_orchestrator.mark_worker_finished(
+                        AgentRole.DESKTOP_AGENT.value, summary=completed.error_message, failed=True
+                    )
                     return DispatchResponse(
                         decision=decision,
                         task=completed,
@@ -438,6 +532,7 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
                     message=f"Dispatched desktop task '{created_task.title}' to Windows Agent (Task ID: {created_task.id})",
                 )
         except Exception as e:
+            agent_orchestrator.mark_worker_finished(AgentRole.DESKTOP_AGENT.value, summary=str(e), failed=True)
             logger.warning(f"Could not forward to task-service: {e}")
             return DispatchResponse(
                 decision=decision,

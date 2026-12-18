@@ -4,6 +4,9 @@ class TaskItem {
   final String? description;
   final String status;
   final String priority;
+  final String agentRole;
+  final String? parentJobId;
+  final int progressPct;
   final String targetDevice;
   final Map<String, dynamic> payload;
   final String? resultSummary;
@@ -18,6 +21,9 @@ class TaskItem {
     this.description,
     required this.status,
     required this.priority,
+    this.agentRole = 'file_agent',
+    this.parentJobId,
+    this.progressPct = 0,
     required this.targetDevice,
     this.payload = const {},
     this.resultSummary,
@@ -34,6 +40,9 @@ class TaskItem {
       description: json['description'] as String?,
       status: json['status'] as String? ?? 'pending',
       priority: json['priority'] as String? ?? 'normal',
+      agentRole: json['agent_role'] as String? ?? 'file_agent',
+      parentJobId: json['parent_job_id'] as String?,
+      progressPct: (json['progress_pct'] as num?)?.toInt() ?? 0,
       targetDevice: json['target_device'] as String? ?? 'windows',
       payload: (json['payload'] as Map<String, dynamic>?) ?? {},
       resultSummary: json['result_summary'] as String?,

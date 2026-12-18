@@ -1,12 +1,16 @@
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
+import httpx
+from contracts.gateway.models import GatewayEventType
 from contracts.reminders.models import (
     ReminderCreateRequest,
     ReminderResponse,
     ReminderStatus,
 )
+from automation_service.config import settings
 from automation_service.repository.in_memory import InMemoryReminderRepository, reminder_repo
 
 logger = logging.getLogger("automation_service.scheduler")
@@ -54,6 +58,29 @@ class ReminderScheduler:
                 self.repo.save(r)
                 newly_due.append(r)
                 logger.info(f"Reminder DUE: '{r.title}' (ID: {r.id}) for target device '{r.target_device}'")
+                gw = (settings.GATEWAY_URL or "").strip().rstrip("/")
+                if gw:
+                    def _push_due(rem: ReminderResponse = r, base: str = gw) -> None:
+                        try:
+                            with httpx.Client(base_url=base, timeout=2.5) as client:
+                                client.post(
+                                    "/api/v1/internal/events",
+                                    json={
+                                        "event_type": GatewayEventType.PROACTIVE_CHECKIN.value,
+                                        "device_id": rem.target_device.value if hasattr(rem.target_device, "value") else str(rem.target_device),
+                                        "payload": {
+                                            "event_id": f"rem_{rem.id[:8]}",
+                                            "message": f"Reminder: {rem.title}",
+                                            "mood": "caring",
+                                            "reason": "reminder_due",
+                                            "speak_aloud": True,
+                                            "priority": "high",
+                                        },
+                                    },
+                                )
+                        except Exception:
+                            pass
+                    threading.Thread(target=_push_due, daemon=True).start()
 
         return due_items
 

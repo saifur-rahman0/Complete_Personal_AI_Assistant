@@ -86,6 +86,7 @@ SERVICES = [
         "cwd": ROOT_DIR / "services" / "task-service",
         "env": {
             "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'services' / 'task-service' / 'src'}",
+            "GATEWAY_URL": "http://127.0.0.1:8000",
         },
     },
     {
@@ -108,6 +109,7 @@ SERVICES = [
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
             "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
             "WEB_RESEARCH_SERVICE_URL": "http://127.0.0.1:8004",
+            "GATEWAY_URL": "http://127.0.0.1:8000",
         },
     },
     {
@@ -128,6 +130,7 @@ SERVICES = [
         "env": {
             "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'services' / 'automation-service' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
+            "GATEWAY_URL": "http://127.0.0.1:8000",
         },
     },
     {
@@ -160,6 +163,8 @@ SERVICES = [
         "env": {
             "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'agents' / 'windows-agent' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
+            "ROUTER_SERVICE_URL": "http://127.0.0.1:8002",
+            "GATEWAY_URL": "http://127.0.0.1:8000",
         },
     },
 ]

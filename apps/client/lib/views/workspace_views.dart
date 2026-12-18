@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
+import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
@@ -11,24 +12,32 @@ class WorkspacesTasksView extends StatefulWidget {
   final List<TaskItem> tasks;
   final List<ApprovalItem> pendingApprovals;
   final List<ReminderItem> reminders;
+  final List<AgentWorkerItem> agentWorkers;
+  final DeviceActivityItem? deviceActivity;
   final bool isResolvingApproval;
   final Function(ApprovalItem, bool) onResolveApproval;
   final ValueChanged<String> onDismissReminder;
   final VoidCallback onOpenNewReminder;
   final ValueChanged<String> onDispatchCommand;
   final Future<void> Function()? onRefresh;
+  final ValueChanged<TaskItem>? onPromoteTask;
+  final ValueChanged<TaskItem>? onCancelTask;
 
   const WorkspacesTasksView({
     super.key,
     required this.tasks,
     required this.pendingApprovals,
     required this.reminders,
+    this.agentWorkers = const [],
+    this.deviceActivity,
     required this.isResolvingApproval,
     required this.onResolveApproval,
     required this.onDismissReminder,
     required this.onOpenNewReminder,
     required this.onDispatchCommand,
     this.onRefresh,
+    this.onPromoteTask,
+    this.onCancelTask,
   });
 
   @override
@@ -163,12 +172,86 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
 
         const SizedBox(height: 18),
 
+        // Multi-Agent Background Workers Strip
+        if (widget.agentWorkers.isNotEmpty) ...[
+          Row(
+            children: [
+              const Expanded(
+                child: _SectionTitle(
+                  title: 'Multi-Agent Swarm Status',
+                  color: Color(0xFFC084FC),
+                ),
+              ),
+              if (widget.deviceActivity != null)
+                Text(
+                  '${widget.deviceActivity!.activeAppCategory.toUpperCase()} • ${widget.deviceActivity!.continuousActiveMinutes.toStringAsFixed(0)}m active',
+                  style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: widget.agentWorkers.map((w) {
+              final activeColor = w.isWorking
+                  ? const Color(0xFF22D3EE)
+                  : (w.isWaitingApproval ? Colors.amberAccent : const Color(0xFF34D399));
+              return Container(
+                width: 220,
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1A1F30),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: w.isWorking
+                        ? const Color(0xFF22D3EE).withValues(alpha: 0.65)
+                        : Colors.white.withValues(alpha: 0.08),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(shape: BoxShape.circle, color: activeColor),
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            w.label,
+                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      w.isWorking
+                          ? 'Running: ${w.currentTaskTitle ?? 'Active task'}'
+                          : 'Queue: ${w.queuedCount} • Done: ${w.completedCount}',
+                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 18),
+        ],
+
         // Tasks Header & Filter Chips
         Row(
           children: [
             Expanded(
               child: _SectionTitle(
-                title: 'Tasks (${filteredTasks.length})',
+                title: 'Priority Queue & Tasks (${filteredTasks.length})',
                 color: const Color(0xFF22D3EE),
               ),
             ),
@@ -198,7 +281,11 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
         if (filteredTasks.isEmpty)
           _EmptyStateBox(message: 'No tasks match this filter.')
         else
-          ...filteredTasks.map((t) => TaskCard(task: t)),
+          ...filteredTasks.map((t) => TaskCard(
+                task: t,
+                onPromotePriority: widget.onPromoteTask != null ? () => widget.onPromoteTask!(t) : null,
+                onCancel: widget.onCancelTask != null ? () => widget.onCancelTask!(t) : null,
+              )),
       ],
     );
   }
@@ -1130,6 +1217,8 @@ class SettingsView extends StatefulWidget {
   final VoidCallback onToggleQuiet;
   final VoidCallback onToggleSleep;
   final VoidCallback onRefreshAll;
+  final CharacterProfileItem? characterProfile;
+  final Future<void> Function(Map<String, dynamic> patch)? onUpdateCharacter;
 
   const SettingsView({
     super.key,
@@ -1138,6 +1227,8 @@ class SettingsView extends StatefulWidget {
     required this.onToggleQuiet,
     required this.onToggleSleep,
     required this.onRefreshAll,
+    this.characterProfile,
+    this.onUpdateCharacter,
   });
 
   @override
@@ -1146,6 +1237,7 @@ class SettingsView extends StatefulWidget {
 
 class _SettingsViewState extends State<SettingsView> {
   late TextEditingController _gatewayController;
+  late TextEditingController _charNameController;
   String? _statusMsg;
   bool _testing = false;
 
@@ -1153,11 +1245,23 @@ class _SettingsViewState extends State<SettingsView> {
   void initState() {
     super.initState();
     _gatewayController = TextEditingController(text: apiService.gatewayBaseUrl);
+    _charNameController = TextEditingController(text: widget.characterProfile?.name ?? 'Jarvis');
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.characterProfile != null &&
+        widget.characterProfile!.name != oldWidget.characterProfile?.name &&
+        _charNameController.text != widget.characterProfile!.name) {
+      _charNameController.text = widget.characterProfile!.name;
+    }
   }
 
   @override
   void dispose() {
     _gatewayController.dispose();
+    _charNameController.dispose();
     super.dispose();
   }
 
@@ -1257,6 +1361,79 @@ class _SettingsViewState extends State<SettingsView> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           onChanged: (_) => widget.onToggleSleep(),
         ),
+        if (widget.characterProfile != null && widget.onUpdateCharacter != null) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1F30),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Living Character & Proactive Awareness',
+                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _charNameController,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        decoration: InputDecoration(
+                          labelText: 'Companion Name',
+                          filled: true,
+                          fillColor: const Color(0xFF121624),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    ElevatedButton(
+                      onPressed: () {
+                        final name = _charNameController.text.trim();
+                        if (name.isNotEmpty) {
+                          widget.onUpdateCharacter!({'name': name});
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6), foregroundColor: Colors.white),
+                      child: const Text('Save Name'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Proactive Unprompted Friend Check-ins', style: TextStyle(color: Colors.white, fontSize: 13)),
+                  subtitle: Text('Speaks automatically when tasks finish or break alerts trigger (respects mute/quiet)', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+                  value: widget.characterProfile!.proactiveEnabled,
+                  onChanged: (v) => widget.onUpdateCharacter!({'proactive_enabled': v}),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Full Workstation Activity Awareness', style: TextStyle(color: Colors.white, fontSize: 13)),
+                  subtitle: Text('Tracks active session hours, app category, battery & CPU locally', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+                  value: widget.characterProfile!.awarenessEnabled,
+                  onChanged: (v) => widget.onUpdateCharacter!({'awareness_enabled': v}),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Camera Snapshot Check-ins (Opt-In)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                  subtitle: Text('Disabled by default; all OS power/close actions always require your approval', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+                  value: widget.characterProfile!.cameraAwarenessEnabled,
+                  onChanged: (v) => widget.onUpdateCharacter!({'camera_awareness_enabled': v}),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

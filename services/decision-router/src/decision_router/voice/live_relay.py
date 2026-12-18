@@ -13,6 +13,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 
 from contracts.memory.models import MemoryCategory, MemoryTier
 from contracts.router.models import RouteRequest
+from decision_router.agents.orchestrator import character_store
 from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
@@ -115,6 +116,7 @@ def build_live_setup_payload(
         voice_mode=True,
         emotional_intensity=emotional_intensity,
         memory_context=memory_context,
+        character_profile=character_store.get(),
     )
     prosody_line = _build_prosody_guidance(
         speed=speed,

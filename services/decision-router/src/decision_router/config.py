@@ -31,6 +31,9 @@ class RouterSettings(BaseSettings):
     GEMINI_MODEL: str = "gemini-flash-lite-latest"
     GEMINI_LIVE_MODEL: str = "gemini-4-live"
     GEMINI_LIVE_API_VERSION: str = "v1beta"
+    GEMINI_DECISION_MODEL: str = "gemini-decision-2"
+    USE_DECISION_SUPERVISOR: bool = True
+    GATEWAY_URL: str = "http://127.0.0.1:8000"
     GROQ_API_KEY: str | None = None
     GROQ_MODEL: str = "llama-3.3-70b-versatile"
     OPENAI_API_KEY: str | None = None

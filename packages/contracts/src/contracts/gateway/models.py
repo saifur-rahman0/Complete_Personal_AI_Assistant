@@ -15,6 +15,12 @@ class GatewayEventType(str, Enum):
     TELEMETRY_UPDATED = "telemetry.updated"
     DEVICE_CONNECTED = "device.connected"
     DEVICE_DISCONNECTED = "device.disconnected"
+    AGENT_PROGRESS = "agent.progress"
+    AGENT_COMPLETED = "agent.completed"
+    PROACTIVE_CHECKIN = "proactive.checkin"
+    CHARACTER_STATE_CHANGED = "character.state_changed"
+    MEMORY_UPDATED = "memory.updated"
+    QUEUE_UPDATED = "queue.updated"
 
 
 class GatewaySyncEvent(BaseModel):

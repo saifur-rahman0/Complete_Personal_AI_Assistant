@@ -1,4 +1,5 @@
 from fastapi import APIRouter
+from gateway.api.routes.agents import router as agents_router
 from gateway.api.routes.chats import router as chats_router
 from gateway.api.routes.devices import router as devices_router
 from gateway.api.routes.dispatch import router as dispatch_router
@@ -15,6 +16,7 @@ from gateway.api.routes.voice import router as voice_router
 api_router = APIRouter()
 api_router.include_router(health_router)
 api_router.include_router(dispatch_router)
+api_router.include_router(agents_router)
 api_router.include_router(chats_router)
 api_router.include_router(files_router)
 api_router.include_router(tasks_router)

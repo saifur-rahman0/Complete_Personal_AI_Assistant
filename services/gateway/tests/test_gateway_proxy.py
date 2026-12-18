@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
 import httpx
-from gateway.api.routes import chats as chats_route, dispatch as dispatch_route, memory as memory_route, voice as voice_route
+from gateway.api.routes import agents as agents_route, chats as chats_route, dispatch as dispatch_route, memory as memory_route, voice as voice_route
 from gateway.chat_store import ChatMessageStore
 from gateway.main import app
 
@@ -16,6 +16,7 @@ def isolated_chat_store(tmp_path, monkeypatch):
         database_url="",
         sqlite_path=str(tmp_path / "test_gateway.db"),
     )
+    monkeypatch.setattr(agents_route, "chat_store", temp_store)
     monkeypatch.setattr(chats_route, "chat_store", temp_store)
     monkeypatch.setattr(dispatch_route, "chat_store", temp_store)
     monkeypatch.setattr(memory_route, "chat_store", temp_store)
@@ -249,5 +250,46 @@ def test_proxy_memory_lifecycle_and_consolidate_chat_digest(isolated_chat_store)
     assert captured["url"] == "/api/v1/memory/consolidate"
     assert len(captured["json"]["summary_notes"]) == 1
     assert "Discussed project topic" in captured["json"]["summary_notes"][0]
+
+
+def test_internal_proactive_event_persists_chat_and_pushes_ws(isolated_chat_store):
+    with client.websocket_connect("/ws/events/windows") as ws:
+        res = client.post(
+            "/api/v1/internal/events",
+            json={
+                "event_type": "proactive.checkin",
+                "device_id": "windows",
+                "payload": {
+                    "event_id": "pro_123",
+                    "message": "Take a 5 minute water break!",
+                    "mood": "caring",
+                    "speak_aloud": True,
+                },
+            },
+        )
+        assert res.status_code == 200
+        pushed = ws.receive_json()
+        assert pushed["event_type"] == "proactive.checkin"
+        assert pushed["payload"]["message"] == "Take a 5 minute water break!"
+
+    chats = client.get("/api/v1/chats").json()
+    assert any(m["text"] == "Take a 5 minute water break!" for m in chats)
+
+    snap_res = client.post(
+        "/api/v1/activity/snapshot",
+        json={
+            "device_id": "windows-laptop-01",
+            "active_window_title": "VS Code",
+            "active_app_category": "coding",
+            "continuous_active_minutes": 42.5,
+            "idle_seconds": 3.0,
+            "cpu_percent": 31.2,
+            "ram_percent": 58.0,
+        },
+    )
+    assert snap_res.status_code == 200
+    latest = client.get("/api/v1/activity/latest").json()
+    assert latest["active_app_category"] == "coding"
+    assert latest["continuous_active_minutes"] == 42.5
 
 

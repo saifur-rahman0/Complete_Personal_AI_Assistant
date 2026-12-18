@@ -76,7 +76,7 @@ def get_task(task_id: str) -> TaskResponse:
     "/{task_id}",
     response_model=TaskResponse,
     responses={404: {"model": ErrorResponse}},
-    summary="Update task status or outcomes",
+    summary="Update task status, priority, progress, or outcomes",
 )
 def update_task(task_id: str, req: TaskUpdateRequest) -> TaskResponse:
     task = task_service.update_task(task_id, req)
@@ -86,3 +86,32 @@ def update_task(task_id: str, req: TaskUpdateRequest) -> TaskResponse:
             detail=f"Task '{task_id}' not found",
         )
     return task
+
+
+@router.post(
+    "/{task_id}/cancel",
+    response_model=TaskResponse,
+    responses={404: {"model": ErrorResponse}},
+    summary="Cancel a queued or active task",
+)
+def cancel_task(task_id: str) -> TaskResponse:
+    task = task_service.cancel_task(task_id)
+    if not task:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Task '{task_id}' not found",
+        )
+    return task
+
+
+@router.delete(
+    "/{task_id}",
+    summary="Delete a task from the queue/history",
+)
+def delete_task(task_id: str):
+    if not task_service.delete_task(task_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Task '{task_id}' not found",
+        )
+    return {"deleted": task_id}
