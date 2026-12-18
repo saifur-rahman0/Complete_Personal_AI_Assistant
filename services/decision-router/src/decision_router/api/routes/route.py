@@ -369,8 +369,9 @@ def _finalize_dispatch(
     decision: RouteDecision,
     response: DispatchResponse,
 ) -> DispatchResponse:
-    """Updates working memory and schedules autonomous continuous learning asynchronously."""
+    """Updates working memory, deepens companion bond/style mirroring, and schedules autonomous learning."""
     try:
+        character_store.record_interaction(req.prompt, response.message)
         memory_coordinator.capture_explicit_fast_memories(
             prompt=req.prompt,
             intent=decision.intent.value,
@@ -846,10 +847,10 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
     if decision.intent == IntentType.GENERAL_QUERY or (
         decision.intent == IntentType.FILE_MANAGEMENT and not decision.structured_action
     ):
-        # Main Agent (Supervisor) oversight: answers live DB, agent status, and system-health queries directly
+        # Main Agent (Supervisor) oversight & parallel multi-agent coordination
         if re.search(
-            r"\b(which\s+agents?\s+(?:are|is)\s+(?:working|running|active)|agent\s+status|swarm\s+status|supervisor\s+status|database\s+status|index\s+status|pending\s+vectors?)\b"
-            r"|(কোন\s*এজেন্ট.*(?:কাজ|চল)|এজেন্ট.*কি\s*করছে|সব\s*ঠিকমতো\s*(?:চলছে|হচ্ছে)|ডাটাবেজ.*(?:কি|কী)\s*আছে)",
+            r"\b(which\s+agents?\s+(?:are|is)\s+(?:working|running|active)|agent\s+status|swarm\s+status|supervisor\s+status|database\s+status|index\s+status|pending\s+vectors?|show\s+(?:me\s+)?agent\s+thoughts|coordinate|superagent)\b"
+            r"|(কোন\s*এজেন্ট.*(?:কাজ|চল)|এজেন্ট.*কি\s*করছে|সব\s*ঠিকমতো\s*(?:চলছে|হচ্ছে)|ডাটাবেজ.*(?:কি|কী)\s*আছে|সুপার\s*এজেন্ট|সব\s*এজেন্ট)",
             req.prompt,
             re.IGNORECASE,
         ):

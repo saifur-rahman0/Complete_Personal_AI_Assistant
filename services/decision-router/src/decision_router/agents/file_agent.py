@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+import unicodedata
 from uuid import uuid4
 import httpx
 
@@ -38,44 +39,6 @@ _DRIVE_WORD_MAP: Dict[str, str] = {
     "h": "H",
     "এইচ": "H",
 }
-
-_BANGLA_PHONETIC_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
-    ("ওয়ান পাঞ্চ ম্যান", "one punch man"),
-    ("ওয়ান পাঞ্চ ম্যান", "one punch man"),
-    ("ওয়ান পাঞ্চ", "one punch"),
-    ("ওয়ান পাঞ্চ", "one punch"),
-    ("সিজন ওয়ান", "season 1 s01"),
-    ("সিজন ওয়ান", "season 1 s01"),
-    ("সিজন টু", "season 2 s02"),
-    ("সিজন থ্রি", "season 3 s03"),
-    ("সিজন ১", "season 1 s01"),
-    ("সিজন ২", "season 2 s02"),
-    ("সিজন ৩", "season 3 s03"),
-    ("এপিসোড ওয়ান", "episode 1 e01"),
-    ("এপিসোড ওয়ান", "episode 1 e01"),
-    ("এপিসোড টু", "episode 2 e02"),
-    ("এপিসোড থ্রি", "episode 3 e03"),
-    ("এপিসোড ফোর", "episode 4 e04"),
-    ("এপিসোড ফাইভ", "episode 5 e05"),
-    ("এপিসোড সিক্স", "episode 6 e06"),
-    ("এপিসোড সেভেন", "episode 7 e07"),
-    ("এপিসোড এইট", "episode 8 e08"),
-    ("এপিসোড নাইন", "episode 9 e09"),
-    ("এপিসোড টেন", "episode 10 e10"),
-    ("এপিসোড ৯", "episode 9 e09"),
-    ("এপিসোড ১", "episode 1 e01"),
-    ("মুভি", "movie movies"),
-    ("মুভিজ", "movies"),
-    ("ভিডিও", "video"),
-    ("মিডিয়া", "media"),
-    ("মিডিয়া", "media"),
-    ("ফোল্ডার", "folder"),
-    ("বাজেট", "budget"),
-    ("রিপোর্ট", "report"),
-    ("প্রজেক্ট", "project"),
-    ("সিভি", "cv resume"),
-    ("রেজুমি", "resume"),
-)
 
 _NUMBER_WORDS: Dict[str, int] = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
@@ -119,11 +82,8 @@ def normalize_drive_letter(text: str) -> Optional[str]:
 
 
 def translate_bangla_file_terms(text: str) -> str:
-    """Translates common Bangla phonetic folder/episode/file terms into searchable ASCII tokens."""
-    out = text or ""
-    for src, dst in _BANGLA_PHONETIC_REPLACEMENTS:
-        out = out.replace(src, f" {dst} ")
-    return out
+    """Unicode-normalizes user queries without hardcoded movie/word replacement lists."""
+    return unicodedata.normalize("NFC", text or "").strip()
 
 
 def extract_episode_code(text: str) -> Optional[str]:
@@ -651,6 +611,7 @@ class AutonomousFileAgent:
         file_type: Optional[str],
         media_kind: Optional[str],
         date_hint: Optional[str],
+        correlation_id: str,
     ) -> Optional[Dict[str, Any]]:
         if self._tool_step_fn is None and (not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none"):
             return None
@@ -673,7 +634,7 @@ class AutonomousFileAgent:
                     {
                         "text": (
                             f"Find and verify what the user needs:\n{json.dumps(hints, ensure_ascii=False)}\n"
-                            "Decide your tool calls step by step."
+                            "Decide your tool calls step by step. Before calling tools, briefly state what you're checking."
                         )
                     }
                 ],
@@ -696,21 +657,36 @@ class AutonomousFileAgent:
                     timeout=12.0,
                 )
             if not step_res:
-                return None if steps == 1 else None
+                return None
 
             calls = step_res.get("tool_calls") or []
+            step_txt = str(step_res.get("text") or "").strip()
             if step_res.get("content"):
                 contents.append(step_res["content"])
             if not calls:
-                final_txt = str(step_res.get("text") or "").strip()
-                if final_txt:
+                if step_txt:
+                    agent_orchestrator.log_trace(
+                        AgentRole.FILE_AGENT.value,
+                        "thought",
+                        f"Step {steps}: Final answer ready",
+                        step_txt[:300],
+                        correlation_id=correlation_id,
+                    )
                     return {
-                        "message": final_txt,
+                        "message": step_txt,
                         "task": last_task,
                         "steps_used": steps,
                         "source": "file_agent_brain",
                     }
                 break
+
+            agent_orchestrator.log_trace(
+                AgentRole.FILE_AGENT.value,
+                "thought",
+                f"Step {steps}: Planning {len(calls)} tool call(s)",
+                step_txt or f"Checking via: {', '.join(str(c.get('name')) for c in calls)}",
+                correlation_id=correlation_id,
+            )
 
             fn_parts: List[Dict[str, Any]] = []
             for call in calls[:5]:
@@ -718,12 +694,26 @@ class AutonomousFileAgent:
                 cargs = call.get("args") or {}
                 agent_orchestrator.mark_worker_started(
                     AgentRole.FILE_AGENT.value,
-                    task_id=f"brain_file_{id(self) % 10000}",
+                    task_id=correlation_id,
                     task_title=f"Brain: {cname}",
+                )
+                agent_orchestrator.log_trace(
+                    AgentRole.FILE_AGENT.value,
+                    "tool_call",
+                    f"Calling {cname}",
+                    json.dumps(cargs, ensure_ascii=False, default=str)[:280],
+                    correlation_id=correlation_id,
                 )
                 out, maybe_task = self._run_brain_tool(cname, cargs)
                 if maybe_task is not None:
                     last_task = maybe_task
+                agent_orchestrator.log_trace(
+                    AgentRole.FILE_AGENT.value,
+                    "tool_result",
+                    f"Result from {cname}",
+                    json.dumps(out, ensure_ascii=False, default=str)[:320],
+                    correlation_id=correlation_id,
+                )
                 fn_parts.append({
                     "functionResponse": {
                         "name": cname,
@@ -744,18 +734,30 @@ class AutonomousFileAgent:
         media_kind: Optional[str] = None,
         date_hint: Optional[str] = None,
         limit: int = 12,
+        caller_role: Optional[str] = None,
+        correlation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Primary entry point for File Agent reasoning:
-          1. Marks FILE_AGENT working under a `brain_file_*` task id so the UI shows live progress.
+          1. Marks FILE_AGENT working under a `brain_file_*` task id so the UI shows live progress & thoughts.
           2. Runs the Gemini ReAct brain loop (the model decides every tool call).
           3. Falls back cleanly to deterministic multi-step resolution if Gemini is offline/unavailable.
+          4. Sends a structured report back to `caller_role` (e.g. `supervisor`) on the inter-agent bus.
         """
-        job_id = f"brain_file_{uuid4().hex[:8]}"
+        job_id = correlation_id or f"brain_file_{uuid4().hex[:8]}"
+        if not job_id.startswith("brain_"):
+            job_id = f"brain_{job_id}"
         agent_orchestrator.mark_worker_started(
             AgentRole.FILE_AGENT.value,
             task_id=job_id,
             task_title=f"Thinking: {(query or prompt)[:48]}",
+        )
+        agent_orchestrator.log_trace(
+            AgentRole.FILE_AGENT.value,
+            "thought",
+            "Analyzing file request",
+            prompt[:300],
+            correlation_id=job_id,
         )
         try:
             brain_out = self._run_llm_brain_loop(
@@ -766,15 +768,9 @@ class AutonomousFileAgent:
                 file_type=file_type,
                 media_kind=media_kind,
                 date_hint=date_hint,
+                correlation_id=job_id,
             )
-            if brain_out is not None:
-                agent_orchestrator.mark_worker_finished(
-                    AgentRole.FILE_AGENT.value,
-                    summary=str(brain_out.get("message") or "")[:160],
-                )
-                return brain_out
-
-            fallback = self._deterministic_resolve_file_query(
+            final_res = brain_out if brain_out is not None else self._deterministic_resolve_file_query(
                 prompt=prompt,
                 query=query,
                 folder_hint=folder_hint,
@@ -784,17 +780,34 @@ class AutonomousFileAgent:
                 date_hint=date_hint,
                 limit=limit,
             )
+            summary_txt = str(final_res.get("message") or "")[:300]
             agent_orchestrator.mark_worker_finished(
                 AgentRole.FILE_AGENT.value,
-                summary=str(fallback.get("message") or "")[:160],
+                summary=summary_txt[:160],
             )
-            return fallback
+            if caller_role:
+                agent_orchestrator.send_agent_message(
+                    AgentRole.FILE_AGENT.value,
+                    caller_role,
+                    summary_txt,
+                    kind="report",
+                    correlation_id=correlation_id or job_id,
+                )
+            return final_res
         except Exception as e:
             agent_orchestrator.mark_worker_finished(
                 AgentRole.FILE_AGENT.value,
                 summary=str(e),
                 failed=True,
             )
+            if caller_role:
+                agent_orchestrator.send_agent_message(
+                    AgentRole.FILE_AGENT.value,
+                    caller_role,
+                    f"Failed: {e}",
+                    kind="report",
+                    correlation_id=correlation_id or job_id,
+                )
             raise
 
     def _deterministic_resolve_file_query(

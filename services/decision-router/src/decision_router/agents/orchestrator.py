@@ -1,3 +1,4 @@
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
@@ -5,11 +6,13 @@ import logging
 from pathlib import Path
 import re
 import threading
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional
 from uuid import uuid4
 import httpx
 
 from contracts.companion import (
+    AgentMessageEntry,
+    AgentTraceEntry,
     AgentWorkerStatus,
     CharacterMood,
     CharacterProfile,
@@ -62,6 +65,66 @@ class CharacterProfileStore:
     def set_mood(self, mood: CharacterMood) -> CharacterProfile:
         return self.update({"mood": mood})
 
+    def record_interaction(self, user_prompt: str, assistant_reply: str = "") -> CharacterProfile:
+        """Gradually deepens emotional bond & mirrors the user's real communication style."""
+        text = (user_prompt or "").strip()
+        if not text:
+            return self.get()
+        with self._lock:
+            cur = self._profile
+            count = cur.interaction_count + 1
+            growth = 0.025 if cur.bond_level < 0.5 else (0.012 if cur.bond_level < 0.8 else 0.005)
+            new_bond = round(min(1.0, cur.bond_level + growth), 3)
+
+            traits = list(cur.adapted_traits)
+            low = text.lower()
+            has_bn = bool(re.search(r"[\u0980-\u09FF]", text))
+            has_en = bool(re.search(r"[a-z]{3,}", low))
+            candidates: List[str] = []
+            if has_bn and has_en:
+                candidates.append("bangla-english-mix")
+            elif has_bn:
+                candidates.append("bangla-natural")
+            elif any(w in low for w in ("kemon", "ki obostha", "korbo", "tumi", "amar", "vai", "bro", "korte", "hoy", "nai", "ase", "parbo", "dekh")):
+                candidates.append("casual-banglish")
+            if any(w in low for w in ("tumi", "tor", "bro", "vai", "bhai", "boss", "hey")):
+                candidates.append("close-friendly")
+            if len(text) <= 45:
+                candidates.append("direct-concise")
+            if "?" in text or any(w in low for w in ("why", "how", "kn", "keno", "kivabe")):
+                candidates.append("curious")
+            if any(w in low for w in ("!", "awesome", "darun", "valo", "bhalo", "thanks", "dhonnobad")):
+                candidates.append("warm-expressive")
+
+            for c in candidates:
+                if c not in traits:
+                    traits.append(c)
+            traits = traits[-8:]
+
+            style_bits: List[str] = []
+            if "casual-banglish" in traits:
+                style_bits.append("Uses casual Banglish; mirror natural Banglish warmly.")
+            if "bangla-natural" in traits or "bangla-english-mix" in traits:
+                style_bits.append("Comfortable in natural Bangla + English code-switching.")
+            if "close-friendly" in traits:
+                style_bits.append("Speaks informally like a close friend—keep tone approachable, warm, never stiff.")
+            if "direct-concise" in traits:
+                style_bits.append("Prefers crisp, direct answers without filler.")
+            if "curious" in traits:
+                style_bits.append("Asks why/how—explain reasoning transparently.")
+            notes = " ".join(style_bits)[:580] or cur.user_style_notes
+
+            self._profile = cur.model_copy(
+                update={
+                    "interaction_count": count,
+                    "bond_level": new_bond,
+                    "adapted_traits": traits,
+                    "user_style_notes": notes,
+                }
+            )
+            self._save()
+            return self._profile.model_copy()
+
 
 _DEFAULT_WORKER_LABELS: Dict[str, str] = {
     AgentRole.SUPERVISOR.value: "Supervisor (Decision 2)",
@@ -88,6 +151,79 @@ class AgentOrchestrator:
             for role, label in _DEFAULT_WORKER_LABELS.items()
         }
         self._external_heartbeats: Dict[str, Dict[str, Any]] = {}
+        self._traces: Deque[AgentTraceEntry] = deque(maxlen=200)
+        self._messages: Deque[AgentMessageEntry] = deque(maxlen=120)
+
+    def log_trace(
+        self,
+        agent_role: str,
+        kind: str,
+        title: str,
+        detail: str = "",
+        *,
+        target_role: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+    ) -> AgentTraceEntry:
+        """Records a live thought/tool/handoff/reply event for UI brain inspection."""
+        entry = AgentTraceEntry(
+            id=f"tr_{uuid4().hex[:8]}",
+            agent_role=agent_role,
+            kind=kind,
+            title=str(title or "")[:120],
+            detail=str(detail or "")[:600],
+            target_role=target_role,
+            correlation_id=correlation_id,
+        )
+        with self._lock:
+            self._traces.append(entry)
+        return entry
+
+    def send_agent_message(
+        self,
+        from_role: str,
+        to_role: str,
+        content: str,
+        *,
+        kind: str = "handoff",
+        correlation_id: Optional[str] = None,
+    ) -> AgentMessageEntry:
+        """Structured agent-to-agent message bus (e.g. Supervisor <-> File Agent)."""
+        msg = AgentMessageEntry(
+            id=f"am_{uuid4().hex[:8]}",
+            from_role=from_role,
+            to_role=to_role,
+            kind=kind,
+            content=str(content or "")[:600],
+            correlation_id=correlation_id,
+        )
+        with self._lock:
+            self._messages.append(msg)
+        from_lbl = _DEFAULT_WORKER_LABELS.get(from_role, from_role)
+        to_lbl = _DEFAULT_WORKER_LABELS.get(to_role, to_role)
+        trace_kind = "handoff" if kind in ("handoff", "question") else "reply"
+        self.log_trace(
+            from_role,
+            trace_kind,
+            f"{from_lbl} → {to_lbl} ({kind})",
+            msg.content,
+            target_role=to_role,
+            correlation_id=correlation_id,
+        )
+        return msg
+
+    def get_traces(self, limit: int = 80, role: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._lock:
+            items = list(self._traces)
+        if role:
+            items = [t for t in items if t.agent_role == role or t.target_role == role]
+        return [t.model_dump(mode="json") for t in items[-limit:]][::-1]
+
+    def get_messages(self, limit: int = 50, role: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._lock:
+            items = list(self._messages)
+        if role:
+            items = [m for m in items if m.from_role == role or m.to_role == role]
+        return [m.model_dump(mode="json") for m in items[-limit:]][::-1]
 
     def push_gateway_event(
         self,
@@ -137,6 +273,7 @@ class AgentOrchestrator:
             )
             snapshot = self._workers[role].model_dump(mode="json")
         self.push_gateway_event(GatewayEventType.AGENT_PROGRESS, {"worker": snapshot})
+        self.log_trace(role, "status", f"Started: {task_title or 'Task'}", f"task_id={task_id or 'inline'}")
 
     def mark_worker_finished(
         self,
@@ -163,6 +300,12 @@ class AgentOrchestrator:
             )
             snapshot = self._workers[role].model_dump(mode="json")
         self.push_gateway_event(GatewayEventType.AGENT_COMPLETED, {"worker": snapshot})
+        self.log_trace(
+            role,
+            "error" if failed else ("status" if awaiting_approval else "reply"),
+            "Failed" if failed else ("Awaiting approval" if awaiting_approval else "Completed"),
+            (summary or "")[:300],
+        )
 
     def report_external_activity(
         self,
@@ -205,6 +348,13 @@ class AgentOrchestrator:
                     snapshot["last_summary"] = summary[:220]
         if norm_state == "working":
             self.push_gateway_event(GatewayEventType.AGENT_PROGRESS, {"worker": snapshot})
+            self.log_trace(
+                role,
+                "status",
+                task_title or "Background activity",
+                summary or "",
+                correlation_id=task_id or "idx_bg",
+            )
         return snapshot
 
     def list_status(self) -> Dict[str, Any]:
@@ -283,6 +433,8 @@ class AgentOrchestrator:
             "queue": queue_items[:25],
             "total_queued": sum(queued_by_role.values()),
             "character": character_store.get().model_dump(mode="json"),
+            "traces": self.get_traces(limit=80),
+            "messages": self.get_messages(limit=50),
         }
 
     @staticmethod

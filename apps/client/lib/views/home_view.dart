@@ -35,6 +35,8 @@ class _HomeViewState extends State<HomeView> {
   List<Map<String, dynamic>> _auditLogs = [];
   Map<String, dynamic>? _clusterHealth;
   List<AgentWorkerItem> _agentWorkers = [];
+  List<AgentTraceItem> _agentTraces = [];
+  List<AgentMessageItem> _agentMessages = [];
   CharacterProfileItem _character = const CharacterProfileItem();
   DeviceActivityItem? _deviceActivity;
 
@@ -458,6 +460,14 @@ class _HomeViewState extends State<HomeView> {
             final rawWorkers = (agentPayload['workers'] as List<dynamic>?) ?? [];
             _agentWorkers = rawWorkers
                 .map((w) => AgentWorkerItem.fromJson(w as Map<String, dynamic>))
+                .toList();
+            final rawTraces = (agentPayload['traces'] as List<dynamic>?) ?? [];
+            _agentTraces = rawTraces
+                .map((t) => AgentTraceItem.fromJson(t as Map<String, dynamic>))
+                .toList();
+            final rawMsgs = (agentPayload['messages'] as List<dynamic>?) ?? [];
+            _agentMessages = rawMsgs
+                .map((m) => AgentMessageItem.fromJson(m as Map<String, dynamic>))
                 .toList();
             if (agentPayload['character'] is Map<String, dynamic>) {
               _character = CharacterProfileItem.fromJson(agentPayload['character'] as Map<String, dynamic>);
@@ -1047,6 +1057,8 @@ class _HomeViewState extends State<HomeView> {
           pendingApprovals: _pendingApprovals,
           reminders: _reminders,
           agentWorkers: _agentWorkers,
+          agentTraces: _agentTraces,
+          agentMessages: _agentMessages,
           deviceActivity: _deviceActivity,
           isResolvingApproval: _isResolvingApproval,
           onResolveApproval: _handleResolveApproval,

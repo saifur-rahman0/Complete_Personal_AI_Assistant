@@ -816,6 +816,83 @@ def test_file_agent_llm_react_brain_and_supervisor_oversight(client):
     agent_orchestrator.report_external_activity("file_agent", state="idle", summary="Cold Indexer idle")
 
 
+def test_supervisor_parallel_bus_traces_and_evolving_bond(client, tmp_path):
+    import decision_router.agents.file_agent as file_agent_mod
+    from decision_router.agents.orchestrator import CharacterProfileStore, agent_orchestrator
+    from decision_router.agents.supervisor_brain import SupervisorBrain
+
+    # 1. Hardcoded Bangla phonetic replacement list is removed
+    assert not hasattr(file_agent_mod, "_BANGLA_PHONETIC_REPLACEMENTS")
+
+    # 2. Companion bond & style mirroring evolve with real chat turns
+    char_store = CharacterProfileStore(path=tmp_path / "char_profile.json")
+    start_bond = char_store.get().bond_level
+    updated = char_store.record_interaction("vai tumi kemon acho? eta keno hoy?")
+    assert updated.interaction_count == 1
+    assert updated.bond_level > start_bond
+    assert "casual-banglish" in updated.adapted_traits
+    assert "close-friendly" in updated.adapted_traits
+    assert "curious" in updated.adapted_traits
+
+    # 3. Supervisor parallel fan-out + inter-agent message bus + thought trace stream
+    calls = []
+
+    def _sup_parallel_step(system_prompt, contents, tools):
+        calls.append(1)
+        if len(calls) == 1:
+            return {
+                "content": {
+                    "role": "model",
+                    "parts": [
+                        {
+                            "functionCall": {
+                                "name": "dispatch_subagents_parallel",
+                                "args": {
+                                    "tasks": [
+                                        {"role": "file_agent", "instruction": "Check D:\\Media"},
+                                        {"role": "memory_agent", "instruction": "Recall user preferences"},
+                                    ]
+                                },
+                            }
+                        }
+                    ],
+                },
+                "tool_calls": [
+                    {
+                        "name": "dispatch_subagents_parallel",
+                        "args": {
+                            "tasks": [
+                                {"role": "file_agent", "instruction": "Check D:\\Media"},
+                                {"role": "memory_agent", "instruction": "Recall user preferences"},
+                            ]
+                        },
+                    }
+                ],
+                "text": "Running File Agent and Memory Agent simultaneously to verify both sources.",
+            }
+        return {
+            "content": {"role": "model", "parts": [{"text": "Both specialists reported back successfully."}]},
+            "tool_calls": [],
+            "text": "Both specialists reported back successfully.",
+        }
+
+    sup = SupervisorBrain(
+        tool_step_fn=_sup_parallel_step,
+        specialist_fn=lambda role, instr, cid: {"message": f"{role} finished: {instr}"},
+    )
+    out = sup.answer_oversight_query("Check D:\\Media and recall my preferences simultaneously")
+    assert out["source"] == "supervisor_brain"
+    assert "Both specialists reported back" in out["message"]
+
+    status_json = client.get("/api/v1/router/agents/status").json()
+    assert len(status_json["traces"]) >= 3
+    assert any(t["kind"] == "thought" for t in status_json["traces"])
+    assert any(t["kind"] == "handoff" for t in status_json["traces"])
+    assert any(m["from_role"] == "supervisor" and m["to_role"] == "file_agent" for m in status_json["messages"])
+    assert any(m["from_role"] == "file_agent" and m["to_role"] == "supervisor" for m in status_json["messages"])
+    assert agent_orchestrator.get_traces(role="memory_agent")
+
+
 
 
 

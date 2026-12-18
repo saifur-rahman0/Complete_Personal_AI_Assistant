@@ -5,11 +5,21 @@
   "playfulness": 0.65,
   "proactive_enabled": true,
   "awareness_enabled": true,
-  "camera_awareness_enabled": false,
+  "camera_awareness_enabled": true,
   "min_checkin_gap_minutes": 12,
   "long_session_alert_hours": 3.0,
   "high_cpu_threshold": 85.0,
   "low_battery_threshold": 20,
-  "mood": "concerned",
-  "custom_persona": ""
+  "mood": "caring",
+  "custom_persona": "",
+  "bond_level": 0.475,
+  "interaction_count": 11,
+  "user_style_notes": "Uses casual Banglish; mirror natural Banglish warmly. Comfortable in natural Bangla + English code-switching. Prefers crisp, direct answers without filler. Asks why/how—explain reasoning transparently.",
+  "adapted_traits": [
+    "direct-concise",
+    "curious",
+    "bangla-natural",
+    "bangla-english-mix",
+    "casual-banglish"
+  ]
 }

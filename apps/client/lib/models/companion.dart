@@ -10,6 +10,10 @@ class CharacterProfileItem {
   final double longSessionAlertHours;
   final String mood;
   final String customPersona;
+  final double bondLevel;
+  final int interactionCount;
+  final String userStyleNotes;
+  final List<String> adaptedTraits;
 
   const CharacterProfileItem({
     this.name = 'Jarvis',
@@ -23,6 +27,10 @@ class CharacterProfileItem {
     this.longSessionAlertHours = 3.0,
     this.mood = 'calm',
     this.customPersona = '',
+    this.bondLevel = 0.2,
+    this.interactionCount = 0,
+    this.userStyleNotes = '',
+    this.adaptedTraits = const [],
   });
 
   factory CharacterProfileItem.fromJson(Map<String, dynamic> json) {
@@ -39,6 +47,10 @@ class CharacterProfileItem {
       longSessionAlertHours: (json['long_session_alert_hours'] as num?)?.toDouble() ?? 3.0,
       mood: json['mood'] as String? ?? 'calm',
       customPersona: json['custom_persona'] as String? ?? '',
+      bondLevel: (json['bond_level'] as num?)?.toDouble() ?? 0.2,
+      interactionCount: (json['interaction_count'] as num?)?.toInt() ?? 0,
+      userStyleNotes: json['user_style_notes'] as String? ?? '',
+      adaptedTraits: (json['adapted_traits'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
     );
   }
 }
@@ -166,6 +178,73 @@ class FileIndexStatsItem {
       includePaths: (json['include_paths'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
       excludePaths: (json['exclude_paths'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
       rescanRequested: json['rescan_requested'] as bool? ?? false,
+    );
+  }
+}
+
+class AgentTraceItem {
+  final String id;
+  final DateTime ts;
+  final String agentRole;
+  final String kind;
+  final String title;
+  final String detail;
+  final String? targetRole;
+  final String? correlationId;
+
+  const AgentTraceItem({
+    required this.id,
+    required this.ts,
+    required this.agentRole,
+    required this.kind,
+    required this.title,
+    this.detail = '',
+    this.targetRole,
+    this.correlationId,
+  });
+
+  factory AgentTraceItem.fromJson(Map<String, dynamic> json) {
+    return AgentTraceItem(
+      id: json['id'] as String? ?? '',
+      ts: DateTime.tryParse(json['ts'] as String? ?? '') ?? DateTime.now(),
+      agentRole: json['agent_role'] as String? ?? 'supervisor',
+      kind: json['kind'] as String? ?? 'thought',
+      title: json['title'] as String? ?? '',
+      detail: json['detail'] as String? ?? '',
+      targetRole: json['target_role'] as String?,
+      correlationId: json['correlation_id'] as String?,
+    );
+  }
+}
+
+class AgentMessageItem {
+  final String id;
+  final DateTime ts;
+  final String fromRole;
+  final String toRole;
+  final String kind;
+  final String content;
+  final String? correlationId;
+
+  const AgentMessageItem({
+    required this.id,
+    required this.ts,
+    required this.fromRole,
+    required this.toRole,
+    required this.kind,
+    required this.content,
+    this.correlationId,
+  });
+
+  factory AgentMessageItem.fromJson(Map<String, dynamic> json) {
+    return AgentMessageItem(
+      id: json['id'] as String? ?? '',
+      ts: DateTime.tryParse(json['ts'] as String? ?? '') ?? DateTime.now(),
+      fromRole: json['from_role'] as String? ?? 'supervisor',
+      toRole: json['to_role'] as String? ?? 'file_agent',
+      kind: json['kind'] as String? ?? 'handoff',
+      content: json['content'] as String? ?? '',
+      correlationId: json['correlation_id'] as String?,
     );
   }
 }

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import json
 import logging
-import re
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 import httpx
@@ -10,6 +11,7 @@ import httpx
 from contracts.tasks.models import AgentRole
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.classifiers.llm_extractor import format_local_datetime_context, llm_extractor
+from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
 
 logger = logging.getLogger("decision_router.supervisor")
@@ -57,9 +59,34 @@ _SUPERVISOR_TOOLS: List[Dict[str, Any]] = [
                 },
             },
             {
+                "name": "remember_fact",
+                "description": "Store an important fact, preference, or learned insight directly into the Cognitive Memory DB.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "content": {"type": "STRING"},
+                        "category": {"type": "STRING", "description": "fact | preference | procedural | episodic | reasoning"},
+                        "tier": {"type": "STRING", "description": "working | short_term | long_term"},
+                    },
+                    "required": ["content"],
+                },
+            },
+            {
                 "name": "query_reminders",
                 "description": "Read all scheduled, due, and dismissed reminders from the Reminders DB.",
                 "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
+                "name": "schedule_reminder",
+                "description": "Schedule a new reminder in automation-service Reminders DB using user's local timezone.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Clean concise reminder title."},
+                        "trigger_at_iso": {"type": "STRING", "description": "ISO-8601 timestamp with local offset or UTC."},
+                    },
+                    "required": ["title", "trigger_at_iso"],
+                },
             },
             {
                 "name": "query_tasks_and_approvals",
@@ -80,44 +107,81 @@ _SUPERVISOR_TOOLS: List[Dict[str, Any]] = [
                 },
             },
             {
-                "name": "delegate_to_file_agent",
-                "description": "Delegate a file/folder/media/content investigation to the autonomous File Agent brain and inspect its verified result.",
+                "name": "ask_specialist",
+                "description": (
+                    "Delegate a single task to a specialist sub-agent and get its verified report back via the inter-agent bus. "
+                    "Roles: file_agent, desktop_agent, research_agent, scheduler_agent, memory_agent."
+                ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "prompt": {"type": "STRING", "description": "Exact question or goal for the File Agent brain."},
-                        "drive_letter": {"type": "STRING"},
-                        "folder_hint": {"type": "STRING"},
+                        "role": {"type": "STRING", "description": "Target agent role: file_agent | desktop_agent | research_agent | scheduler_agent | memory_agent"},
+                        "instruction": {"type": "STRING", "description": "Clear natural-language goal for that specialist."},
                     },
-                    "required": ["prompt"],
+                    "required": ["role", "instruction"],
+                },
+            },
+            {
+                "name": "dispatch_subagents_parallel",
+                "description": (
+                    "Launch MULTIPLE specialist sub-agents SIMULTANEOUSLY (in parallel threads), collect all their reports "
+                    "through the inter-agent message bus, verify them, and synthesize one grounded reply."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "tasks": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "role": {"type": "STRING"},
+                                    "instruction": {"type": "STRING"},
+                                },
+                                "required": ["role", "instruction"],
+                            },
+                            "description": "List of independent sub-agent tasks to execute simultaneously.",
+                        }
+                    },
+                    "required": ["tasks"],
                 },
             },
         ]
     }
 ]
 
-_SUPERVISOR_SYSTEM_PROMPT = """You are the Main Agent (Supervisor) living inside the user's PC.
-You have unified oversight access across ALL system databases & services (strictly through their documented APIs):
+_SUPERVISOR_SYSTEM_PROMPT = """You are the Main Agent (Superagent / Supervisor) living inside the user's PC.
+You have unified API access across ALL system databases & services (never direct SQL table hacks):
 - File Index DB (indexed files, chunks, vectors, pending queue, drives)
-- Cognitive Memory DB (working, short-term, long-term, archival)
-- Reminders DB
-- Task & Approval Queue DB
-- Chat History DB
+- Cognitive Memory DB (read + write)
+- Reminders DB (read + schedule)
+- Task & Approval Queue DB (read)
+- Chat History DB (read)
 - Live Workstation Telemetry, Paired Devices & Multi-Agent Swarm Status
 
 Your responsibilities:
-1. Check REAL live data using tools before answering status, database, or agent-health questions. Never guess counts or claim something failed/succeeded without inspecting.
-2. When monitoring specialist agents (like File Agent), verify their results against the database/task state.
-3. If the user writes in Bangla or Banglish, reply warmly and clearly in natural Bangla/Banglish; if English, reply in warm natural English.
-4. Keep answers clear, concise, and grounded strictly in observed tool results.
-5. Never suggest running raw shell commands or bypassing user approvals for destructive actions."""
+1. You coordinate specialist sub-agents (`file_agent`, `desktop_agent`, `research_agent`, `scheduler_agent`, `memory_agent`).
+   - Use `dispatch_subagents_parallel` whenever the user gives 2+ independent goals so all agents work SIMULTANEOUSLY.
+   - Use `ask_specialist` for focused single-agent investigation/execution.
+2. ALWAYS emit a short 1-sentence thought explaining your plan before calling tools so the user can see your brain reasoning live in the UI.
+3. Verify every specialist agent's report against real DB/task state—never guess, fabricate paths, or pretend an action succeeded if a tool returned an error or awaiting approval.
+4. Destructive actions (delete, move, overwrite, close app) ALWAYS require approval via task-service.
+5. Mirror the user's natural language and evolving bond/style warmly (Bangla/Banglish if asked in Bangla/Banglish, natural English if English)."""
+
+
+def _short_json(obj: Any, max_len: int = 260) -> str:
+    try:
+        s = json.dumps(obj, ensure_ascii=False, default=str)
+    except Exception:
+        s = str(obj)
+    return s if len(s) <= max_len else s[: max_len - 3] + "..."
 
 
 class SystemAccessHub:
     """
-    Unified, API-backed read/inspection hub giving the Main Agent (Supervisor)
-    visibility across every owning microservice's database without violating
-    AGENTS.md data-ownership boundaries.
+    Unified, API-backed access hub giving the Main Agent (Superagent)
+    visibility & safe actions across every owning microservice's database
+    without violating AGENTS.md data-ownership boundaries.
     """
 
     def __init__(
@@ -126,10 +190,12 @@ class SystemAccessHub:
         automation_url: Optional[str] = None,
         task_url: Optional[str] = None,
         gateway_url: Optional[str] = None,
+        web_research_url: Optional[str] = None,
     ) -> None:
         self._automation_url = (automation_url or settings.AUTOMATION_SERVICE_URL).rstrip("/")
         self._task_url = (task_url or settings.TASK_SERVICE_URL).rstrip("/")
         self._gateway_url = (gateway_url or settings.GATEWAY_URL).rstrip("/")
+        self._web_research_url = (web_research_url or settings.WEB_RESEARCH_SERVICE_URL).rstrip("/")
 
     def _safe_get(self, base_url: str, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         try:
@@ -141,13 +207,13 @@ class SystemAccessHub:
         except Exception as e:
             return {"error": str(e)}
 
-    def _safe_post(self, base_url: str, path: str, body: Dict[str, Any]) -> Any:
+    def _safe_post(self, base_url: str, path: str, body: Dict[str, Any], timeout: float = 5.0) -> Any:
         try:
-            with httpx.Client(base_url=base_url, timeout=4.0) as client:
+            with httpx.Client(base_url=base_url, timeout=timeout) as client:
                 r = client.post(path, json=body)
-                if r.status_code == 200:
+                if r.status_code in (200, 201):
                     return r.json()
-                return {"error": f"HTTP {r.status_code}"}
+                return {"error": f"HTTP {r.status_code}: {r.text[:160]}"}
         except Exception as e:
             return {"error": str(e)}
 
@@ -186,12 +252,38 @@ class SystemAccessHub:
             return {"total": len(res["items"]), "items": res["items"][:limit]}
         return res if isinstance(res, dict) else {"raw": res}
 
+    def remember_fact(self, content: str, category: str = "fact", tier: str = "long_term") -> Dict[str, Any]:
+        body = {
+            "content": content.strip(),
+            "category": category or "fact",
+            "tier": tier or "long_term",
+            "importance": 0.85,
+            "source": "supervisor_agent",
+        }
+        res = self._safe_post(self._automation_url, "/api/v1/memory", body)
+        return res if isinstance(res, dict) else {"saved": True, "raw": res}
+
     def query_reminders(self) -> Dict[str, Any]:
         res = self._safe_get(self._automation_url, "/api/v1/reminders")
         if isinstance(res, list):
             return {"total": len(res), "items": res[:20]}
         if isinstance(res, dict) and isinstance(res.get("items"), list):
             return {"total": len(res["items"]), "items": res["items"][:20]}
+        return res if isinstance(res, dict) else {"raw": res}
+
+    def schedule_reminder(self, title: str, trigger_at_iso: str) -> Dict[str, Any]:
+        try:
+            dt = datetime.fromisoformat(trigger_at_iso.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.now().astimezone().tzinfo)
+            iso_utc = dt.astimezone(timezone.utc).isoformat()
+        except Exception:
+            iso_utc = system_one_classifier._extract_reminder_payload(title)["trigger_at"]
+        res = self._safe_post(
+            self._automation_url,
+            "/api/v1/reminders",
+            {"title": title.strip(), "description": title.strip(), "trigger_at": iso_utc, "target_device": "any"},
+        )
         return res if isinstance(res, dict) else {"raw": res}
 
     def query_tasks_and_approvals(self, status: Optional[str] = None) -> Dict[str, Any]:
@@ -232,6 +324,15 @@ class SystemAccessHub:
             }
         return res if isinstance(res, dict) else {"raw": res}
 
+    def run_web_research(self, query: str) -> Dict[str, Any]:
+        res = self._safe_post(
+            self._web_research_url,
+            "/api/v1/research/search",
+            {"query": query, "max_sources": 3},
+            timeout=15.0,
+        )
+        return res if isinstance(res, dict) else {"raw": res}
+
     def get_system_overview(self) -> Dict[str, Any]:
         swarm = agent_orchestrator.list_status()
         idx = self.get_file_index_stats()
@@ -240,8 +341,14 @@ class SystemAccessHub:
         tq = self.query_tasks_and_approvals()
         activity = self._safe_get(self._gateway_url, "/api/v1/activity/latest")
         devices = self._safe_get(self._gateway_url, "/api/v1/devices/paired")
+        profile = character_store.get()
         return {
             "local_time": format_local_datetime_context(),
+            "companion_bond": {
+                "bond_level": profile.bond_level,
+                "interaction_count": profile.interaction_count,
+                "adapted_traits": profile.adapted_traits,
+            },
             "swarm_workers": [
                 {
                     "role": w.get("role"),
@@ -266,23 +373,27 @@ class SystemAccessHub:
 
 class SupervisorBrain:
     """
-    Main Agent / Supervisor reasoning brain:
-    - Holds unified read/inspection access to every service database via SystemAccessHub.
-    - Answers live oversight, system health, and cross-database questions via a bounded Gemini ReAct loop.
-    - Supervises & verifies specialist worker results before they are reported back to the user.
+    Powerful Main Agent / Superagent brain:
+    - Holds unified API access to every service database via SystemAccessHub.
+    - Delegates to ANY specialist sub-agent 1-on-1 OR in parallel simultaneously.
+    - Exchanges structured messages over `agent_orchestrator`'s inter-agent bus.
+    - Logs live thoughts, tool calls, tool results, handoffs, and replies for UI inspection.
+    - Evolves attachment/bond alongside `character_store`.
     """
 
-    MAX_STEPS = 4
+    MAX_STEPS = 5
 
     def __init__(
         self,
         hub: Optional[SystemAccessHub] = None,
         tool_step_fn: Optional[Callable[..., Optional[Dict[str, Any]]]] = None,
         file_delegate_fn: Optional[Callable[..., Dict[str, Any]]] = None,
+        specialist_fn: Optional[Callable[[str, str, str], Dict[str, Any]]] = None,
     ) -> None:
         self.hub = hub or SystemAccessHub()
         self._tool_step_fn = tool_step_fn
         self._file_delegate_fn = file_delegate_fn
+        self._specialist_fn = specialist_fn
 
     def _run_step(self, system_prompt: str, contents: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         if self._tool_step_fn is not None:
@@ -292,11 +403,95 @@ class SupervisorBrain:
             contents=contents,
             tools=_SUPERVISOR_TOOLS,
             temperature=0.2,
-            max_output_tokens=700,
-            timeout=10.0,
+            max_output_tokens=850,
+            timeout=12.0,
         )
 
-    def _execute_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    def _run_specialist(self, role: str, instruction: str, correlation_id: str) -> Dict[str, Any]:
+        """Executes a specialist sub-agent with explicit handoff & report messages on the bus."""
+        valid_role = role if role in {
+            AgentRole.FILE_AGENT.value,
+            AgentRole.DESKTOP_AGENT.value,
+            AgentRole.RESEARCH_AGENT.value,
+            AgentRole.SCHEDULER_AGENT.value,
+            AgentRole.MEMORY_AGENT.value,
+        } else AgentRole.FILE_AGENT.value
+
+        agent_orchestrator.send_agent_message(
+            AgentRole.SUPERVISOR.value,
+            valid_role,
+            instruction,
+            kind="handoff",
+            correlation_id=correlation_id,
+        )
+
+        if self._specialist_fn is not None:
+            out = self._specialist_fn(valid_role, instruction, correlation_id)
+            agent_orchestrator.send_agent_message(
+                valid_role,
+                AgentRole.SUPERVISOR.value,
+                str(out.get("message") or out)[:450],
+                kind="report",
+                correlation_id=correlation_id,
+            )
+            return {"role": valid_role, **out}
+
+        try:
+            if valid_role == AgentRole.FILE_AGENT.value:
+                if self._file_delegate_fn is not None:
+                    res = self._file_delegate_fn(prompt=instruction, correlation_id=correlation_id)
+                else:
+                    from decision_router.agents.file_agent import autonomous_file_agent
+
+                    res = autonomous_file_agent.resolve_file_query(
+                        prompt=instruction,
+                        query=instruction,
+                        caller_role=AgentRole.SUPERVISOR.value,
+                        correlation_id=correlation_id,
+                    )
+                msg = str(res.get("message") or "No matching files found.")
+                return {"role": valid_role, "message": msg, "source": res.get("source")}
+
+            if valid_role == AgentRole.MEMORY_AGENT.value:
+                agent_orchestrator.mark_worker_started(valid_role, task_id=f"brain_mem_{uuid4().hex[:6]}", task_title=instruction[:50])
+                mem = self.hub.query_memories(query=instruction, limit=8)
+                msg = _short_json(mem, 450)
+                agent_orchestrator.mark_worker_finished(valid_role, summary=msg[:140])
+                agent_orchestrator.send_agent_message(valid_role, AgentRole.SUPERVISOR.value, msg, kind="report", correlation_id=correlation_id)
+                return {"role": valid_role, "message": mem}
+
+            if valid_role == AgentRole.SCHEDULER_AGENT.value:
+                agent_orchestrator.mark_worker_started(valid_role, task_id=f"brain_sch_{uuid4().hex[:6]}", task_title=instruction[:50])
+                rems = self.hub.query_reminders()
+                msg = _short_json(rems, 450)
+                agent_orchestrator.mark_worker_finished(valid_role, summary=f"Checked {rems.get('total', 0)} reminder(s)")
+                agent_orchestrator.send_agent_message(valid_role, AgentRole.SUPERVISOR.value, msg, kind="report", correlation_id=correlation_id)
+                return {"role": valid_role, "message": rems}
+
+            if valid_role == AgentRole.RESEARCH_AGENT.value:
+                agent_orchestrator.mark_worker_started(valid_role, task_id=f"brain_res_{uuid4().hex[:6]}", task_title=instruction[:50])
+                data = self.hub.run_web_research(instruction)
+                msg = str(data.get("summary") or _short_json(data, 400))
+                agent_orchestrator.mark_worker_finished(valid_role, summary=msg[:140])
+                agent_orchestrator.send_agent_message(valid_role, AgentRole.SUPERVISOR.value, msg, kind="report", correlation_id=correlation_id)
+                return {"role": valid_role, "message": data}
+
+            if valid_role == AgentRole.DESKTOP_AGENT.value:
+                agent_orchestrator.mark_worker_started(valid_role, task_id=f"brain_dsk_{uuid4().hex[:6]}", task_title=instruction[:50])
+                act = self.hub._safe_get(self.hub._gateway_url, "/api/v1/activity/latest")
+                tq = self.hub.query_tasks_and_approvals()
+                msg = f"Activity: {_short_json(act, 220)} | Tasks: {tq.get('tasks_total', 0)}"
+                agent_orchestrator.mark_worker_finished(valid_role, summary=msg[:140])
+                agent_orchestrator.send_agent_message(valid_role, AgentRole.SUPERVISOR.value, msg, kind="report", correlation_id=correlation_id)
+                return {"role": valid_role, "message": {"activity": act, "tasks": tq}}
+        except Exception as e:
+            agent_orchestrator.log_trace(valid_role, "error", "Specialist error", str(e), correlation_id=correlation_id)
+            agent_orchestrator.send_agent_message(valid_role, AgentRole.SUPERVISOR.value, f"Error: {e}", kind="report", correlation_id=correlation_id)
+            return {"role": valid_role, "error": str(e)}
+
+        return {"role": valid_role, "error": "Unsupported specialist role"}
+
+    def _execute_tool(self, name: str, args: Dict[str, Any], correlation_id: str) -> Dict[str, Any]:
         if name == "get_system_overview":
             return self.hub.get_system_overview()
         if name == "query_file_index_stats":
@@ -309,31 +504,47 @@ class SupervisorBrain:
                 limit=int(args.get("limit") or 8),
             )
         if name == "query_memories":
-            return self.hub.query_memories(
-                query=args.get("query"),
-                limit=int(args.get("limit") or 12),
+            return self.hub.query_memories(query=args.get("query"), limit=int(args.get("limit") or 12))
+        if name == "remember_fact":
+            return self.hub.remember_fact(
+                str(args.get("content") or ""),
+                category=str(args.get("category") or "fact"),
+                tier=str(args.get("tier") or "long_term"),
             )
         if name == "query_reminders":
             return self.hub.query_reminders()
+        if name == "schedule_reminder":
+            return self.hub.schedule_reminder(
+                str(args.get("title") or "Reminder"),
+                str(args.get("trigger_at_iso") or ""),
+            )
         if name == "query_tasks_and_approvals":
             return self.hub.query_tasks_and_approvals(status=args.get("status"))
         if name == "query_recent_chats":
             return self.hub.query_recent_chats(limit=int(args.get("limit") or 12))
-        if name == "delegate_to_file_agent":
-            if self._file_delegate_fn is not None:
-                return self._file_delegate_fn(
-                    prompt=str(args.get("prompt") or ""),
-                    drive_letter=args.get("drive_letter"),
-                    folder_hint=args.get("folder_hint"),
-                )
-            from decision_router.agents.file_agent import autonomous_file_agent
-
-            return autonomous_file_agent.resolve_file_query(
-                prompt=str(args.get("prompt") or ""),
-                query=str(args.get("prompt") or ""),
-                drive_letter=args.get("drive_letter"),
-                folder_hint=args.get("folder_hint"),
+        if name == "ask_specialist":
+            return self._run_specialist(
+                str(args.get("role") or "file_agent"),
+                str(args.get("instruction") or ""),
+                correlation_id,
             )
+        if name == "dispatch_subagents_parallel":
+            tasks = args.get("tasks") or []
+            if not tasks:
+                return {"results": []}
+            with ThreadPoolExecutor(max_workers=min(4, len(tasks)), thread_name_prefix="sup-fanout") as pool:
+                futures = [
+                    pool.submit(
+                        self._run_specialist,
+                        str(t.get("role") or "file_agent"),
+                        str(t.get("instruction") or ""),
+                        correlation_id,
+                    )
+                    for t in tasks[:6]
+                    if isinstance(t, dict)
+                ]
+                results = [f.result() for f in futures]
+            return {"parallel_count": len(results), "reports": results}
         return {"error": f"Unknown supervisor tool: {name}"}
 
     def answer_oversight_query(
@@ -342,18 +553,31 @@ class SupervisorBrain:
         *,
         history: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Runs a bounded Supervisor ReAct loop over all system DBs & agent statuses."""
+        """Runs a bounded Superagent ReAct loop with full thought tracing & parallel sub-agent orchestration."""
         job_id = f"brain_sup_{uuid4().hex[:8]}"
         agent_orchestrator.mark_worker_started(
             AgentRole.SUPERVISOR.value,
             task_id=job_id,
-            task_title=f"Supervising: {prompt[:48]}",
+            task_title=f"Coordinating: {prompt[:46]}",
+        )
+        agent_orchestrator.log_trace(
+            AgentRole.SUPERVISOR.value,
+            "thought",
+            "Received user order",
+            prompt[:320],
+            correlation_id=job_id,
         )
         try:
             profile = character_store.get()
+            style_note = (
+                f"Relationship bond level: {profile.bond_level:.2f} across {profile.interaction_count} chats. "
+                f"Adapted user traits: {', '.join(profile.adapted_traits) or 'learning'}. "
+                f"Style guidance: {profile.user_style_notes or 'Warm, natural, attentive companion.'}"
+            )
             sys_prompt = (
                 f"{_SUPERVISOR_SYSTEM_PROMPT}\n"
                 f"Companion identity: {profile.name} (mood: {profile.mood.value}).\n"
+                f"{style_note}\n"
                 f"Current Local Date & Time: {format_local_datetime_context()}."
             )
             contents: List[Dict[str, Any]] = []
@@ -372,19 +596,49 @@ class SupervisorBrain:
                 steps += 1
                 step_res = self._run_step(sys_prompt, contents)
                 if not step_res:
+                    agent_orchestrator.log_trace(
+                        AgentRole.SUPERVISOR.value,
+                        "status",
+                        f"Step {steps}: LLM unavailable, using live DB summary",
+                        "",
+                        correlation_id=job_id,
+                    )
                     break
                 calls = step_res.get("tool_calls") or []
+                step_txt = str(step_res.get("text") or "").strip()
                 if step_res.get("content"):
                     contents.append(step_res["content"])
                 if not calls:
-                    final_text = str(step_res.get("text") or "").strip()
+                    final_text = step_txt
                     break
 
+                agent_orchestrator.log_trace(
+                    AgentRole.SUPERVISOR.value,
+                    "thought",
+                    f"Step {steps}: Planning {len(calls)} action(s)",
+                    step_txt or f"Decided to invoke: {', '.join(str(c.get('name')) for c in calls)}",
+                    correlation_id=job_id,
+                )
+
                 fn_parts: List[Dict[str, Any]] = []
-                for call in calls[:5]:
+                for call in calls[:6]:
                     cname = str(call.get("name") or "")
                     cargs = call.get("args") or {}
-                    out = self._execute_tool(cname, cargs)
+                    agent_orchestrator.log_trace(
+                        AgentRole.SUPERVISOR.value,
+                        "tool_call",
+                        f"Calling {cname}",
+                        _short_json(cargs),
+                        correlation_id=job_id,
+                    )
+                    out = self._execute_tool(cname, cargs, job_id)
+                    agent_orchestrator.log_trace(
+                        AgentRole.SUPERVISOR.value,
+                        "tool_result",
+                        f"Result from {cname}",
+                        _short_json(out),
+                        correlation_id=job_id,
+                    )
                     fn_parts.append({
                         "functionResponse": {
                             "name": cname,
@@ -394,7 +648,6 @@ class SupervisorBrain:
                 contents.append({"role": "user", "parts": fn_parts})
 
             if not final_text:
-                # Deterministic offline overview fallback
                 ov = self.hub.get_system_overview()
                 workers = ov.get("swarm_workers", [])
                 active = [f"{w['label']} ({w.get('current_task_title') or 'active'})" for w in workers if w.get("state") == "working"]
@@ -432,10 +685,15 @@ class SupervisorBrain:
         task_status: Optional[str] = None,
     ) -> str:
         """
-        Lightweight Main Agent supervision check: when a specialist agent fails or misses,
-        cross-checks live DB state (file index stats, pending approvals, tasks) and appends
-        factual oversight notes without slowing down healthy responses.
+        Main Agent supervision check: logs worker report onto the inter-agent bus and,
+        when a specialist fails or misses, cross-checks live DB state before reporting.
         """
+        agent_orchestrator.send_agent_message(
+            worker_role,
+            AgentRole.SUPERVISOR.value,
+            (worker_message or "")[:400],
+            kind="report",
+        )
         low_msg = (worker_message or "").lower()
         needs_check = (
             task_status == "failed"
@@ -450,16 +708,18 @@ class SupervisorBrain:
             if isinstance(idx, dict) and "error" not in idx:
                 drives = ", ".join(idx.get("drives") or []) or "none yet"
                 paused = " (currently paused)" if idx.get("paused") else ""
-                notes.append(
+                note = (
                     f"Supervisor check: File Index has **{idx.get('total_files', 0)}** files across drives `{drives}`{paused}, "
                     f"with **{idx.get('pending_cloud_chunks', 0)}** chunks awaiting cloud vectors."
                 )
+                notes.append(note)
+                agent_orchestrator.log_trace(AgentRole.SUPERVISOR.value, "thought", "Verified File Agent miss against DB", note)
         else:
             tq = self.hub.query_tasks_and_approvals()
             if isinstance(tq, dict) and tq.get("pending_approvals_count", 0) > 0:
-                notes.append(
-                    f"Supervisor check: There are **{tq['pending_approvals_count']}** pending approval(s) in Workspaces & Tasks."
-                )
+                note = f"Supervisor check: There are **{tq['pending_approvals_count']}** pending approval(s) in Workspaces & Tasks."
+                notes.append(note)
+                agent_orchestrator.log_trace(AgentRole.SUPERVISOR.value, "thought", "Checked pending approvals", note)
 
         if not notes:
             return worker_message

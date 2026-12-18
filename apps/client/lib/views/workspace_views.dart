@@ -13,6 +13,8 @@ class WorkspacesTasksView extends StatefulWidget {
   final List<ApprovalItem> pendingApprovals;
   final List<ReminderItem> reminders;
   final List<AgentWorkerItem> agentWorkers;
+  final List<AgentTraceItem> agentTraces;
+  final List<AgentMessageItem> agentMessages;
   final DeviceActivityItem? deviceActivity;
   final bool isResolvingApproval;
   final Function(ApprovalItem, bool) onResolveApproval;
@@ -29,6 +31,8 @@ class WorkspacesTasksView extends StatefulWidget {
     required this.pendingApprovals,
     required this.reminders,
     this.agentWorkers = const [],
+    this.agentTraces = const [],
+    this.agentMessages = const [],
     this.deviceActivity,
     required this.isResolvingApproval,
     required this.onResolveApproval,
@@ -46,6 +50,101 @@ class WorkspacesTasksView extends StatefulWidget {
 
 class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
   String _statusFilter = 'all';
+  String _traceRoleFilter = 'all';
+  String _traceKindFilter = 'all';
+
+  void _openAgentBrainDialog(AgentWorkerItem worker) {
+    final roleTraces = widget.agentTraces
+        .where((t) => t.agentRole == worker.role || t.targetRole == worker.role)
+        .toList();
+    final roleMessages = widget.agentMessages
+        .where((m) => m.fromRole == worker.role || m.toRole == worker.role)
+        .toList();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141826),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(
+              Icons.psychology_rounded,
+              color: worker.isWorking ? const Color(0xFF22D3EE) : const Color(0xFFC084FC),
+              size: 22,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${worker.label} — Brain',
+                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 620,
+          height: 420,
+          child: ListView(
+            children: [
+              Text(
+                worker.isWorking
+                    ? 'RUNNING: ${worker.currentTaskTitle ?? "Active task"}'
+                    : 'IDLE • Queue: ${worker.queuedCount} • Done: ${worker.completedCount}',
+                style: TextStyle(
+                  color: worker.isWorking ? const Color(0xFF22D3EE) : Colors.grey.shade400,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if ((worker.lastSummary ?? '').trim().isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Last: ${worker.lastSummary}',
+                  style: TextStyle(color: Colors.grey.shade300, fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: 14),
+              const Text(
+                'THOUGHT & TOOL TIMELINE',
+                style: TextStyle(color: Color(0xFFC084FC), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
+              ),
+              const SizedBox(height: 6),
+              if (roleTraces.isEmpty)
+                Text('No thoughts logged yet for this agent.', style: TextStyle(color: Colors.grey.shade500, fontSize: 12))
+              else
+                ...roleTraces.take(40).map((t) => _TraceTimelineRow(trace: t)),
+              if (roleMessages.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'INTER-AGENT MESSAGES',
+                  style: TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
+                ),
+                const SizedBox(height: 6),
+                ...roleMessages.take(20).map(
+                      (m) => Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A1F30),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.25)),
+                        ),
+                        child: Text(
+                          '${m.fromRole} → ${m.toRole} (${m.kind}): ${m.content}',
+                          style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                        ),
+                      ),
+                    ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -196,62 +295,69 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
               final activeColor = w.isWorking
                   ? const Color(0xFF22D3EE)
                   : (w.isWaitingApproval ? Colors.amberAccent : const Color(0xFF34D399));
-              return Container(
-                width: 220,
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1A1F30),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: w.isWorking
-                        ? const Color(0xFF22D3EE).withValues(alpha: 0.65)
-                        : Colors.white.withValues(alpha: 0.08),
+              return InkWell(
+                onTap: () => _openAgentBrainDialog(w),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: 220,
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1A1F30),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: w.isWorking
+                          ? const Color(0xFF22D3EE).withValues(alpha: 0.65)
+                          : Colors.white.withValues(alpha: 0.08),
+                    ),
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(shape: BoxShape.circle, color: activeColor),
-                        ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: Text(
-                            w.label,
-                            style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: activeColor),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      w.isWorking
-                          ? 'Running: ${w.currentTaskTitle ?? 'Active task'}'
-                          : 'Queue: ${w.queuedCount} • Done: ${w.completedCount}',
-                      style: TextStyle(color: w.isWorking ? const Color(0xFF22D3EE) : Colors.grey.shade400, fontSize: 11),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if ((w.lastSummary ?? '').trim().isNotEmpty) ...[
-                      const SizedBox(height: 3),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              w.label,
+                              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Icon(Icons.psychology_outlined, size: 14, color: Colors.grey.shade500),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
                       Text(
-                        w.lastSummary!,
-                        style: TextStyle(color: Colors.grey.shade500, fontSize: 10),
+                        w.isWorking
+                            ? 'Running: ${w.currentTaskTitle ?? 'Active task'}'
+                            : 'Queue: ${w.queuedCount} • Done: ${w.completedCount}',
+                        style: TextStyle(color: w.isWorking ? const Color(0xFF22D3EE) : Colors.grey.shade400, fontSize: 11),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
+                      if ((w.lastSummary ?? '').trim().isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          w.lastSummary!,
+                          style: TextStyle(color: Colors.grey.shade500, fontSize: 10),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               );
             }).toList(),
           ),
+          const SizedBox(height: 16),
+          _buildLiveBrainStreamPanel(),
           const SizedBox(height: 18),
         ],
 
@@ -296,6 +402,175 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                 onCancel: widget.onCancelTask != null ? () => widget.onCancelTask!(t) : null,
               )),
       ],
+    );
+  }
+
+  Widget _buildLiveBrainStreamPanel() {
+    final traces = widget.agentTraces.where((t) {
+      if (_traceRoleFilter != 'all' && t.agentRole != _traceRoleFilter && t.targetRole != _traceRoleFilter) {
+        return false;
+      }
+      if (_traceKindFilter == 'thoughts') return t.kind == 'thought';
+      if (_traceKindFilter == 'tools') return t.kind == 'tool_call' || t.kind == 'tool_result';
+      if (_traceKindFilter == 'talk') return t.kind == 'handoff' || t.kind == 'reply';
+      return true;
+    }).take(25).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF141826),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.psychology_rounded, size: 17, color: Color(0xFFC084FC)),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'LIVE AGENT BRAIN & INTER-AGENT STREAM',
+                  style: TextStyle(color: Color(0xFFC084FC), fontSize: 11.5, fontWeight: FontWeight.bold, letterSpacing: 1.0),
+                ),
+              ),
+              Text(
+                '${widget.agentMessages.length} msgs • ${widget.agentTraces.length} thoughts',
+                style: TextStyle(color: Colors.grey.shade500, fontSize: 10.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final pair in const [
+                  ('all', 'All'),
+                  ('thoughts', 'Thoughts'),
+                  ('tools', 'Tools'),
+                  ('talk', 'Agent Talk'),
+                ]) ...[
+                  ChoiceChip(
+                    label: Text(pair.$2, style: const TextStyle(fontSize: 10.5)),
+                    selected: _traceKindFilter == pair.$1,
+                    selectedColor: const Color(0xFF8B5CF6).withValues(alpha: 0.35),
+                    backgroundColor: const Color(0xFF1A1F30),
+                    labelStyle: TextStyle(color: _traceKindFilter == pair.$1 ? Colors.white : Colors.grey.shade400),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _traceKindFilter = pair.$1),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                const SizedBox(width: 6),
+                for (final pair in const [
+                  ('all', 'All Agents'),
+                  ('supervisor', 'Supervisor'),
+                  ('file_agent', 'File Agent'),
+                  ('desktop_agent', 'Desktop'),
+                  ('research_agent', 'Research'),
+                  ('scheduler_agent', 'Scheduler'),
+                  ('memory_agent', 'Memory'),
+                ]) ...[
+                  ChoiceChip(
+                    label: Text(pair.$2, style: const TextStyle(fontSize: 10.5)),
+                    selected: _traceRoleFilter == pair.$1,
+                    selectedColor: const Color(0xFF0891B2).withValues(alpha: 0.35),
+                    backgroundColor: const Color(0xFF1A1F30),
+                    labelStyle: TextStyle(color: _traceRoleFilter == pair.$1 ? Colors.white : Colors.grey.shade400),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => setState(() => _traceRoleFilter = pair.$1),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (traces.isEmpty)
+            Text(
+              'No live agent thoughts recorded yet. Tap any agent card above to inspect its brain.',
+              style: TextStyle(color: Colors.grey.shade500, fontSize: 11.5),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: traces.length,
+                itemBuilder: (ctx, i) => _TraceTimelineRow(trace: traces[i]),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TraceTimelineRow extends StatelessWidget {
+  final AgentTraceItem trace;
+
+  const _TraceTimelineRow({required this.trace});
+
+  @override
+  Widget build(BuildContext context) {
+    final (badge, color) = switch (trace.kind) {
+      'thought' => ('THINK', const Color(0xFFC084FC)),
+      'tool_call' => ('TOOL', const Color(0xFF22D3EE)),
+      'tool_result' => ('RESULT', Colors.tealAccent),
+      'handoff' => ('TALK →', Colors.amberAccent),
+      'reply' => ('REPLY', const Color(0xFF34D399)),
+      'error' => ('ERROR', Colors.redAccent),
+      _ => ('STATUS', Colors.lightBlueAccent),
+    };
+    final local = trace.ts.toLocal();
+    final timeStr =
+        '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}:${local.second.toString().padLeft(2, '0')}';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1F30),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.22)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(badge, style: TextStyle(color: color, fontSize: 9.5, fontWeight: FontWeight.bold)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '[${trace.agentRole}] ${trace.title}',
+                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                ),
+                if (trace.detail.trim().isNotEmpty)
+                  Text(
+                    trace.detail,
+                    style: TextStyle(color: Colors.grey.shade400, fontSize: 10.5),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(timeStr, style: TextStyle(color: Colors.grey.shade600, fontSize: 10)),
+        ],
+      ),
     );
   }
 }
@@ -1468,6 +1743,22 @@ class _SettingsViewState extends State<SettingsView> {
                   subtitle: Text('Disabled by default; all OS power/close actions always require your approval', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
                   value: widget.characterProfile!.cameraAwarenessEnabled,
                   onChanged: (v) => widget.onUpdateCharacter!({'camera_awareness_enabled': v}),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF121624),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.3)),
+                  ),
+                  child: Text(
+                    'Companion Bond: ${(widget.characterProfile!.bondLevel * 100).round()}% • '
+                    '${widget.characterProfile!.interactionCount} chats'
+                    '${widget.characterProfile!.adaptedTraits.isNotEmpty ? " • Mirroring: ${widget.characterProfile!.adaptedTraits.join(', ')}" : ""}',
+                    style: const TextStyle(color: Color(0xFFC084FC), fontSize: 11.5),
+                  ),
                 ),
               ],
             ),

@@ -501,6 +501,83 @@ void main() {
     expect(find.text('D:\\Media'), findsOneWidget);
     expect(find.text('D:\\Backups'), findsOneWidget);
   });
+
+  testWidgets('WorkspacesTasksView renders live agent thoughts, inter-agent stream, and brain dialog', (WidgetTester tester) async {
+    final now = DateTime.now();
+    final workers = [
+      AgentWorkerItem.fromJson({
+        'role': 'supervisor',
+        'label': 'Supervisor (Decision 2)',
+        'state': 'working',
+        'current_task_title': 'Coordinating',
+        'last_summary': 'Checking D drive and memory',
+      }),
+      AgentWorkerItem.fromJson({
+        'role': 'file_agent',
+        'label': 'File & Workspace Agent',
+        'state': 'idle',
+        'completed_count': 2,
+      }),
+    ];
+    final traces = [
+      AgentTraceItem.fromJson({
+        'id': 'tr1',
+        'ts': now.toIso8601String(),
+        'agent_role': 'supervisor',
+        'kind': 'thought',
+        'title': 'Step 1: Planning parallel call',
+        'detail': 'Running File Agent and Memory Agent together',
+      }),
+      AgentTraceItem.fromJson({
+        'id': 'tr2',
+        'ts': now.toIso8601String(),
+        'agent_role': 'supervisor',
+        'target_role': 'file_agent',
+        'kind': 'handoff',
+        'title': 'Supervisor → File Agent (handoff)',
+        'detail': 'Search D:\\Media',
+      }),
+    ];
+    final messages = [
+      AgentMessageItem.fromJson({
+        'id': 'am1',
+        'ts': now.toIso8601String(),
+        'from_role': 'supervisor',
+        'to_role': 'file_agent',
+        'kind': 'handoff',
+        'content': 'Search D:\\Media',
+      }),
+    ];
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: WorkspacesTasksView(
+          tasks: const [],
+          pendingApprovals: const [],
+          reminders: const [],
+          agentWorkers: workers,
+          agentTraces: traces,
+          agentMessages: messages,
+          isResolvingApproval: false,
+          onResolveApproval: (_, _) {},
+          onDismissReminder: (_) {},
+          onOpenNewReminder: _noop,
+          onDispatchCommand: (_) {},
+        ),
+      ),
+    ));
+
+    expect(find.text('LIVE AGENT BRAIN & INTER-AGENT STREAM'), findsOneWidget);
+    expect(find.text('THINK'), findsOneWidget);
+    expect(find.text('TALK →'), findsOneWidget);
+    expect(find.text('1 msgs • 2 thoughts'), findsOneWidget);
+
+    await tester.tap(find.text('Supervisor (Decision 2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Supervisor (Decision 2) — Brain'), findsOneWidget);
+    expect(find.text('THOUGHT & TOOL TIMELINE'), findsOneWidget);
+    expect(find.text('INTER-AGENT MESSAGES'), findsOneWidget);
+  });
 }
 
 Future<void> _noop() async {}

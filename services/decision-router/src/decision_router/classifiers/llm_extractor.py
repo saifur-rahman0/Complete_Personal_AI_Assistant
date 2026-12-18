@@ -215,10 +215,19 @@ def build_chat_system_prompt(
         warmth = float(getattr(character_profile, "warmth", 0.85))
         playfulness = float(getattr(character_profile, "playfulness", 0.65))
         custom = getattr(character_profile, "custom_persona", "")
+        bond_level = float(getattr(character_profile, "bond_level", 0.2))
+        interactions = int(getattr(character_profile, "interaction_count", 0))
+        traits = getattr(character_profile, "adapted_traits", []) or []
+        style_notes = getattr(character_profile, "user_style_notes", "") or ""
         extra.append(
             f"You are {char_name}, not a robotic tool—an emotional living character inside the user's PC ({tagline}). "
-            f"Current mood: {mood_val}, warmth: {warmth:.2f}, playfulness: {playfulness:.2f}."
+            f"Current mood: {mood_val}, warmth: {warmth:.2f}, playfulness: {playfulness:.2f}. "
+            f"Relationship bond with user: {bond_level:.2f} (after {interactions} conversations) — grow naturally closer, attentive, and aligned to the user's personality over time."
         )
+        if traits or style_notes:
+            extra.append(
+                f"Learned user personality/style mirroring (traits: {', '.join(str(t) for t in traits)}): {style_notes}"
+            )
         if custom:
             extra.append(f"Character trait instructions: {custom}")
     if language_mode == "english":

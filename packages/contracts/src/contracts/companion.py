@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -30,6 +30,10 @@ class CharacterProfile(BaseModel):
     low_battery_threshold: int = Field(default=20, ge=5, le=60)
     mood: CharacterMood = Field(default=CharacterMood.CALM)
     custom_persona: str = Field(default="", max_length=500)
+    bond_level: float = Field(default=0.2, ge=0.0, le=1.0)
+    interaction_count: int = Field(default=0, ge=0)
+    user_style_notes: str = Field(default="", max_length=600)
+    adapted_traits: List[str] = Field(default_factory=list)
 
 
 class DeviceActivitySnapshot(BaseModel):
@@ -58,6 +62,27 @@ class AgentWorkerStatus(BaseModel):
     completed_count: int = Field(default=0, ge=0)
     last_summary: Optional[str] = None
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class AgentTraceEntry(BaseModel):
+    id: str
+    ts: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    agent_role: str
+    kind: str = Field(default="thought")  # thought | tool_call | tool_result | handoff | reply | error | status
+    title: str
+    detail: str = Field(default="")
+    target_role: Optional[str] = None
+    correlation_id: Optional[str] = None
+
+
+class AgentMessageEntry(BaseModel):
+    id: str
+    ts: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    from_role: str
+    to_role: str
+    kind: str = Field(default="handoff")  # handoff | report | question | answer
+    content: str
+    correlation_id: Optional[str] = None
 
 
 class ProactiveCheckInEvent(BaseModel):
