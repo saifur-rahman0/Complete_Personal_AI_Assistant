@@ -427,3 +427,18 @@ def test_pcm_dsp_prosody_distinct_voices_and_cache_sensitivity():
     asyncio.run(_run(1.3, 8))
     assert calls == 2
 
+
+def test_candidate_live_models_includes_live_1_alongside_4_live():
+    from decision_router.voice.live_relay import _candidate_live_models
+
+    default_order = _candidate_live_models()
+    assert "gemini-4-live" in default_order
+    assert "gemini-live-1" in default_order
+    assert default_order.index("gemini-4-live") < default_order.index("gemini-live-1")
+
+    prefer_live_1 = _candidate_live_models("gemini-live-1")
+    assert prefer_live_1[0] == "gemini-live-1"
+    assert "gemini-4-live" in prefer_live_1
+    assert len(prefer_live_1) == len(set(prefer_live_1))
+
+

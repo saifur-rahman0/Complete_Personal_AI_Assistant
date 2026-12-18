@@ -42,6 +42,7 @@ class VoiceSettings {
   final bool bargeInEnabled;
   final bool isMuted;
   final bool geminiLiveMode;
+  final String liveModel; // 'auto', 'gemini-4-live', 'gemini-live-1'
 
   const VoiceSettings({
     this.voiceId = 'bd_mix_female',
@@ -58,6 +59,7 @@ class VoiceSettings {
     this.bargeInEnabled = true,
     this.isMuted = false,
     this.geminiLiveMode = true,
+    this.liveModel = 'auto',
   });
 
   VoiceSettings copyWith({
@@ -75,6 +77,7 @@ class VoiceSettings {
     bool? bargeInEnabled,
     bool? isMuted,
     bool? geminiLiveMode,
+    String? liveModel,
   }) {
     return VoiceSettings(
       voiceId: voiceId ?? this.voiceId,
@@ -91,6 +94,7 @@ class VoiceSettings {
       bargeInEnabled: bargeInEnabled ?? this.bargeInEnabled,
       isMuted: isMuted ?? this.isMuted,
       geminiLiveMode: geminiLiveMode ?? this.geminiLiveMode,
+      liveModel: liveModel ?? this.liveModel,
     );
   }
 }

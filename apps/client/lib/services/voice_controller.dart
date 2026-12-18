@@ -204,7 +204,8 @@ class VoiceController extends ChangeNotifier {
             next.pauseMs != _settings.pauseMs ||
             next.expressiveness != _settings.expressiveness ||
             next.emotionalIntensity != _settings.emotionalIntensity ||
-            next.geminiLiveMode != _settings.geminiLiveMode);
+            next.geminiLiveMode != _settings.geminiLiveMode ||
+            next.liveModel != _settings.liveModel);
     if (liveRestartNeeded) {
       _liveNeedsReconnect = true;
     }

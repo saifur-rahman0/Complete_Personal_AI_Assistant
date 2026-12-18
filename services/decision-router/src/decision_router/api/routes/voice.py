@@ -51,10 +51,11 @@ class ConverseStreamRequest(BaseModel):
     mix_bangla_english: bool = Field(default=True)
     speak_reply: bool = Field(default=True)
     use_live_voice: bool = Field(default=True)
+    live_model: str = Field(default="auto")
 
 
 async def _stream_tts_with_fallback(req: VoiceSynthesisRequest):
-    """Streams Gemini 4 Live emotional voice first, falling back seamlessly to Edge TTS."""
+    """Streams Gemini Live emotional voice first, falling back seamlessly to Edge TTS."""
     if req.use_live_voice and settings.GEMINI_API_KEY:
         emitted_audio = False
         try:
@@ -68,6 +69,7 @@ async def _stream_tts_with_fallback(req: VoiceSynthesisRequest):
                 expressiveness=req.expressiveness,
                 emotional_intensity=req.emotional_intensity,
                 language_mode=req.language_mode,
+                live_model=req.live_model,
             ):
                 if item.get("type") == "audio_chunk":
                     emitted_audio = True
@@ -185,6 +187,7 @@ async def converse_voice_stream(req: ConverseStreamRequest):
                 mix_bangla_english=req.mix_bangla_english,
                 language_mode=req.language_mode,
                 use_live_voice=req.use_live_voice,
+                live_model=req.live_model,
             )
             try:
                 async for item in _stream_tts_with_fallback(synth_req):
@@ -227,9 +230,10 @@ async def voice_live_ws(
     pitch: int = Query(default=0, ge=-15, le=15),
     pause_ms: int = Query(default=320, ge=80, le=1200),
     expressiveness: float = Query(default=0.75, ge=0.0, le=1.0),
+    live_model: str = Query(default="auto"),
     device_context: str = Query(default="windows"),
 ) -> None:
-    """Bidirectional Stonic-style Gemini Live (gemini-4-live) audio relay."""
+    """Bidirectional Stonic-style Gemini Live (gemini-4-live / gemini-live-1) audio relay."""
     await relay_live_voice_session(
         websocket,
         dispatch_fn=dispatch_prompt,
@@ -240,5 +244,6 @@ async def voice_live_ws(
         pitch=pitch,
         pause_ms=pause_ms,
         expressiveness=expressiveness,
+        live_model=live_model,
         device_context=device_context,
     )

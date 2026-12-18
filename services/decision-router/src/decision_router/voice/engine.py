@@ -102,6 +102,7 @@ class VoiceSynthesisRequest(BaseModel):
     mix_bangla_english: bool = Field(default=True)
     language_mode: str = Field(default="bangla_mixed")
     use_live_voice: bool = Field(default=True)
+    live_model: str = Field(default="auto")
 
 
 class SpeechSegmentOut(BaseModel):

@@ -213,10 +213,13 @@ def build_live_setup_payload(
     }
 
 
-def _candidate_live_models() -> List[str]:
+def _candidate_live_models(preferred_model: Optional[str] = None) -> List[str]:
+    pref = (preferred_model or "").strip()
     configured = settings.GEMINI_LIVE_MODEL or "gemini-4-live"
     candidates = [
+        *([pref] if pref and pref.lower() != "auto" else []),
         configured,
+        "gemini-live-1",
         "gemini-4-live",
         "gemini-3.8-live",
         "gemini-3.1-flash-live-preview",
@@ -236,6 +239,7 @@ async def _connect_gemini_live(
     pitch: int = 0,
     pause_ms: int = 320,
     expressiveness: float = 0.75,
+    live_model: Optional[str] = None,
     memory_context: str = "",
     setup_builder: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> tuple[aiohttp.ClientWebSocketResponse, str]:
@@ -251,7 +255,7 @@ async def _connect_gemini_live(
     ws_headers = {"x-goog-api-key": api_key}
 
     last_err: Optional[Exception] = None
-    for model_name in _candidate_live_models():
+    for model_name in _candidate_live_models(live_model):
         ws: Optional[aiohttp.ClientWebSocketResponse] = None
         try:
             ws = await session.ws_connect(ws_url, headers=ws_headers, timeout=10.0, heartbeat=25.0)
@@ -303,6 +307,7 @@ async def relay_live_voice_session(
     pitch: int = 0,
     pause_ms: int = 320,
     expressiveness: float = 0.75,
+    live_model: Optional[str] = None,
     device_context: str = "windows",
 ) -> None:
     """Runs bidirectional audio + tool-calling relay between client WebSocket and Gemini Live."""
@@ -329,6 +334,7 @@ async def relay_live_voice_session(
                 pitch=pitch,
                 pause_ms=pause_ms,
                 expressiveness=expressiveness,
+                live_model=live_model,
                 memory_context=live_memory_context,
             )
         except Exception as e:
@@ -658,9 +664,10 @@ async def synthesize_live_tts_stream(
     expressiveness: float = 0.75,
     emotional_intensity: float = 0.65,
     language_mode: str = "bangla_mixed",
+    live_model: Optional[str] = None,
 ) -> AsyncIterator[Dict[str, Any]]:
     """
-    Streams natural emotional WAV audio from Gemini 4 Live with full prosody control
+    Streams natural emotional WAV audio from Gemini Live (4 Live / Live 1) with full prosody control
     (voice, speed, pitch, pause_ms, expressiveness, emotion) and accurate caching.
     """
     spoken = sanitize_text_for_speech(text)
@@ -670,6 +677,7 @@ async def synthesize_live_tts_stream(
     if not spoken:
         return
 
+    norm_model = (live_model or "auto").strip() or "auto"
     cache_key = (
         spoken,
         voice_id,
@@ -680,6 +688,7 @@ async def synthesize_live_tts_stream(
         round(expressiveness, 2),
         round(emotional_intensity, 2),
         language_mode,
+        norm_model,
     )
     if cache_key in _LIVE_TTS_CACHE:
         _LIVE_TTS_CACHE.move_to_end(cache_key)
@@ -697,6 +706,7 @@ async def synthesize_live_tts_stream(
             pitch=pitch,
             pause_ms=pause_ms,
             expressiveness=expressiveness,
+            live_model=norm_model,
             setup_builder=lambda m: build_live_readback_setup(
                 model_name=m,
                 voice_id=voice_id,

@@ -882,6 +882,7 @@ class ApiService {
       'mix_bangla_english': settings.mixBanglaEnglish,
       'language_mode': settings.languageMode,
       'use_live_voice': settings.geminiLiveMode,
+      'live_model': settings.liveModel,
     };
     try {
       final data = await _httpPost('$gatewayBaseUrl/api/v1/voice/synthesize', body);
@@ -973,6 +974,7 @@ class ApiService {
       'mix_bangla_english': settings.mixBanglaEnglish,
       'language_mode': settings.languageMode,
       'use_live_voice': settings.geminiLiveMode,
+      'live_model': settings.liveModel,
     };
     return _postNdjsonStream(
       '$gatewayBaseUrl/api/v1/voice/synthesize/stream',
@@ -1005,6 +1007,7 @@ class ApiService {
       'mix_bangla_english': settings.mixBanglaEnglish,
       'speak_reply': speakReply,
       'use_live_voice': settings.geminiLiveMode,
+      'live_model': settings.liveModel,
     };
     return _postNdjsonStream(
       '$gatewayBaseUrl/api/v1/voice/converse/stream',
@@ -1024,6 +1027,7 @@ class ApiService {
       'pitch': settings.pitch.toString(),
       'pause_ms': settings.pauseMs.toString(),
       'expressiveness': settings.expressiveness.toStringAsFixed(2),
+      'live_model': settings.liveModel,
       'device_context': context,
       'device_id': context,
     };

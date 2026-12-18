@@ -127,6 +127,7 @@ async def proxy_live_voice_ws(
     pitch: int = Query(default=0),
     pause_ms: int = Query(default=320),
     expressiveness: float = Query(default=0.75),
+    live_model: str = Query(default="auto"),
     device_context: str = Query(default="windows"),
     device_id: str = Query(default="windows"),
 ) -> None:
@@ -142,6 +143,7 @@ async def proxy_live_voice_ws(
             "pitch": pitch,
             "pause_ms": pause_ms,
             "expressiveness": expressiveness,
+            "live_model": live_model,
             "device_context": device_context,
         },
     )

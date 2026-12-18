@@ -100,6 +100,25 @@ class VoiceControlsSheet extends StatelessWidget {
                         controller.updateSettings(s.copyWith(languageMode: sel.first));
                       },
                     ),
+                    const SizedBox(height: 12),
+
+                    // Live Voice Model Selector
+                    Text(
+                      'LIVE VOICE MODEL',
+                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 6),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'auto', label: Text('Auto (4 + 1)', style: TextStyle(fontSize: 11.5))),
+                        ButtonSegment(value: 'gemini-4-live', label: Text('Gemini 4 Live', style: TextStyle(fontSize: 11.5))),
+                        ButtonSegment(value: 'gemini-live-1', label: Text('Gemini Live 1', style: TextStyle(fontSize: 11.5))),
+                      ],
+                      selected: {s.liveModel},
+                      onSelectionChanged: (sel) {
+                        controller.updateSettings(s.copyWith(liveModel: sel.first));
+                      },
+                    ),
                     const SizedBox(height: 16),
 
                     // Sliders
