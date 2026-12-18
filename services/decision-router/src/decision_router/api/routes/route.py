@@ -9,6 +9,11 @@ import httpx
 from pydantic import BaseModel, Field
 from contracts.router.models import IntentType, RouteDecision, RouteRequest
 from contracts.tasks.models import AgentRole, TaskCreateRequest, TaskPriority, TaskResponse, TaskStatus, TaskTargetDevice
+from decision_router.agents.file_agent import (
+    autonomous_file_agent,
+    extract_episode_code,
+    normalize_drive_letter,
+)
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.laya_classifier import neural_laya_classifier
@@ -27,6 +32,39 @@ _INTENT_TO_AGENT_ROLE: Dict[IntentType, str] = {
 
 logger = logging.getLogger("decision_router.api")
 router = APIRouter(prefix="/api/v1/router", tags=["router"])
+
+
+def _sanitize_file_action_payload(action: str, payload: Dict[str, Any], prompt: str = "") -> Dict[str, Any]:
+    """Strips accidental CMD/PowerShell strings (e.g. `dir "D:\\" /ad /b`, `| findstr`) from path/pattern fields."""
+    out = dict(payload or {})
+    for key in ("directory_path", "source_path", "destination_path"):
+        val = out.get(key)
+        if not isinstance(val, str):
+            continue
+        cleaned = val.strip()
+        if re.match(r"^(?:dir|ls|cmd|powershell)\b", cleaned, re.IGNORECASE) or " /" in cleaned or "|" in cleaned:
+            m_quoted = re.search(r'"([A-Za-z]:\\[^"]*)"', cleaned)
+            m_drive = re.search(r"([A-Za-z]:\\[^\s|\"']*)", cleaned)
+            if m_quoted:
+                cleaned = m_quoted.group(1)
+            elif m_drive:
+                cleaned = m_drive.group(1)
+            else:
+                drive = normalize_drive_letter(cleaned) or normalize_drive_letter(prompt)
+                cleaned = f"{drive}:\\" if drive else str(Path.home() / "Downloads")
+        out[key] = cleaned
+
+    pat = out.get("pattern")
+    if isinstance(pat, str) and (
+        re.search(r"\b(?:dir|findstr|grep)\b", pat, re.IGNORECASE) or "|" in pat
+    ):
+        m_q = re.search(r'"([^"]+)"\s*$', pat.split("|")[-1])
+        out["pattern"] = f"*{m_q.group(1)}*" if m_q else "*"
+
+    if action in ("list_directory", "search_files") and not out.get("directory_path"):
+        drive = normalize_drive_letter(prompt)
+        out["directory_path"] = f"{drive}:\\" if drive else str(Path.home() / "Downloads")
+    return out
 
 
 class DispatchResponse(BaseModel):
@@ -161,7 +199,17 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
             if llm_params and "action" in llm_params:
                 action = llm_params["action"]
                 # Validate required parameters per action
-                if action in ("read_file", "open_file", "rename_file", "delete_file") and not (llm_params.get("file_path") or llm_params.get("path")):
+                if action == "search_indexed_files":
+                    decision.intent = IntentType.FILE_MANAGEMENT
+                    decision.confidence = 0.96
+                    decision.target_service = "windows-agent"
+                    decision.structured_action = "search_indexed_files"
+                    decision.structured_payload = {
+                        "query": llm_params.get("pattern") or llm_params.get("file_path") or req.prompt,
+                        "folder_hint": llm_params.get("directory_path"),
+                        "drive_letter": normalize_drive_letter(llm_params.get("directory_path") or req.prompt),
+                    }
+                elif action in ("read_file", "open_file", "rename_file", "delete_file") and not (llm_params.get("file_path") or llm_params.get("path")):
                     pass
                 elif action in ("copy_file", "move_file") and not llm_params.get("destination_path"):
                     pass
@@ -169,8 +217,7 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
                     # Compound create+copy/move must flow to multi-argument tool calling rather than dropping copy
                     decision.structured_action = None
                 else:
-                    if not llm_params.get("directory_path") and action in ("list_directory", "search_files", "organize_folder"):
-                        llm_params["directory_path"] = str(Path.home() / "Downloads")
+                    llm_params = _sanitize_file_action_payload(action, llm_params, req.prompt)
                     if action == "copy_file" and "require_approval" not in llm_params:
                         llm_params["require_approval"] = False
                     decision.intent = IntentType.FILE_MANAGEMENT
@@ -178,6 +225,22 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
                     decision.target_service = "windows-agent"
                     decision.structured_action = action
                     decision.structured_payload = llm_params
+
+    if (
+        decision.intent == IntentType.FILE_MANAGEMENT
+        and not decision.structured_action
+        and not re.search(r"\b(copy|move|delete|remove|rename|create folder|organize|open|read)\b|(কপি|সরাও|ডিলিট|রিনেম)", req.prompt, re.IGNORECASE)
+        and (
+            normalize_drive_letter(req.prompt) is not None
+            or extract_episode_code(req.prompt) is not None
+            or re.search(r"(বাজেট|গত\s*মাস|last\s+month|folder|ফোল্ডার|ভিতরে|কোনটা|কোথায়|কোথায়|which\s+file|inside)", req.prompt, re.IGNORECASE)
+        )
+    ):
+        decision.structured_action = "search_indexed_files"
+        decision.structured_payload = {
+            "query": req.prompt,
+            "drive_letter": normalize_drive_letter(req.prompt),
+        }
 
     return decision
 
@@ -390,10 +453,29 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
             structured_payload={"directory_path": args.get("directory_path")},
         )
 
+    if name == "search_indexed_files":
+        return RouteDecision(
+            intent=IntentType.FILE_MANAGEMENT,
+            confidence=0.96,
+            target_service="windows-agent",
+            agent_role=AgentRole.FILE_AGENT.value,
+            priority=prio,
+            structured_action="search_indexed_files",
+            structured_payload={k: v for k, v in args.items() if v is not None},
+        )
+
     if name == "search_or_list_files":
         act = str(args.get("action") or "search_files")
         if act not in ("search_files", "list_directory"):
             act = "search_files"
+        clean_payload = _sanitize_file_action_payload(
+            act,
+            {
+                "directory_path": args.get("directory_path"),
+                "pattern": args.get("pattern") or "*",
+                "recursive": act == "search_files",
+            },
+        )
         return RouteDecision(
             intent=IntentType.FILE_MANAGEMENT,
             confidence=0.95,
@@ -401,11 +483,7 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
             agent_role=AgentRole.FILE_AGENT.value,
             priority=prio,
             structured_action=act,
-            structured_payload={
-                "directory_path": args.get("directory_path") or str(Path.home() / "Downloads"),
-                "pattern": args.get("pattern") or "*",
-                "recursive": act == "search_files",
-            },
+            structured_payload=clean_payload,
         )
 
     if name == "manage_file":
@@ -484,8 +562,37 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
     except ValueError:
         task_prio = TaskPriority.NORMAL
 
-    # If it is a file management action for the Windows agent, create the task
+    # If it is a file management action for the Windows agent, create the task (or run autonomous indexed lookup)
     if decision.intent == IntentType.FILE_MANAGEMENT and decision.structured_action:
+        if decision.structured_action == "search_indexed_files":
+            pl = dict(decision.structured_payload or {})
+            agent_orchestrator.mark_worker_started(AgentRole.FILE_AGENT.value, task_title="File Agent: Hybrid Index Search")
+            try:
+                res = autonomous_file_agent.resolve_file_query(
+                    prompt=req.prompt,
+                    query=str(pl.get("query") or req.prompt),
+                    folder_hint=pl.get("folder_hint"),
+                    drive_letter=pl.get("drive_letter"),
+                    file_type=pl.get("file_type"),
+                    media_kind=pl.get("media_kind"),
+                    date_hint=pl.get("date_hint"),
+                    limit=int(pl.get("limit") or 12),
+                )
+                msg = str(res.get("message") or "No matching files found.")
+                agent_orchestrator.mark_worker_finished(AgentRole.FILE_AGENT.value, summary=msg[:160])
+                return DispatchResponse(
+                    decision=decision,
+                    task=res.get("task"),
+                    message=msg,
+                )
+            except Exception as e:
+                agent_orchestrator.mark_worker_finished(AgentRole.FILE_AGENT.value, summary=str(e), failed=True)
+                return DispatchResponse(
+                    decision=decision,
+                    task=None,
+                    message=f"File Agent search encountered an error: {e}",
+                )
+
         # Validate that single-file actions have an actual target file path
         if decision.structured_action in ("open_file", "read_file", "delete_file", "rename_file"):
             f_path = (decision.structured_payload or {}).get("file_path") or (decision.structured_payload or {}).get("path")
@@ -497,9 +604,14 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                     message=f"Which file would you like me to {action_name}? Please specify the filename or search for files first.",
                 )
 
+        sanitized_pl = _sanitize_file_action_payload(
+            decision.structured_action,
+            dict(decision.structured_payload or {}),
+            req.prompt,
+        )
         task_payload = {
             "action": decision.structured_action,
-            **decision.structured_payload,
+            **sanitized_pl,
         }
 
         task_create = TaskCreateRequest(
@@ -553,6 +665,21 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                         message=f"Action '{created_task.title}' requires your authorization. Please check Pending Approvals.",
                     )
                 elif completed and completed.status == TaskStatus.FAILED:
+                    if decision.structured_action in ("list_directory", "search_files"):
+                        recovery = autonomous_file_agent.resolve_file_query(
+                            prompt=req.prompt,
+                            query=req.prompt,
+                            folder_hint=str(sanitized_pl.get("directory_path") or ""),
+                            drive_letter=normalize_drive_letter(str(sanitized_pl.get("directory_path") or req.prompt)),
+                        )
+                        if recovery.get("source") != "not_found":
+                            msg_rec = str(recovery.get("message") or "")
+                            agent_orchestrator.mark_worker_finished(AgentRole.FILE_AGENT.value, summary=msg_rec[:160])
+                            return DispatchResponse(
+                                decision=decision,
+                                task=recovery.get("task") or completed,
+                                message=msg_rec,
+                            )
                     agent_orchestrator.mark_worker_finished(
                         AgentRole.FILE_AGENT.value, summary=completed.error_message, failed=True
                     )

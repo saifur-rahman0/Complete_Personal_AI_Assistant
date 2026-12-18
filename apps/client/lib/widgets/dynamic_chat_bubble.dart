@@ -158,15 +158,24 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
     final items = <_ParsedFileItem>[];
     final lines = text.split('\n');
 
-    final linkRegex = RegExp(r'\[([^\]]+)\]\(([^)]+)\)(?:\s*[—\-•]\s*`?([^`\n]*)`?)?');
+    final fileLinkRegex = RegExp(r'\[(.+?)\]\((file://[^)]+)\)(?:\s*[—\-•]\s*`?([^`\n]*)`?)?');
+    final genericLinkRegex = RegExp(r'\[([^\]]+)\]\(([^)]+)\)(?:\s*[—\-•]\s*`?([^`\n]*)`?)?');
 
-    for (final line in lines) {
-      final match = linkRegex.firstMatch(line);
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final match = fileLinkRegex.firstMatch(line) ?? genericLinkRegex.firstMatch(line);
       if (match != null) {
         final name = match.group(1) ?? '';
         final path = match.group(2) ?? '';
         final size = match.group(3)?.trim() ?? '';
         final isDir = line.contains('📁') || size.toLowerCase().contains('folder');
+        String snippet = '';
+        if (i + 1 < lines.length) {
+          final nextTrim = lines[i + 1].trim();
+          if (nextTrim.startsWith('>')) {
+            snippet = nextTrim.replaceFirst(RegExp(r'^>\s*(?:Snippet:\s*)?'), '').trim();
+          }
+        }
 
         if (name.isNotEmpty && path.isNotEmpty) {
           items.add(_ParsedFileItem(
@@ -174,6 +183,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             path: path,
             isDir: isDir,
             sizeLabel: size.isEmpty ? (isDir ? 'Folder' : '') : size,
+            snippet: snippet,
           ));
         }
       }
@@ -370,6 +380,19 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                  if (file.snippet.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      file.snippet,
+                      style: TextStyle(
+                        color: Colors.cyanAccent.withValues(alpha: 0.85),
+                        fontSize: 11,
+                        fontStyle: FontStyle.italic,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1110,11 +1133,13 @@ class _ParsedFileItem {
   final String path;
   final bool isDir;
   final String sizeLabel;
+  final String snippet;
 
   _ParsedFileItem({
     required this.name,
     required this.path,
     required this.isDir,
     required this.sizeLabel,
+    this.snippet = '',
   });
 }

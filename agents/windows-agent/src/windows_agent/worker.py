@@ -10,6 +10,7 @@ from windows_agent.activity_monitor import activity_monitor
 from windows_agent.client import task_client
 from windows_agent.config import settings
 from windows_agent.executor import task_executor
+from windows_agent.indexer import cold_indexer
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,6 +61,7 @@ class WindowsAgentWorker:
         if self._awareness_thread is None or not self._awareness_thread.is_alive():
             self._awareness_thread = threading.Thread(target=self._awareness_loop, daemon=True, name="win-awareness")
             self._awareness_thread.start()
+        cold_indexer.start_background()
 
         from websockets.sync.client import connect
 
@@ -122,6 +124,7 @@ class WindowsAgentWorker:
     def stop(self) -> None:
         logger.info("Stopping Windows Agent worker...")
         self.running = False
+        cold_indexer.stop()
         self._executor_pool.shutdown(wait=False)
 
     def _handle_exit(self, signum, frame) -> None:

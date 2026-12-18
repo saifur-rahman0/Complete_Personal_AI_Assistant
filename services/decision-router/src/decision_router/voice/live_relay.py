@@ -132,7 +132,7 @@ def build_live_setup_payload(
         f"- {prosody_line}\n"
         "- Speak expressively with natural human warmth, cadence, subtle sighs/pauses, and authentic emotion matching the user.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n"
-        "- For files, folders (search, list, open, copy, move, rename, delete, create folder), apps, CPU/battery telemetry, Bangla/English reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first—never claim you scheduled a reminder or copied/created files unless `dispatch_assistant_action` returned success.\n"
+        "- For finding files by document content, dates ('গত মাসে', 'last month'), cross-drive lookups ('ডি ড্রাইভ', 'D:\\\\'), fuzzy folder names, or specific video/episode names ('One Punch Man Season 1 Episode 9'), call `search_indexed_files` first. For other files, folders (list, open, copy, move, rename, delete, create folder), apps, CPU/battery telemetry, Bangla/English reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first—never claim you scheduled a reminder or copied/created files unless the tool returned success.\n"
         "- If creating a folder AND copying/moving files into it, pass ONE clear copy command like 'Copy all video files (*.mp4,*.mkv,*.mov) from Downloads to F:\\Saifur' (`copy_files` automatically creates the target folder!).\n"
         "- Report ONLY facts explicitly present in the returned tool JSON. NEVER invent progress or claim files are still copying unless a task status is actually 'pending' or 'running'.\n"
         "- Whenever the user asks 'is it finished?' / 'কাজটা কি শেষ হয়েছে?' / 'এখনো হয় নাই কেন?', ALWAYS call `check_task_status` before answering.\n"
@@ -157,6 +157,25 @@ def build_live_setup_payload(
             "tools": [
                 {
                     "functionDeclarations": [
+                        {
+                            "name": "search_indexed_files",
+                            "description": (
+                                "Hybrid search across indexed PC files and extracted document contents across all drives (C, D, E, F) with automatic live drive fallback. "
+                                "Best for content questions ('budget file from last month'), fuzzy folders, or episodes ('One Punch Man Season 1 Episode 9 on D drive')."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "query": {"type": "STRING", "description": "Keywords, topic, filename, or episode hint."},
+                                    "folder_hint": {"type": "STRING", "description": "Optional folder hint like 'One Punch Man' or 'Movies'."},
+                                    "drive_letter": {"type": "STRING", "description": "Optional drive letter ('C', 'D', 'E', 'F')."},
+                                    "file_type": {"type": "STRING", "description": "Optional extension without dot (e.g. 'pdf', 'mkv')."},
+                                    "media_kind": {"type": "STRING", "description": "Optional kind ('document', 'video', 'audio', 'image', 'code')."},
+                                    "date_hint": {"type": "STRING", "description": "Optional date hint ('last month', 'গত মাসে', 'today')."},
+                                },
+                                "required": ["query"],
+                            },
+                        },
                         {
                             "name": "dispatch_assistant_action",
                             "description": (
@@ -539,6 +558,42 @@ async def relay_live_voice_session(
                                 "name": fn_name,
                                 "response": {"stored": bool(saved), "content": content},
                             })
+                        elif fn_name == "search_indexed_files":
+                            from decision_router.agents.file_agent import autonomous_file_agent
+
+                            q_str = str(args.get("query") or "").strip()
+                            try:
+                                res = await asyncio.to_thread(
+                                    autonomous_file_agent.resolve_file_query,
+                                    prompt=q_str,
+                                    query=q_str,
+                                    folder_hint=args.get("folder_hint"),
+                                    drive_letter=args.get("drive_letter"),
+                                    file_type=args.get("file_type"),
+                                    media_kind=args.get("media_kind"),
+                                    date_hint=args.get("date_hint"),
+                                )
+                                summary = str(res.get("message") or "No matching files found.")
+                                session_history.append({"role": "user", "text": q_str})
+                                session_history.append({"role": "assistant", "text": summary})
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": q_str,
+                                    "text": summary,
+                                    "task": res["task"].model_dump(mode="json") if res.get("task") else None,
+                                })
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {"result": summary},
+                                })
+                            except Exception as e:
+                                logger.warning("Indexed file search failed inside Live relay: %s", e)
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {"error": str(e)},
+                                })
                         elif fn_name == "dispatch_assistant_action":
                             cmd = str(args.get("command") or "").strip()
                             try:

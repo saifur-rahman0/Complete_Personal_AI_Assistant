@@ -450,6 +450,57 @@ void main() {
     expect(find.text('Prioritize'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
   });
+
+  testWidgets('DynamicChatBubble renders bracketed episode filename & snippet and SettingsView shows Cold File Indexer', (WidgetTester tester) async {
+    const bracketedMsg = {
+      'role': 'assistant',
+      'text': 'Found **1** indexed match on `D:\\`:\n'
+          '• [One Punch Man S01E09 [720p BD x265 10bit Multi Audio] ESub.mkv](file:///D:/Media/Movies/One Punch Men/One Punch Man S01E09 [720p BD x265 10bit Multi Audio] ESub.mkv) — 180.0 MB • 2026-12-18\n'
+          '  > Snippet: Season 1 Episode 9 Multi Audio matched',
+    };
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: DynamicChatBubble(message: bracketedMsg),
+        ),
+      ),
+    ));
+
+    expect(find.text('One Punch Man S01E09 [720p BD x265 10bit Multi Audio] ESub.mkv'), findsOneWidget);
+    expect(find.text('Season 1 Episode 9 Multi Audio matched'), findsOneWidget);
+
+    final stats = FileIndexStatsItem.fromJson({
+      'total_files': 1240,
+      'total_chunks': 310,
+      'cloud_embedded_chunks': 120,
+      'pending_cloud_chunks': 190,
+      'drives': ['C:', 'D:', 'F:'],
+      'paused': false,
+      'online_embedding_enabled': true,
+      'include_paths': ['D:\\Media'],
+      'exclude_paths': ['D:\\Backups'],
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SettingsView(
+          isQuietMode: false,
+          isSleepMode: false,
+          onToggleQuiet: () {},
+          onToggleSleep: () {},
+          onRefreshAll: () {},
+          initialIndexStats: stats,
+        ),
+      ),
+    ));
+
+    expect(find.text('Cold File Indexer & Drives'), findsOneWidget);
+    expect(find.text('Files: 1240'), findsOneWidget);
+    expect(find.text('Pending: 190'), findsOneWidget);
+    expect(find.text('D:\\Media'), findsOneWidget);
+    expect(find.text('D:\\Backups'), findsOneWidget);
+  });
 }
 
 Future<void> _noop() async {}

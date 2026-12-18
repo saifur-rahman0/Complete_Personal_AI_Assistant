@@ -119,3 +119,39 @@ CREATE TABLE IF NOT EXISTS file_embeddings (
     UNIQUE (device_id, file_path, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS idx_file_embeddings_path ON file_embeddings (file_path);
+
+-- Normalized Cold File Indexer Tables (PostgreSQL + pgvector mirror)
+CREATE TABLE IF NOT EXISTS indexed_files (
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL DEFAULT 'windows',
+    file_name TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    parent_dir TEXT NOT NULL,
+    drive_letter TEXT NOT NULL DEFAULT '',
+    file_type TEXT NOT NULL DEFAULT '',
+    media_kind TEXT NOT NULL DEFAULT 'other',
+    size_bytes BIGINT NOT NULL DEFAULT 0,
+    ctime_utc TIMESTAMPTZ,
+    mtime_utc TIMESTAMPTZ,
+    mtime_ns BIGINT NOT NULL DEFAULT 0,
+    file_hash TEXT NOT NULL DEFAULT '',
+    normalized_tokens TEXT NOT NULL DEFAULT '',
+    index_status TEXT NOT NULL DEFAULT 'indexed',
+    last_indexed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (device_id, file_path)
+);
+CREATE INDEX IF NOT EXISTS idx_indexed_files_parent ON indexed_files (parent_dir);
+CREATE INDEX IF NOT EXISTS idx_indexed_files_mtime ON indexed_files (mtime_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_indexed_files_kind_type ON indexed_files (media_kind, file_type);
+
+CREATE TABLE IF NOT EXISTS file_chunks (
+    id TEXT PRIMARY KEY,
+    file_id TEXT NOT NULL REFERENCES indexed_files(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL DEFAULT 0,
+    chunk_text TEXT NOT NULL,
+    embedding vector(768),
+    embedding_provider TEXT NOT NULL DEFAULT 'gemini',
+    embedding_status TEXT NOT NULL DEFAULT 'pending_cloud',
+    UNIQUE (file_id, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS idx_file_chunks_pending ON file_chunks (embedding_status);

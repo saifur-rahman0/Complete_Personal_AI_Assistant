@@ -8,6 +8,7 @@ DANGEROUS_SYSTEM_PATHS = [
     Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")).resolve(),
     Path(os.environ.get("ProgramData", r"C:\ProgramData")).resolve(),
 ]
+_FORBIDDEN_SEGMENT_NAMES = {"$recycle.bin", "system volume information", "recovery"}
 
 
 class SecurityValidationError(PermissionError):
@@ -15,19 +16,35 @@ class SecurityValidationError(PermissionError):
     pass
 
 
-def validate_path(path: str | Path, allowed_roots: List[Path]) -> Path:
+def validate_path(
+    path: str | Path,
+    allowed_roots: List[Path],
+    *,
+    access_mode: str = "write",
+) -> Path:
     """
     Validates that a path is safe and strictly contained within permitted root directories.
-    Resolves symlinks, normalizes traversal (e.g. '..'), and checks forbidden system directories.
+    - access_mode="write" (default): forbids direct drive roots (C:\\, D:\\) and OS system paths.
+    - access_mode="read": permits read-only listing/searching of non-OS drive roots (e.g. D:\\, E:\\, F:\\)
+      when listed in allowed_roots, while still blocking OS root (C:\\) and all system directories.
     """
     if not path:
         raise SecurityValidationError("Path cannot be empty.")
 
     target = Path(path).resolve()
 
-    # Reject drive roots (e.g. 'C:\' or 'D:\')
-    if target.parent == target or target == target.anchor:
-        raise SecurityValidationError(f"Access to root drive '{target}' is strictly forbidden.")
+    # Check reserved system volume segments anywhere on any drive
+    for part in target.parts:
+        if part.lower() in _FORBIDDEN_SEGMENT_NAMES:
+            raise SecurityValidationError(f"Access to critical system path '{target}' is strictly forbidden.")
+
+    # Reject drive roots for writes and OS system drive root always
+    is_drive_root = target.parent == target or str(target) == target.anchor
+    if is_drive_root:
+        sys_drive = os.environ.get("SystemDrive", "C:").rstrip("\\/").upper()
+        tgt_drive = (target.drive or "").rstrip("\\/").upper()
+        if access_mode != "read" or not tgt_drive or tgt_drive in (sys_drive, "C:"):
+            raise SecurityValidationError(f"Access to root drive '{target}' is strictly forbidden.")
 
     # Check against known dangerous Windows system directories
     for dangerous in DANGEROUS_SYSTEM_PATHS:
@@ -35,7 +52,6 @@ def validate_path(path: str | Path, allowed_roots: List[Path]) -> Path:
             if target == dangerous or target.is_relative_to(dangerous):
                 raise SecurityValidationError(f"Access to critical system path '{target}' is strictly forbidden.")
         except AttributeError:
-            # Python < 3.9 fallback, though requires-python >= 3.10
             if str(target).lower().startswith(str(dangerous).lower()):
                 raise SecurityValidationError(f"Access to critical system path '{target}' is strictly forbidden.")
 
@@ -61,10 +77,10 @@ def validate_path(path: str | Path, allowed_roots: List[Path]) -> Path:
     return target
 
 
-def is_safe_path(path: str | Path, allowed_roots: List[Path]) -> bool:
+def is_safe_path(path: str | Path, allowed_roots: List[Path], *, access_mode: str = "write") -> bool:
     """Helper returning boolean without raising exception."""
     try:
-        validate_path(path, allowed_roots)
+        validate_path(path, allowed_roots, access_mode=access_mode)
         return True
     except SecurityValidationError:
         return False

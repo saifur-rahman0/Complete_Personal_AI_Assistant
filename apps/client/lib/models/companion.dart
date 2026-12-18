@@ -118,3 +118,54 @@ class DeviceActivityItem {
     );
   }
 }
+
+class FileIndexStatsItem {
+  final String backend;
+  final int totalFiles;
+  final int totalChunks;
+  final int cloudEmbeddedChunks;
+  final int pendingCloudChunks;
+  final List<String> drives;
+  final Map<String, int> mediaCounts;
+  final String? lastIndexedAt;
+  final bool paused;
+  final bool onlineEmbeddingEnabled;
+  final List<String> includePaths;
+  final List<String> excludePaths;
+  final bool rescanRequested;
+
+  const FileIndexStatsItem({
+    this.backend = 'sqlite_fts5',
+    this.totalFiles = 0,
+    this.totalChunks = 0,
+    this.cloudEmbeddedChunks = 0,
+    this.pendingCloudChunks = 0,
+    this.drives = const [],
+    this.mediaCounts = const {},
+    this.lastIndexedAt,
+    this.paused = false,
+    this.onlineEmbeddingEnabled = true,
+    this.includePaths = const [],
+    this.excludePaths = const [],
+    this.rescanRequested = false,
+  });
+
+  factory FileIndexStatsItem.fromJson(Map<String, dynamic> json) {
+    final rawCounts = json['media_counts'] as Map<String, dynamic>? ?? const {};
+    return FileIndexStatsItem(
+      backend: json['backend'] as String? ?? 'sqlite_fts5',
+      totalFiles: (json['total_files'] as num?)?.toInt() ?? 0,
+      totalChunks: (json['total_chunks'] as num?)?.toInt() ?? 0,
+      cloudEmbeddedChunks: (json['cloud_embedded_chunks'] as num?)?.toInt() ?? 0,
+      pendingCloudChunks: (json['pending_cloud_chunks'] as num?)?.toInt() ?? 0,
+      drives: (json['drives'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
+      mediaCounts: rawCounts.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0)),
+      lastIndexedAt: json['last_indexed_at'] as String?,
+      paused: json['paused'] as bool? ?? false,
+      onlineEmbeddingEnabled: json['online_embedding_enabled'] as bool? ?? true,
+      includePaths: (json['include_paths'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
+      excludePaths: (json['exclude_paths'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
+      rescanRequested: json['rescan_requested'] as bool? ?? false,
+    );
+  }
+}

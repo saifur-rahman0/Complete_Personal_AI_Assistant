@@ -43,3 +43,14 @@ def test_validate_path_rejects_system_and_root_drives():
 
     with pytest.raises(SecurityValidationError):
         validate_path(r"C:\\", [Path(r"C:\\")])
+
+    # Non-OS drive roots allow read-only access when explicitly in allowed_roots, but still block write
+    assert validate_path(r"D:\\", [Path(r"D:\\")], access_mode="read") == Path(r"D:\\")
+    with pytest.raises(SecurityValidationError):
+        validate_path(r"D:\\", [Path(r"D:\\")], access_mode="write")
+
+    # OS root and system volume folders remain strictly blocked even for read
+    with pytest.raises(SecurityValidationError):
+        validate_path(r"C:\\", [Path(r"C:\\")], access_mode="read")
+    with pytest.raises(SecurityValidationError):
+        validate_path(r"D:\$RECYCLE.BIN", [Path(r"D:\\")], access_mode="read")

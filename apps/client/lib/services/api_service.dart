@@ -1120,6 +1120,34 @@ class ApiService {
       }
     }
   }
+
+  Future<FileIndexStatsItem?> getFileIndexStats() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/files/index/stats');
+      return FileIndexStatsItem.fromJson(data as Map<String, dynamic>);
+    } catch (_) {
+      try {
+        final data = await _httpGet('$automationServiceBaseUrl/api/v1/files/index/stats');
+        return FileIndexStatsItem.fromJson(data as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<FileIndexStatsItem?> updateFileIndexConfig(Map<String, dynamic> patch) async {
+    try {
+      final data = await _httpRequest('PATCH', '$gatewayBaseUrl/api/v1/files/index/config', body: patch);
+      return FileIndexStatsItem.fromJson(data as Map<String, dynamic>);
+    } catch (_) {
+      try {
+        final data = await _httpRequest('PATCH', '$automationServiceBaseUrl/api/v1/files/index/config', body: patch);
+        return FileIndexStatsItem.fromJson(data as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
 }
 
 final apiService = ApiService();

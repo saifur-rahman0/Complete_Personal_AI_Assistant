@@ -127,3 +127,36 @@ async def record_activity_snapshot(snap: DeviceActivitySnapshot):
 @router.get("/activity/latest", summary="Get latest workstation activity snapshot")
 async def get_latest_activity():
     return _LATEST_ACTIVITY or {}
+
+
+async def _proxy_automation(method: str, path: str, json_body: Any = None) -> Any:
+    try:
+        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=10.0) as client:
+            if method == "GET":
+                resp = await client.get(path)
+            elif method == "PATCH":
+                resp = await client.patch(path, json=json_body)
+            else:
+                resp = await client.post(path, json=json_body)
+            resp.raise_for_status()
+            return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.get("/files/index/stats", summary="Get background cold file indexer stats and drive preferences")
+async def get_file_index_stats():
+    return await _proxy_automation("GET", "/api/v1/files/index/stats")
+
+
+@router.patch("/files/index/config", summary="Pause, resume, trigger rescan, or update included/excluded drives")
+async def patch_file_index_config(req: Request):
+    body = await req.json()
+    return await _proxy_automation("PATCH", "/api/v1/files/index/config", json_body=body)
+
+
+@router.post("/files/search", summary="Hybrid search across indexed files and extracted document chunks")
+async def search_file_index(req: Request):
+    body = await req.json()
+    return await _proxy_automation("POST", "/api/v1/files/search", json_body=body)
+

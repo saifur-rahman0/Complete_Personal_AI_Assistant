@@ -165,6 +165,7 @@ SERVICES = [
             "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'agents' / 'windows-agent' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
             "ROUTER_SERVICE_URL": "http://127.0.0.1:8002",
+            "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
             "GATEWAY_URL": "http://127.0.0.1:8000",
         },
     },

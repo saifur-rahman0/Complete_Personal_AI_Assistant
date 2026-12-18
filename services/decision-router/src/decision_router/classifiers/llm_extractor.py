@@ -11,12 +11,14 @@ logger = logging.getLogger("decision_router.llm")
 EXTRACTION_SYSTEM_PROMPT = """You are an AI tool parameter extractor for a personal assistant.
 Given the current user command and recent conversation context (such as previously searched or listed files), extract structured parameters for file and folder operations (supporting both English and Bangla/Banglish commands).
 If the user refers to previous files (e.g. "open the first one", "copy those files", "read the resume", "delete it", "এই ফাইলগুলো কপি করো"), resolve the exact file path(s) from the conversation history.
-Normalize spoken/Bangla drive references like "F drive", "এফ ড্রাইভ", "F: Temporary folder", "এফ ড্রাইভের Temporary ফোল্ডার" to Windows paths like "F:\\Temporary".
+Normalize spoken/Bangla drive references like "D drive", "ডি ড্রাইভ", "F drive", "এফ ড্রাইভ", "F: Temporary folder", "এফ ড্রাইভের Temporary ফোল্ডার" to clean Windows paths like "D:\\" or "F:\\Temporary".
+NEVER output CMD or PowerShell command strings (such as `dir`, `findstr`, `ls`, `/s`, `/b`, `/ad`, or pipes `|`) inside "directory_path" or "pattern". Always output clean paths and simple globs like "*.pdf" or "*".
+For content/topic/date/fuzzy-folder/episode searches (e.g. "last month's budget file", "গত মাসে প্রজেক্টের বাজেট কোন ফাইলে", "One Punch Man Season 1 Episode 9 on D drive"), prefer `"action": "search_indexed_files"`.
 CRITICAL: If the user asks to create a folder AND copy or move files into it (e.g. "Create a folder named Saifur in F drive and copy all video files from Downloads into it"), ALWAYS return "action": "copy_file" (or "move_file") with "destination_path" set to that new folder (and "directory_path"+"pattern" or "source_paths"), NEVER "create_folder" alone—copy_file/move_file auto-creates destination_path.
 
 Return ONLY valid JSON matching this schema:
 {
-  "action": "list_directory" | "search_files" | "read_file" | "open_file" | "move_file" | "copy_file" | "create_folder" | "rename_file" | "delete_file" | "organize_folder",
+  "action": "search_indexed_files" | "list_directory" | "search_files" | "read_file" | "open_file" | "move_file" | "copy_file" | "create_folder" | "rename_file" | "delete_file" | "organize_folder",
   "file_path": "string absolute path or null",
   "new_name": "string new filename with extension or null",
   "directory_path": "string path or null",
@@ -96,14 +98,37 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                 },
             },
             {
+                "name": "search_indexed_files",
+                "description": (
+                    "Hybrid semantic + keyword + metadata search across all indexed PC files and document contents (PDF, DOCX, XLSX, TXT, code, subtitles, videos/movies across C, D, E, F drives). "
+                    "Use this whenever the user asks which file contains something (e.g. 'project budget from last month'), searches across drives, uses fuzzy folder names, or asks for an episode/season (e.g. 'One Punch Man Season 1 Episode 9 in D drive'). "
+                    "NEVER pass shell commands like 'dir' or 'findstr'."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Search topic, content keywords, filename, or episode hint."},
+                        "folder_hint": {"type": "STRING", "description": "Optional folder hint like 'One Punch Man', 'Movies', or 'Contracts'."},
+                        "drive_letter": {"type": "STRING", "description": "Optional single drive letter ('C', 'D', 'E', 'F') extracted from 'D drive' or 'ডি ড্রাইভ'."},
+                        "file_type": {"type": "STRING", "description": "Optional extension without dot (e.g. 'pdf', 'docx', 'mkv', 'xlsx')."},
+                        "media_kind": {"type": "STRING", "description": "Optional media kind ('document', 'video', 'audio', 'image', 'code', 'archive')."},
+                        "date_hint": {"type": "STRING", "description": "Optional date hint ('last month', 'গত মাসে', '2026-11', 'today')."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
                 "name": "search_or_list_files",
-                "description": "Search for files by keyword/extension or list directory contents on the user's PC.",
+                "description": (
+                    "Search for files by keyword/extension or list exact directory contents on the user's PC (supports drives like 'D:\\', 'E:\\', 'F:\\'). "
+                    "ALWAYS pass a clean path (e.g. 'D:\\') and clean glob (e.g. '*.pdf' or '*'); NEVER pass CMD/shell commands like 'dir' or 'findstr'."
+                ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "action": {"type": "STRING", "description": "'search_files' or 'list_directory'"},
-                        "directory_path": {"type": "STRING", "description": "Directory path (defaults to Downloads)."},
-                        "pattern": {"type": "STRING", "description": "Search glob like '*.pdf', '*.mp4,*.mkv,*.mov', or '*'."},
+                        "directory_path": {"type": "STRING", "description": "Clean Windows directory path (e.g. 'D:\\' or 'C:\\Users\\Saifu\\Downloads')."},
+                        "pattern": {"type": "STRING", "description": "Simple glob like '*.pdf', '*.mp4,*.mkv,*.mov', or '*'."},
                     },
                     "required": ["action"],
                 },

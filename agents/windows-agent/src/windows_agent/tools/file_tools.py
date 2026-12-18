@@ -61,25 +61,75 @@ class FileTools:
             return self._allowed_roots
         return settings.get_allowed_roots()
 
+    def _resolve_fuzzy_directory(self, directory_path: str | Path) -> Path:
+        """
+        Validates a directory in read mode and, if missing (e.g. 'D:\\Movies\\One Punch Man'
+        when the real folder is 'D:\\Media\\Movies\\One Punch Men'), searches shallowly across
+        the matching drive/root for the closest fuzzy folder match.
+        """
+        target_dir = validate_path(directory_path, self.allowed_roots, access_mode="read")
+        if target_dir.is_dir():
+            return target_dir
+
+        raw_str = str(directory_path)
+        query_name = Path(raw_str).name.lower().strip()
+        if not query_name:
+            raise FileNotFoundError(f"Directory not found: '{target_dir}'")
+
+        # Search matching drive root first, otherwise all allowed roots (depth <= 3)
+        req_drive = (target_dir.drive or "").lower()
+        search_bases = [
+            r for r in self.allowed_roots
+            if r.is_dir() and (not req_drive or (r.drive or "").lower() == req_drive)
+        ] or [r for r in self.allowed_roots if r.is_dir()]
+
+        skip_names = {"$recycle.bin", "system volume information", "recovery", ".git", "node_modules", ".venv"}
+        best_score = 0.0
+        best_dir: Optional[Path] = None
+
+        for base in search_bases:
+            try:
+                for dirpath, dirnames, _ in os.walk(str(base)):
+                    rel_depth = Path(dirpath).relative_to(base).parts
+                    if len(rel_depth) >= 4:
+                        dirnames[:] = []
+                        continue
+                    dirnames[:] = [d for d in dirnames if d.lower() not in skip_names and not d.startswith("$")]
+                    for d in dirnames:
+                        d_low = d.lower()
+                        if d_low == query_name:
+                            return (Path(dirpath) / d).resolve()
+                        ratio = difflib.SequenceMatcher(None, query_name, d_low).ratio()
+                        if query_name in d_low or d_low in query_name:
+                            ratio = max(ratio, 0.88)
+                        if ratio > best_score and ratio >= 0.72:
+                            best_score = ratio
+                            best_dir = (Path(dirpath) / d).resolve()
+            except (PermissionError, OSError):
+                continue
+
+        if best_dir is not None and best_dir.is_dir():
+            return best_dir
+        raise FileNotFoundError(f"Directory not found: '{target_dir}'")
+
     def list_directory(
         self,
         directory_path: str | Path,
         recursive: bool = False,
         max_items: int = 300,
     ) -> List[FileInfo]:
-        """Lists files and folders within a validated directory path."""
-        target_dir = validate_path(directory_path, self.allowed_roots)
-        if not target_dir.exists():
-            raise FileNotFoundError(f"Directory not found: '{target_dir}'")
-        if not target_dir.is_dir():
-            raise NotADirectoryError(f"Path is not a directory: '{target_dir}'")
+        """Lists files and folders within a validated directory path (read-only access)."""
+        target_dir = self._resolve_fuzzy_directory(directory_path)
 
         items: List[FileInfo] = []
+        skip_system = {"$recycle.bin", "system volume information", "recovery", "config.msi"}
         iterator = target_dir.rglob("*") if recursive else target_dir.iterdir()
 
         for entry in iterator:
             if len(items) >= max_items:
                 break
+            if entry.name.lower() in skip_system:
+                continue
             try:
                 stat = entry.stat()
                 mod_time = datetime.fromtimestamp(stat.st_mtime, timezone.utc)
@@ -108,9 +158,7 @@ class FileTools:
         # 1. Resolve search root directories (fallback to allowed roots if not specified)
         search_dirs: List[Path] = []
         if directory_path and str(directory_path).strip():
-            target_dir = validate_path(directory_path, self.allowed_roots)
-            if not target_dir.is_dir():
-                raise NotADirectoryError(f"Search target is not a directory: '{target_dir}'")
+            target_dir = self._resolve_fuzzy_directory(directory_path)
             search_dirs = [target_dir]
         else:
             search_dirs = [r for r in self.allowed_roots if r.is_dir()]
@@ -269,7 +317,7 @@ class FileTools:
         max_bytes: int = 15000,
     ) -> Dict[str, Any]:
         """Safely reads preview content of a text or document file."""
-        target_file = validate_path(file_path, self.allowed_roots)
+        target_file = validate_path(file_path, self.allowed_roots, access_mode="read")
         if not target_file.is_file():
             raise FileNotFoundError(f"File not found: '{target_file}'")
 
@@ -386,7 +434,7 @@ class FileTools:
         for raw in candidates:
             if not raw or not str(raw).strip():
                 continue
-            p = validate_path(raw, self.allowed_roots)
+            p = validate_path(raw, self.allowed_roots, access_mode="read")
             if p.exists() and str(p) not in seen:
                 seen.add(str(p))
                 resolved.append(p)
@@ -399,7 +447,7 @@ class FileTools:
                 max_results=200,
             )
             for m in matches:
-                p = validate_path(m.path, self.allowed_roots)
+                p = validate_path(m.path, self.allowed_roots, access_mode="read")
                 if p.exists() and not p.is_dir() and str(p) not in seen:
                     seen.add(str(p))
                     resolved.append(p)
@@ -518,7 +566,7 @@ class FileTools:
         reveal: bool = False,
     ) -> FileActionResult:
         """Opens or reveals a file or folder safely."""
-        target = validate_path(file_path, self.allowed_roots)
+        target = validate_path(file_path, self.allowed_roots, access_mode="read")
         if not target.exists():
             raise FileNotFoundError(f"Target path does not exist: '{target}'")
 

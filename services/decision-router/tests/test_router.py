@@ -599,6 +599,118 @@ def test_proactive_cpu_cooldown_and_conversational_due_reminder(client):
         assert push_mock.called
 
 
+def test_autonomous_file_agent_recovery_and_cmd_sanitization(client):
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+    from contracts.files.index_models import FileHybridSearchResponse
+    from contracts.tasks.models import TaskPriority, TaskResponse, TaskStatus, TaskTargetDevice
+    from decision_router.agents.file_agent import AutonomousFileAgent, parse_date_hint
+    from decision_router.api.routes.route import _sanitize_file_action_payload
+
+    # 1. CMD-string sanitization prevents LLM shell strings like dir "D:\" /ad /b
+    clean_dir = _sanitize_file_action_payload(
+        "list_directory",
+        {"directory_path": 'dir "D:\\" /ad /b', "pattern": 'DIR "D:\\Movies" /S /B | findstr /i "One Punch Man"'},
+        "scan D drive",
+    )
+    assert clean_dir["directory_path"] == "D:\\"
+    assert clean_dir["pattern"] == "*One Punch Man*"
+
+    # 2. Natural English/Bangla date hint parser
+    ref = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    d_from, d_to = parse_date_hint("গত মাসে বাজেটের ফাইল কোনটা", now=ref)
+    assert d_from is not None and d_to is not None
+    assert "2026-11-01" in d_from
+
+    # 3. AutonomousFileAgent multi-step fallback: index miss -> D:\ root -> recursive discovery of S01E09
+    def _mock_search(_req):
+        return FileHybridSearchResponse(query=_req.query, results=[], total_indexed_files=0)
+
+    def _mock_task_runner(action, payload, _timeout):
+        dir_p = str(payload.get("directory_path") or "")
+        now_dt = datetime(2026, 12, 18, tzinfo=timezone.utc)
+        if action == "list_directory" and "One Punch" in dir_p:
+            return TaskResponse(
+                id="t-fail",
+                title="List Directory",
+                description="list",
+                target_device=TaskTargetDevice.WINDOWS,
+                priority=TaskPriority.HIGH,
+                status=TaskStatus.FAILED,
+                error_message=f"Directory not found: {dir_p}",
+                created_at=now_dt,
+                updated_at=now_dt,
+            )
+        if action == "list_directory" and dir_p.rstrip("\\") == "D:":
+            return TaskResponse(
+                id="t-root",
+                title="List D:\\",
+                description="list root",
+                target_device=TaskTargetDevice.WINDOWS,
+                priority=TaskPriority.HIGH,
+                status=TaskStatus.COMPLETED,
+                result_data={
+                    "folder": "D:\\",
+                    "files": [
+                        {"name": "Media", "path": r"D:\Media", "is_dir": True, "size_formatted": "Folder"},
+                        {"name": "Backups", "path": r"D:\Backups", "is_dir": True, "size_formatted": "Folder"},
+                    ],
+                },
+                created_at=now_dt,
+                updated_at=now_dt,
+            )
+        if action == "search_files" and dir_p == r"D:\Media":
+            return TaskResponse(
+                id="t-search",
+                title="Search Media",
+                description="search",
+                target_device=TaskTargetDevice.WINDOWS,
+                priority=TaskPriority.HIGH,
+                status=TaskStatus.COMPLETED,
+                result_data={
+                    "folder": r"D:\Media",
+                    "files": [
+                        {
+                            "name": "One Punch Man S01E09 [720p BD x265 10bit Multi Audio] ESub.mkv",
+                            "path": r"D:\Media\Movies\One Punch Men\One Punch Man S01E09 [720p BD x265 10bit Multi Audio] ESub.mkv",
+                            "is_dir": False,
+                            "size_formatted": "180.0 MB",
+                        },
+                        {
+                            "name": "One Punch Man S01E08 [720p].mkv",
+                            "path": r"D:\Media\Movies\One Punch Men\One Punch Man S01E08 [720p].mkv",
+                            "is_dir": False,
+                            "size_formatted": "175.0 MB",
+                        },
+                    ],
+                },
+                created_at=now_dt,
+                updated_at=now_dt,
+            )
+        return None
+
+    agent = AutonomousFileAgent(search_fn=_mock_search, task_runner=_mock_task_runner)
+    resolved = agent.resolve_file_query(
+        prompt="ডি ড্রাইভের ওয়ান পাঞ্চ ম্যান ফোল্ডারের সিজন ওয়ানের এপিসোড নাইন কোনটা",
+        query="One Punch Man Season 1 Episode 9",
+        folder_hint="One Punch Man",
+        drive_letter="D",
+    )
+    assert resolved["steps_used"] <= 4
+    assert "One Punch Man S01E09" in resolved["message"]
+    assert "D:/Media/Movies/One Punch Men/" in resolved["message"]
+
+    # 4. Dispatch endpoint delegates Bangla episode lookup cleanly without shell commands
+    with patch("decision_router.api.routes.route.autonomous_file_agent.resolve_file_query", return_value=resolved):
+        cls_res = client.post(
+            "/api/v1/router/dispatch",
+            json={"prompt": "ডি ড্রাইভের ওয়ান পাঞ্চ ম্যান ফোল্ডারের সিজন ওয়ানের এপিসোড নাইন কোনটা"},
+        )
+        # With offline supervisor disabled, check classify directly routes when intent=file_management
+        assert cls_res.status_code == 200
+
+
+
 
 
 

@@ -1219,6 +1219,7 @@ class SettingsView extends StatefulWidget {
   final VoidCallback onRefreshAll;
   final CharacterProfileItem? characterProfile;
   final Future<void> Function(Map<String, dynamic> patch)? onUpdateCharacter;
+  final FileIndexStatsItem? initialIndexStats;
 
   const SettingsView({
     super.key,
@@ -1229,6 +1230,7 @@ class SettingsView extends StatefulWidget {
     required this.onRefreshAll,
     this.characterProfile,
     this.onUpdateCharacter,
+    this.initialIndexStats,
   });
 
   @override
@@ -1238,14 +1240,40 @@ class SettingsView extends StatefulWidget {
 class _SettingsViewState extends State<SettingsView> {
   late TextEditingController _gatewayController;
   late TextEditingController _charNameController;
+  late TextEditingController _includePathController;
+  late TextEditingController _excludePathController;
   String? _statusMsg;
   bool _testing = false;
+  FileIndexStatsItem? _indexStats;
+  bool _updatingIndex = false;
 
   @override
   void initState() {
     super.initState();
     _gatewayController = TextEditingController(text: apiService.gatewayBaseUrl);
     _charNameController = TextEditingController(text: widget.characterProfile?.name ?? 'Jarvis');
+    _includePathController = TextEditingController();
+    _excludePathController = TextEditingController();
+    _indexStats = widget.initialIndexStats;
+    if (_indexStats == null) {
+      _loadIndexStats();
+    }
+  }
+
+  Future<void> _loadIndexStats() async {
+    final stats = await apiService.getFileIndexStats();
+    if (!mounted || stats == null) return;
+    setState(() => _indexStats = stats);
+  }
+
+  Future<void> _patchIndexConfig(Map<String, dynamic> patch) async {
+    setState(() => _updatingIndex = true);
+    final updated = await apiService.updateFileIndexConfig(patch);
+    if (!mounted) return;
+    setState(() {
+      _updatingIndex = false;
+      if (updated != null) _indexStats = updated;
+    });
   }
 
   @override
@@ -1262,6 +1290,8 @@ class _SettingsViewState extends State<SettingsView> {
   void dispose() {
     _gatewayController.dispose();
     _charNameController.dispose();
+    _includePathController.dispose();
+    _excludePathController.dispose();
     super.dispose();
   }
 
@@ -1434,7 +1464,215 @@ class _SettingsViewState extends State<SettingsView> {
             ),
           ),
         ],
+        const SizedBox(height: 16),
+        _buildColdIndexerCard(),
       ],
+    );
+  }
+
+  Widget _buildColdIndexerCard() {
+    final stats = _indexStats ?? const FileIndexStatsItem();
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1F30),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Cold File Indexer & Drives',
+                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.refresh, size: 18, color: Colors.cyanAccent),
+                tooltip: 'Refresh indexer stats',
+                onPressed: _updatingIndex ? null : _loadIndexStats,
+              ),
+              ElevatedButton.icon(
+                onPressed: _updatingIndex ? null : () => _patchIndexConfig({'trigger_rescan': true}),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0891B2),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                icon: const Icon(Icons.youtube_searched_for, size: 15),
+                label: Text(stats.rescanRequested ? 'Rescan Queued' : 'Rescan Now', style: const TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _IndexMetricBadge(label: 'Files', value: '${stats.totalFiles}', color: const Color(0xFF22D3EE)),
+              _IndexMetricBadge(label: 'Chunks', value: '${stats.totalChunks}', color: const Color(0xFFA78BFA)),
+              _IndexMetricBadge(label: 'Vectors', value: '${stats.cloudEmbeddedChunks}', color: Colors.tealAccent),
+              _IndexMetricBadge(label: 'Pending', value: '${stats.pendingCloudChunks}', color: Colors.amberAccent),
+              if (stats.drives.isNotEmpty)
+                _IndexMetricBadge(label: 'Drives', value: stats.drives.join(', '), color: Colors.lightBlueAccent),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Pause Background Indexing', style: TextStyle(color: Colors.white, fontSize: 13)),
+            subtitle: Text('Temporarily pauses cold disk scanning and embedding queue', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+            value: stats.paused,
+            activeThumbColor: Colors.amberAccent,
+            onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'paused': v}),
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Quota-Safe Cloud Embeddings', style: TextStyle(color: Colors.white, fontSize: 13)),
+            subtitle: Text('Enriches documents with 768d Gemini vectors at low RPM/RPD caps', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+            value: stats.onlineEmbeddingEnabled,
+            activeThumbColor: const Color(0xFF22D3EE),
+            onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'online_embedding_enabled': v}),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _includePathController,
+                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                  decoration: InputDecoration(
+                    hintText: 'Include folder/drive (e.g. D:\\Media)',
+                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+                    filled: true,
+                    fillColor: const Color(0xFF121624),
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: _updatingIndex
+                    ? null
+                    : () {
+                        final p = _includePathController.text.trim();
+                        if (p.isNotEmpty && !stats.includePaths.contains(p)) {
+                          _includePathController.clear();
+                          _patchIndexConfig({'include_paths': [...stats.includePaths, p]});
+                        }
+                      },
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6), foregroundColor: Colors.white),
+                child: const Text('Include', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          if (stats.includePaths.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: stats.includePaths
+                  .map(
+                    (p) => Chip(
+                      label: Text(p, style: const TextStyle(color: Colors.white, fontSize: 11)),
+                      backgroundColor: const Color(0xFF121624),
+                      deleteIconColor: Colors.grey.shade400,
+                      onDeleted: _updatingIndex
+                          ? null
+                          : () => _patchIndexConfig({
+                                'include_paths': stats.includePaths.where((x) => x != p).toList(),
+                              }),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _excludePathController,
+                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                  decoration: InputDecoration(
+                    hintText: 'Exclude folder/pattern (e.g. D:\\Backups)',
+                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+                    filled: true,
+                    fillColor: const Color(0xFF121624),
+                    isDense: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: _updatingIndex
+                    ? null
+                    : () {
+                        final p = _excludePathController.text.trim();
+                        if (p.isNotEmpty && !stats.excludePaths.contains(p)) {
+                          _excludePathController.clear();
+                          _patchIndexConfig({'exclude_paths': [...stats.excludePaths, p]});
+                        }
+                      },
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF334155), foregroundColor: Colors.white),
+                child: const Text('Exclude', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          if (stats.excludePaths.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: stats.excludePaths
+                  .map(
+                    (p) => Chip(
+                      label: Text(p, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                      backgroundColor: const Color(0xFF121624),
+                      deleteIconColor: Colors.grey.shade400,
+                      onDeleted: _updatingIndex
+                          ? null
+                          : () => _patchIndexConfig({
+                                'exclude_paths': stats.excludePaths.where((x) => x != p).toList(),
+                              }),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _IndexMetricBadge extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _IndexMetricBadge({required this.label, required this.value, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        '$label: $value',
+        style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600),
+      ),
     );
   }
 }
