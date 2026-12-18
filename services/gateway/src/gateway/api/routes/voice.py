@@ -153,7 +153,7 @@ async def proxy_live_voice_ws(
 
     async with aiohttp.ClientSession() as session:
         try:
-            async with session.ws_connect(upstream_url, timeout=10.0) as upstream_ws:
+            async with session.ws_connect(upstream_url, timeout=10.0, heartbeat=25.0) as upstream_ws:
                 async def _c2u() -> None:
                     while True:
                         msg = await websocket.receive()
@@ -162,7 +162,15 @@ async def proxy_live_voice_ws(
                         if msg.get("bytes"):
                             await upstream_ws.send_bytes(msg["bytes"])
                         elif msg.get("text"):
-                            await upstream_ws.send_str(msg["text"])
+                            raw_txt = msg["text"]
+                            try:
+                                ctrl = json.loads(raw_txt)
+                                if ctrl.get("type") == "text" and ctrl.get("text"):
+                                    _flush_turn()
+                                    user_buf.append(str(ctrl["text"]))
+                            except Exception:
+                                pass
+                            await upstream_ws.send_str(raw_txt)
 
                 async def _u2c() -> None:
                     async for msg in upstream_ws:
@@ -179,7 +187,7 @@ async def proxy_live_voice_ws(
                                 elif etype == "action_result" and ev.get("text"):
                                     assistant_buf.clear()
                                     assistant_buf.append(ev["text"])
-                                elif etype == "turn_complete":
+                                elif etype in ("turn_complete", "interrupted"):
                                     _flush_turn()
                             except Exception:
                                 pass

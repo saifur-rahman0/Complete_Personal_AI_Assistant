@@ -130,6 +130,8 @@ class VoiceController extends ChangeNotifier {
   Future<void> Function(String transcript)? onTranscriptReady;
   void Function(String transcript)? onStreamTranscript;
   void Function(String replyText)? onStreamReply;
+  void Function(String text, bool isFinal)? onLiveUserText;
+  void Function(String text, bool isFinal)? onLiveAssistantText;
   Future<void> Function()? onStreamCompleted;
 
   VoiceSettings get settings => _settings;
@@ -144,6 +146,12 @@ class VoiceController extends ChangeNotifier {
   bool get isSpeaking => _state == VoiceSessionState.speaking;
   bool get isPaused => _state == VoiceSessionState.paused;
   bool get isLiveSession => _isLiveSession;
+  bool get hasPendingLiveTurn =>
+      _isLiveSession &&
+      (_liveUserBuf.isNotEmpty ||
+          _liveAssistantBuf.isNotEmpty ||
+          _state == VoiceSessionState.speaking ||
+          _state == VoiceSessionState.thinking);
 
   AudioRecorder _ensureRecorder() {
     _recorder ??= AudioRecorder();
@@ -314,7 +322,9 @@ class VoiceController extends ChangeNotifier {
       _pcmPlayer.onTurnDrained = () {
         _aiPlaybackEndAt = DateTime.now();
         if (!_isLiveSession) return;
+        _speakWaveTimer?.cancel();
         if (_state == VoiceSessionState.speaking) {
+          _resetWaveform();
           _state = VoiceSessionState.listening;
           _statusMessage = 'Live • Listening...';
           notifyListeners();
@@ -559,9 +569,9 @@ class VoiceController extends ChangeNotifier {
     if (_settings.isMuted) return;
     _pcmPlaybackBuf.add(pcmOut);
     if (_pcmPlayer.isSupported) {
-      // Stonic start_cushion_secs (~1.0s = 48,000B @ 24kHz PCM16) on first buffer,
-      // then feed 400ms (19,200B) slices continuously into Windows waveOut (0ms gap).
-      final threshold = _liveTurnAudioStarted ? 19200 : 48000;
+      // Stonic start_cushion_secs (~1.0s = 48,000B @ 24kHz PCM16) before starting playback,
+      // then feed every 50ms+ (2,400B) chunk immediately into Windows waveOut so the FIFO never starves.
+      final threshold = _liveTurnAudioStarted ? 2400 : 48000;
       if (_pcmPlaybackBuf.length >= threshold) {
         _flushPcmBufferToQueue();
       }
@@ -591,6 +601,7 @@ class VoiceController extends ChangeNotifier {
       if (_state != VoiceSessionState.speaking) {
         _state = VoiceSessionState.speaking;
         _statusMessage = 'Speaking (Gemini 4 Live)';
+        _startSpeakingWaveformAnimation();
         notifyListeners();
       }
       if (_pcmPlayer.isSupported) {
@@ -654,7 +665,11 @@ class VoiceController extends ChangeNotifier {
     if (userText.isNotEmpty) {
       _liveUserBuf.clear();
       _lastUserPrompt = userText;
-      onStreamTranscript?.call(userText);
+      if (onLiveUserText != null) {
+        onLiveUserText!(userText, true);
+      } else {
+        onStreamTranscript?.call(userText);
+      }
     }
   }
 
@@ -663,7 +678,11 @@ class VoiceController extends ChangeNotifier {
     if (replyText.isNotEmpty) {
       _liveAssistantBuf.clear();
       _lastSpokenText = replyText;
-      onStreamReply?.call(replyText);
+      if (onLiveAssistantText != null) {
+        onLiveAssistantText!(replyText, true);
+      } else {
+        onStreamReply?.call(replyText);
+      }
     }
   }
 
@@ -690,7 +709,11 @@ class VoiceController extends ChangeNotifier {
       final t = (data['text'] as String?) ?? '';
       if (t.isNotEmpty) {
         _liveUserBuf.write(t);
-        _statusMessage = 'You: ${_liveUserBuf.toString().trim()}';
+        final current = _liveUserBuf.toString().trim();
+        _statusMessage = 'You: $current';
+        if (current.isNotEmpty) {
+          onLiveUserText?.call(current, false);
+        }
         notifyListeners();
       }
     } else if (type == 'output_transcript') {
@@ -698,7 +721,11 @@ class VoiceController extends ChangeNotifier {
       final t = (data['text'] as String?) ?? '';
       if (t.isNotEmpty) {
         _liveAssistantBuf.write(t);
-        _currentSpokenSentence = _liveAssistantBuf.toString().trim();
+        final current = _liveAssistantBuf.toString().trim();
+        _currentSpokenSentence = current;
+        if (current.isNotEmpty) {
+          onLiveAssistantText?.call(current, false);
+        }
         notifyListeners();
       }
     } else if (type == 'action_result') {
@@ -707,13 +734,19 @@ class VoiceController extends ChangeNotifier {
       if (text.isNotEmpty) {
         _lastSpokenText = text;
         _liveAssistantBuf.clear();
-        onStreamReply?.call(text);
+        if (onLiveAssistantText != null) {
+          onLiveAssistantText!(text, true);
+        } else {
+          onStreamReply?.call(text);
+        }
       }
     } else if (type == 'interrupted') {
       _liveGeneration++;
       _liveTurnAudioStarted = false;
       _pcmPlaybackBuf.clear();
       _liveWavQueue.clear();
+      _speakWaveTimer?.cancel();
+      _resetWaveform();
       _pcmPlayer.stop();
       if (_segmentCompleter != null && !_segmentCompleter!.isCompleted) {
         _segmentCompleter!.complete();

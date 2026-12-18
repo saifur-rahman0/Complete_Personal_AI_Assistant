@@ -207,6 +207,7 @@ def test_live_voice_ws_proxy_persists_turns():
         with client.websocket_connect("/api/v1/voice/ws/live?voice_id=bd_mix_female&device_id=win-test") as ws:
             ready = ws.receive_json()
             assert ready["model"] == "gemini-4-live"
+            ws.send_text(json.dumps({"type": "text", "text": "Typed live note"}))
             ws.send_bytes(b"\x01\x02")
             assert ws.receive_json()["type"] == "input_transcript"
             assert ws.receive_bytes() == b"\xAA\xBB"
@@ -214,6 +215,7 @@ def test_live_voice_ws_proxy_persists_turns():
             assert ws.receive_json()["type"] == "turn_complete"
 
     chats = client.get("/api/v1/chats").json()
+    assert any(m["text"] == "Typed live note" for m in chats)
     assert any(m["text"] == "Hello Jarvis" for m in chats)
     assert any(m["text"] == "Hi! Great to hear from you." for m in chats)
 

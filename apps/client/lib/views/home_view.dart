@@ -62,6 +62,8 @@ class _HomeViewState extends State<HomeView> {
   Timer? _clockTimer;
   DateTime _now = DateTime.now();
   int _pollTick = 0;
+  int? _liveUserBubbleIndex;
+  int? _liveAssistantBubbleIndex;
 
   @override
   void initState() {
@@ -93,6 +95,46 @@ class _HomeViewState extends State<HomeView> {
       });
       _scrollChatToBottom();
     };
+    voiceController.onLiveUserText = (text, isFinal) {
+      if (!mounted || text.isEmpty) return;
+      setState(() {
+        if (_isSleepMode) _isSleepMode = false;
+        if (_selectedTab == 0) _selectedTab = 1;
+        if (_liveUserBubbleIndex != null && _liveUserBubbleIndex! < _messages.length) {
+          _messages[_liveUserBubbleIndex!]['text'] = text;
+        } else {
+          _messages.add({
+            'role': 'user',
+            'text': text,
+            'created_at': DateTime.now().toIso8601String(),
+          });
+          _liveUserBubbleIndex = _messages.length - 1;
+        }
+        if (isFinal) {
+          _liveUserBubbleIndex = null;
+        }
+      });
+      _scrollChatToBottom();
+    };
+    voiceController.onLiveAssistantText = (text, isFinal) {
+      if (!mounted || text.isEmpty) return;
+      setState(() {
+        if (_liveAssistantBubbleIndex != null && _liveAssistantBubbleIndex! < _messages.length) {
+          _messages[_liveAssistantBubbleIndex!]['text'] = text;
+        } else {
+          _messages.add({
+            'role': 'assistant',
+            'text': text,
+            'created_at': DateTime.now().toIso8601String(),
+          });
+          _liveAssistantBubbleIndex = _messages.length - 1;
+        }
+        if (isFinal) {
+          _liveAssistantBubbleIndex = null;
+        }
+      });
+      _scrollChatToBottom();
+    };
     voiceController.onStreamCompleted = () async {
       await _refreshData(silent: true, forceMemories: true);
       Future.delayed(const Duration(seconds: 2), () {
@@ -110,6 +152,8 @@ class _HomeViewState extends State<HomeView> {
     voiceController.onTranscriptReady = null;
     voiceController.onStreamTranscript = null;
     voiceController.onStreamReply = null;
+    voiceController.onLiveUserText = null;
+    voiceController.onLiveAssistantText = null;
     voiceController.onStreamCompleted = null;
     _clockTimer?.cancel();
     _chatScrollController.dispose();
@@ -241,9 +285,11 @@ class _HomeViewState extends State<HomeView> {
 
           _extractTelemetryFromTasks(tasks);
 
-          if (sharedChats.isNotEmpty || _chatSearchQuery.isNotEmpty) {
+          if ((sharedChats.isNotEmpty || _chatSearchQuery.isNotEmpty) && !voiceController.hasPendingLiveTurn) {
             _messages.clear();
             _messages.addAll(sharedChats);
+            _liveUserBubbleIndex = null;
+            _liveAssistantBubbleIndex = null;
           }
           for (final task in tasks) {
             if (task.status.toLowerCase() == 'completed' &&

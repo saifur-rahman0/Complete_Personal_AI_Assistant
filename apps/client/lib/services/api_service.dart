@@ -556,7 +556,7 @@ class ApiService {
   }
 
   /// Fetches shared cross-device chat history from Gateway database
-  Future<List<Map<String, String>>> getChatHistory({int limit = 100, String? query}) async {
+  Future<List<Map<String, String>>> getChatHistory({int limit = 250, String? query}) async {
     try {
       final params = <String, String>{'limit': '$limit'};
       if (query != null && query.trim().isNotEmpty) {
