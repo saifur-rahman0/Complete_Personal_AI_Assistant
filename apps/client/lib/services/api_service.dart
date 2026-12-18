@@ -86,6 +86,21 @@ class ApiService {
     }
   }
 
+  Future<dynamic> _httpRequest(String method, String url, {Map<String, dynamic>? body}) async {
+    final uri = Uri.parse(url);
+    final request = await _client.openUrl(method, uri);
+    if (body != null) {
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      request.add(utf8.encode(jsonEncode(body)));
+    }
+    final response = await request.close();
+    final responseBody = await response.transform(utf8.decoder).join();
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return responseBody.isNotEmpty ? jsonDecode(responseBody) : {};
+    }
+    throw HttpException('HTTP ${response.statusCode}: $responseBody', uri: uri);
+  }
+
   /// Sends user prompt to Decision Router to classify and auto-dispatch
   Future<RouteResult> dispatchPrompt(
     String prompt, {
@@ -336,9 +351,17 @@ class ApiService {
     }
   }
 
-  /// Fetches contextual memories stored in Postgres / pgvector
-  Future<List<MemoryEntryItem>> getMemories({String? category}) async {
-    final query = (category != null && category.isNotEmpty) ? '?category=$category' : '';
+  /// Fetches contextual memories across Working, Short-Term, Long-Term & Archival tiers
+  Future<List<MemoryEntryItem>> getMemories({
+    String? category,
+    String? tier,
+    bool includeArchived = true,
+  }) async {
+    final qp = <String, String>{};
+    if (category != null && category.isNotEmpty) qp['category'] = category;
+    if (tier != null && tier.isNotEmpty) qp['tier'] = tier;
+    qp['include_archived'] = includeArchived.toString();
+    final query = '?${Uri(queryParameters: qp).query}';
     try {
       final data = await _httpGet('$gatewayBaseUrl/api/v1/memory$query');
       final list = (data as List<dynamic>?) ?? [];
@@ -354,13 +377,21 @@ class ApiService {
     }
   }
 
-  /// Stores a new memory fact, note, or preference
+  /// Stores a new memory fact, preference, procedural rule, or note
   Future<MemoryEntryItem?> storeMemory({
     required String content,
     String category = 'note',
+    String? tier,
+    double importance = 0.65,
     Map<String, dynamic> metadata = const {},
   }) async {
-    final body = {'content': content, 'category': category, 'metadata': metadata};
+    final body = {
+      'content': content,
+      'category': category,
+      if (tier != null && tier.isNotEmpty) 'tier': tier,
+      'importance': importance,
+      'metadata': metadata,
+    };
     try {
       final data = await _httpPost('$gatewayBaseUrl/api/v1/memory', body);
       return MemoryEntryItem.fromJson(data);
@@ -374,16 +405,60 @@ class ApiService {
     }
   }
 
-  /// Searches contextual memories semantically via pgvector / token overlap
+  /// Updates, promotes, or archives a memory entry
+  Future<MemoryEntryItem?> updateMemory(
+    String entryId, {
+    String? content,
+    String? tier,
+    String? category,
+    bool? archived,
+  }) async {
+    final body = <String, dynamic>{
+      'content': ?content,
+      'tier': ?tier,
+      'category': ?category,
+      'archived': ?archived,
+    };
+    try {
+      final data = await _httpRequest('PATCH', '$gatewayBaseUrl/api/v1/memory/$entryId', body: body);
+      return MemoryEntryItem.fromJson(data as Map<String, dynamic>);
+    } catch (_) {
+      try {
+        final data = await _httpRequest('PATCH', '$automationServiceBaseUrl/api/v1/memory/$entryId', body: body);
+        return MemoryEntryItem.fromJson(data as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  /// Deletes a memory entry
+  Future<bool> deleteMemory(String entryId) async {
+    try {
+      await _httpRequest('DELETE', '$gatewayBaseUrl/api/v1/memory/$entryId');
+      return true;
+    } catch (_) {
+      try {
+        await _httpRequest('DELETE', '$automationServiceBaseUrl/api/v1/memory/$entryId');
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  /// Searches contextual memories semantically across tiers
   Future<List<MemoryEntryItem>> searchMemories({
     required String query,
     String? category,
+    String? tier,
     int limit = 10,
     double minSimilarity = 0.1,
   }) async {
     final body = {
       'query': query,
       if (category != null && category.isNotEmpty) 'category': category,
+      if (tier != null && tier.isNotEmpty) 'tier': tier,
       'limit': limit,
       'min_similarity': minSimilarity,
     };
@@ -398,6 +473,48 @@ class ApiService {
         return list.map((e) => MemoryEntryItem.fromJson(e as Map<String, dynamic>)).toList();
       } catch (_) {
         return [];
+      }
+    }
+  }
+
+  Future<MemoryStatsItem?> getMemoryStats() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/memory/stats');
+      return MemoryStatsItem.fromJson(data as Map<String, dynamic>);
+    } catch (_) {
+      try {
+        final data = await _httpGet('$automationServiceBaseUrl/api/v1/memory/stats');
+        return MemoryStatsItem.fromJson(data as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<List<MemoryEventItem>> getMemoryEvents({int limit = 25}) async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/memory/events?limit=$limit');
+      final list = (data as List<dynamic>?) ?? [];
+      return list.map((e) => MemoryEventItem.fromJson(e as Map<String, dynamic>)).toList();
+    } catch (_) {
+      try {
+        final data = await _httpGet('$automationServiceBaseUrl/api/v1/memory/events?limit=$limit');
+        final list = (data as List<dynamic>?) ?? [];
+        return list.map((e) => MemoryEventItem.fromJson(e as Map<String, dynamic>)).toList();
+      } catch (_) {
+        return [];
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>?> consolidateMemories() async {
+    try {
+      return await _httpPost('$gatewayBaseUrl/api/v1/memory/consolidate', {});
+    } catch (_) {
+      try {
+        return await _httpPost('$automationServiceBaseUrl/api/v1/memory/consolidate', {});
+      } catch (_) {
+        return null;
       }
     }
   }

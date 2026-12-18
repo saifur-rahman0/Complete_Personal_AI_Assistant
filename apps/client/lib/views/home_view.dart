@@ -94,7 +94,10 @@ class _HomeViewState extends State<HomeView> {
       _scrollChatToBottom();
     };
     voiceController.onStreamCompleted = () async {
-      await _refreshData(silent: true);
+      await _refreshData(silent: true, forceMemories: true);
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) _refreshData(silent: true, forceMemories: true);
+      });
     };
     _refreshData();
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -185,7 +188,7 @@ class _HomeViewState extends State<HomeView> {
     }
   }
 
-  Future<void> _refreshData({bool silent = false}) async {
+  Future<void> _refreshData({bool silent = false, bool forceMemories = false}) async {
     if (_isRefreshing) return;
     _isRefreshing = true;
 
@@ -194,7 +197,7 @@ class _HomeViewState extends State<HomeView> {
       if (!mounted) return;
 
       if (online) {
-        final bool fetchFull = !silent || (_pollTick % 4 == 0);
+        final bool fetchFull = !silent || forceMemories || _selectedTab == 3 || (_pollTick % 4 == 0);
         if (silent) {
           _pollTick++;
         }
@@ -314,7 +317,10 @@ class _HomeViewState extends State<HomeView> {
             _scrollChatToBottom();
           },
         );
-        await _refreshData(silent: true);
+        await _refreshData(silent: true, forceMemories: true);
+        Future.delayed(const Duration(seconds: 2), () {
+          if (mounted) _refreshData(silent: true, forceMemories: true);
+        });
         return;
       }
 
@@ -342,7 +348,10 @@ class _HomeViewState extends State<HomeView> {
       });
       _scrollChatToBottom();
 
-      await _refreshData(silent: true);
+      await _refreshData(silent: true, forceMemories: true);
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) _refreshData(silent: true, forceMemories: true);
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -549,6 +558,7 @@ class _HomeViewState extends State<HomeView> {
                       selectedIndex: _selectedTab,
                       onSelectTab: (idx) {
                         setState(() => _selectedTab = idx);
+                        if (idx == 3) _refreshData(forceMemories: true);
                         Navigator.pop(context);
                       },
                       isBackendOnline: _isBackendOnline,
@@ -582,7 +592,10 @@ class _HomeViewState extends State<HomeView> {
               if (isMedium)
                 AppSidebar(
                   selectedIndex: _selectedTab,
-                  onSelectTab: (idx) => setState(() => _selectedTab = idx),
+                  onSelectTab: (idx) {
+                    setState(() => _selectedTab = idx);
+                    if (idx == 3) _refreshData(forceMemories: true);
+                  },
                   isBackendOnline: _isBackendOnline,
                   isPaired: apiService.isPaired,
                   isQuietMode: _isQuietMode,
@@ -618,7 +631,10 @@ class _HomeViewState extends State<HomeView> {
                   cpuHistory: _cpuHistory,
                   latencyHistory: apiService.latencyHistory,
                   onDispatchCommand: (cmd) => _handleCommand(cmd),
-                  onSelectTab: (idx) => setState(() => _selectedTab = idx),
+                  onSelectTab: (idx) {
+                    setState(() => _selectedTab = idx);
+                    if (idx == 3) _refreshData(forceMemories: true);
+                  },
                   onOpenSync: _showSyncDialog,
                   onOpenResearchModal: _openResearchDialog,
                   onOpenReminderModal: _openNewReminderDialog,
@@ -630,7 +646,10 @@ class _HomeViewState extends State<HomeView> {
               : NavigationBar(
                   backgroundColor: const Color(0xFF141825),
                   selectedIndex: _selectedTab < 4 ? _selectedTab : 0,
-                  onDestinationSelected: (idx) => setState(() => _selectedTab = idx),
+                  onDestinationSelected: (idx) {
+                    setState(() => _selectedTab = idx);
+                    if (idx == 3) _refreshData(forceMemories: true);
+                  },
                   destinations: [
                     const NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
                     const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),

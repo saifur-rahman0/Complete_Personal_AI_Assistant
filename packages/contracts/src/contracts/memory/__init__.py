@@ -1,15 +1,31 @@
 from contracts.memory.models import (
     MemoryCategory,
+    MemoryConsolidateRequest,
+    MemoryConsolidateResponse,
     MemoryEntryCreate,
     MemoryEntryResponse,
+    MemoryEntryUpdate,
+    MemoryEventResponse,
+    MemoryRecallRequest,
+    MemoryRecallResponse,
     MemorySearchRequest,
     MemorySearchResponse,
+    MemoryStatsResponse,
+    MemoryTier,
 )
 
 __all__ = [
     "MemoryCategory",
+    "MemoryConsolidateRequest",
+    "MemoryConsolidateResponse",
     "MemoryEntryCreate",
     "MemoryEntryResponse",
+    "MemoryEntryUpdate",
+    "MemoryEventResponse",
+    "MemoryRecallRequest",
+    "MemoryRecallResponse",
     "MemorySearchRequest",
     "MemorySearchResponse",
+    "MemoryStatsResponse",
+    "MemoryTier",
 ]

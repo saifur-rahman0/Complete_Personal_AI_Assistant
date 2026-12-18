@@ -50,7 +50,14 @@ class RightContextPanel extends StatelessWidget {
           (r) => r != null && (r.isPending || r.isDue),
           orElse: () => null,
         );
-    final latestMemory = memories.isNotEmpty ? memories.first : null;
+    final workingMemory = memories.cast<MemoryEntryItem?>().firstWhere(
+          (m) => m != null && !m.archived && m.tier == 'working',
+          orElse: () => null,
+        );
+    final longTermMemory = memories.cast<MemoryEntryItem?>().firstWhere(
+          (m) => m != null && !m.archived && m.tier == 'long_term',
+          orElse: () => memories.isNotEmpty ? memories.first : null,
+        );
     final recentMsgs = messages.length > 3 ? messages.sublist(messages.length - 3) : messages;
 
     return Container(
@@ -120,10 +127,10 @@ class RightContextPanel extends StatelessWidget {
             title: 'Current Task & Memory',
             trailing: IconButton(
               icon: Icon(Icons.open_in_new_rounded, size: 15, color: Colors.grey.shade400),
-              tooltip: 'Open Workspaces & Memory',
+              tooltip: 'Open Memory & Knowledge',
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
-              onPressed: () => onSelectTab(2),
+              onPressed: () => onSelectTab(3),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -133,6 +140,14 @@ class RightContextPanel extends StatelessWidget {
                   label: 'Active',
                   value: activeTask != null ? activeTask.title : 'Idle — Ready for commands',
                 ),
+                if (workingMemory != null) ...[
+                  const SizedBox(height: 8),
+                  _ContextLineItem(
+                    barColor: const Color(0xFF22D3EE),
+                    label: 'Working Memory',
+                    value: '"${workingMemory.content}"',
+                  ),
+                ],
                 const SizedBox(height: 8),
                 _ContextLineItem(
                   barColor: const Color(0xFF6366F1),
@@ -142,10 +157,10 @@ class RightContextPanel extends StatelessWidget {
                 const SizedBox(height: 8),
                 _ContextLineItem(
                   barColor: const Color(0xFFC084FC),
-                  label: 'Memory Snippet',
-                  value: latestMemory != null
-                      ? '"${latestMemory.content}"'
-                      : '"Store preferences in Memory tab"',
+                  label: 'Long-Term Memory (${memories.where((m) => !m.archived).length})',
+                  value: longTermMemory != null
+                      ? '"${longTermMemory.content}"'
+                      : '"Jarvis learns automatically as you chat"',
                 ),
               ],
             ),

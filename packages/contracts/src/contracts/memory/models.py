@@ -4,31 +4,69 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
+class MemoryTier(str, Enum):
+    WORKING = "working"
+    SHORT_TERM = "short_term"
+    LONG_TERM = "long_term"
+    ARCHIVAL = "archival"
+
+
 class MemoryCategory(str, Enum):
     PREFERENCE = "preference"
     FACT = "fact"
     NOTE = "note"
     CONTEXT = "context"
+    EPISODIC = "episodic"
+    PROCEDURAL = "procedural"
+    REASONING = "reasoning"
+    SUMMARY = "summary"
 
 
 class MemoryEntryCreate(BaseModel):
-    content: str = Field(..., description="Fact or note content to remember", min_length=1)
-    category: MemoryCategory = Field(default=MemoryCategory.NOTE, description="Category of memory")
+    content: str = Field(..., description="Fact, preference, episode, or reasoning content", min_length=1)
+    category: MemoryCategory = Field(default=MemoryCategory.NOTE, description="Semantic category of memory")
+    tier: Optional[MemoryTier] = Field(default=None, description="Target cognitive tier (auto-inferred if omitted)")
+    importance: float = Field(default=0.6, ge=0.0, le=1.0, description="Retention priority between 0.0 and 1.0")
+    confidence: float = Field(default=0.85, ge=0.0, le=1.0, description="Confidence score between 0.0 and 1.0")
+    source: str = Field(default="manual", description="Origin (manual, auto_learned, consolidated, voice_live, working_state)")
+    tags: List[str] = Field(default_factory=list, description="Topical tags for recall and grouping")
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Arbitrary metadata attributes")
+
+
+class MemoryEntryUpdate(BaseModel):
+    content: Optional[str] = Field(default=None, min_length=1)
+    category: Optional[MemoryCategory] = None
+    tier: Optional[MemoryTier] = None
+    importance: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    archived: Optional[bool] = None
+    tags: Optional[List[str]] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 
 class MemoryEntryResponse(BaseModel):
     id: str = Field(..., description="Unique memory entry ID")
     content: str
     category: MemoryCategory
+    tier: MemoryTier = Field(default=MemoryTier.LONG_TERM)
+    importance: float = Field(default=0.6, ge=0.0, le=1.0)
+    confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    recall_count: int = Field(default=0, ge=0)
+    source: str = Field(default="manual")
+    tags: List[str] = Field(default_factory=list)
+    archived: bool = Field(default=False)
     metadata: Dict[str, Any] = Field(default_factory=dict)
     similarity: Optional[float] = Field(default=None, description="Relevance score between 0.0 and 1.0 when queried")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    last_accessed_at: Optional[datetime] = Field(default=None)
 
 
 class MemorySearchRequest(BaseModel):
     query: str = Field(..., description="Search query or context to match against memory", min_length=1)
     category: Optional[MemoryCategory] = Field(default=None, description="Optional category filter")
+    tier: Optional[MemoryTier] = Field(default=None, description="Optional memory tier filter")
+    include_archived: bool = Field(default=True, description="Include archival tier results in search")
     limit: int = Field(default=5, ge=1, le=50, description="Maximum number of items to return")
     min_similarity: float = Field(default=0.2, ge=0.0, le=1.0, description="Minimum relevance score threshold")
 
@@ -36,3 +74,54 @@ class MemorySearchRequest(BaseModel):
 class MemorySearchResponse(BaseModel):
     results: List[MemoryEntryResponse]
     total: int
+
+
+class MemoryRecallRequest(BaseModel):
+    query: str = Field(..., min_length=1, description="Current prompt or query requiring contextual recall")
+    device_context: str = Field(default="windows")
+    limit_per_tier: int = Field(default=4, ge=1, le=15)
+    include_archival: bool = Field(default=True)
+    reinforce: bool = Field(default=True, description="Increment recall_count & refresh access timestamp for recalled entries")
+
+
+class MemoryRecallResponse(BaseModel):
+    working: List[MemoryEntryResponse] = Field(default_factory=list)
+    short_term: List[MemoryEntryResponse] = Field(default_factory=list)
+    long_term: List[MemoryEntryResponse] = Field(default_factory=list)
+    archival: List[MemoryEntryResponse] = Field(default_factory=list)
+    formatted_context: str = Field(default="", description="Structured prompt block ready for LLM injection")
+    reasoning_trace: List[str] = Field(default_factory=list, description="Explanation of recall selection & reinforcement")
+
+
+class MemoryConsolidateRequest(BaseModel):
+    stm_promotion_threshold: int = Field(default=2, ge=1, description="Recalls needed to auto-promote STM -> LTM")
+    stm_max_active: int = Field(default=20, ge=5, description="Max unarchived STM episodes before archiving older low-importance items")
+    working_ttl_hours: int = Field(default=12, ge=1, description="Hours before stale working memory entries roll into STM/archival")
+    summary_notes: List[str] = Field(default_factory=list, description="Optional pre-computed session summaries to store as archival/STM")
+
+
+class MemoryConsolidateResponse(BaseModel):
+    promoted_to_long_term: int = 0
+    archived_count: int = 0
+    deduplicated_count: int = 0
+    expired_working_count: int = 0
+    notes: List[str] = Field(default_factory=list)
+
+
+class MemoryEventResponse(BaseModel):
+    id: str
+    memory_id: Optional[str] = None
+    event_type: str
+    detail: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class MemoryStatsResponse(BaseModel):
+    backend: str = "sqlite"
+    total: int = 0
+    working: int = 0
+    short_term: int = 0
+    long_term: int = 0
+    archival: int = 0
+    auto_learned: int = 0
+    total_recalls: int = 0

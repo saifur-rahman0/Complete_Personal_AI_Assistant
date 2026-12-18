@@ -11,9 +11,11 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 import aiohttp
 from fastapi import WebSocket, WebSocketDisconnect
 
+from contracts.memory.models import MemoryCategory, MemoryTier
 from contracts.router.models import RouteRequest
 from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
+from decision_router.memory_coordinator import memory_coordinator
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
 
 logger = logging.getLogger("decision_router.voice.live_relay")
@@ -44,6 +46,7 @@ def build_live_setup_payload(
     voice_id: str = "bd_mix_female",
     language_mode: str = "bangla_mixed",
     emotional_intensity: float = 0.65,
+    memory_context: str = "",
 ) -> Dict[str, Any]:
     """Builds the initial BidiGenerateContentSetup JSON frame for Gemini Live."""
     voice_name = resolve_live_voice_name(voice_id)
@@ -51,13 +54,15 @@ def build_live_setup_payload(
         language_mode=language_mode,
         voice_mode=True,
         emotional_intensity=emotional_intensity,
+        memory_context=memory_context,
     )
     live_instruction = (
         f"{base_instruction}\n\n"
         "Real-Time Spoken Companion Rules:\n"
         "- Speak expressively with natural human warmth, cadence, subtle sighs/pauses, and authentic emotion matching the user.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n"
-        "- For files, folders, apps, CPU/battery telemetry, reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first."
+        "- For files, folders, apps, CPU/battery telemetry, reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first.\n"
+        "- Use `recall_memory` when the user asks about past topics, preferences, or older facts, and `remember_fact` whenever they ask you to remember something important."
     )
 
     return {
@@ -93,7 +98,45 @@ def build_live_setup_payload(
                                 },
                                 "required": ["command"],
                             },
-                        }
+                        },
+                        {
+                            "name": "recall_memory",
+                            "description": (
+                                "Search Working, Short-Term, Long-Term, and Archival memory for past conversations, preferences, facts, or habits."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "query": {
+                                        "type": "STRING",
+                                        "description": "Keywords or topic to search across cognitive memory tiers.",
+                                    }
+                                },
+                                "required": ["query"],
+                            },
+                        },
+                        {
+                            "name": "remember_fact",
+                            "description": "Store an important fact, user preference, or learned rule into persistent AI memory.",
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "content": {
+                                        "type": "STRING",
+                                        "description": "Concise fact or preference to remember.",
+                                    },
+                                    "category": {
+                                        "type": "STRING",
+                                        "description": "One of: fact, preference, procedural, episodic, reasoning.",
+                                    },
+                                    "tier": {
+                                        "type": "STRING",
+                                        "description": "One of: working, short_term, long_term.",
+                                    },
+                                },
+                                "required": ["content"],
+                            },
+                        },
                     ]
                 }
             ],
@@ -120,6 +163,7 @@ async def _connect_gemini_live(
     voice_id: str,
     language_mode: str,
     emotional_intensity: float,
+    memory_context: str = "",
     setup_builder: Optional[Callable[[str], Dict[str, Any]]] = None,
 ) -> tuple[aiohttp.ClientWebSocketResponse, str]:
     api_key = settings.GEMINI_API_KEY
@@ -146,6 +190,7 @@ async def _connect_gemini_live(
                     voice_id=voice_id,
                     language_mode=language_mode,
                     emotional_intensity=emotional_intensity,
+                    memory_context=memory_context,
                 )
             )
             await ws.send_str(json.dumps(setup_payload))
@@ -181,6 +226,14 @@ async def relay_live_voice_session(
 ) -> None:
     """Runs bidirectional audio + tool-calling relay between client WebSocket and Gemini Live."""
     await client_ws.accept()
+    live_memory_context = await asyncio.to_thread(
+        memory_coordinator.recall_for_prompt,
+        "user preferences, personal profile, habits, and active focus",
+        device_context=device_context,
+        limit_per_tier=4,
+    )
+    turn_user_buf: List[str] = []
+    turn_assistant_buf: List[str] = []
 
     async with aiohttp.ClientSession() as session:
         try:
@@ -189,6 +242,7 @@ async def relay_live_voice_session(
                 voice_id=voice_id,
                 language_mode=language_mode,
                 emotional_intensity=emotional_intensity,
+                memory_context=live_memory_context,
             )
         except Exception as e:
             logger.warning("Gemini Live session start failed: %s", e)
@@ -227,9 +281,11 @@ async def relay_live_voice_session(
                     if ctype == "audio_end":
                         await gemini_ws.send_str(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))
                     elif ctype == "text" and ctrl.get("text"):
+                        typed = str(ctrl["text"])
+                        turn_user_buf.append(typed)
                         await gemini_ws.send_str(json.dumps({
                             "clientContent": {
-                                "turns": [{"role": "user", "parts": [{"text": str(ctrl["text"])}]}],
+                                "turns": [{"role": "user", "parts": [{"text": typed}]}],
                                 "turnComplete": True,
                             }
                         }))
@@ -258,10 +314,12 @@ async def relay_live_voice_session(
                 if sc:
                     in_tx = (sc.get("inputTranscription") or {}).get("text")
                     if in_tx:
+                        turn_user_buf.append(in_tx)
                         await client_ws.send_json({"type": "input_transcript", "text": in_tx})
 
                     out_tx = (sc.get("outputTranscription") or {}).get("text")
                     if out_tx:
+                        turn_assistant_buf.append(out_tx)
                         await client_ws.send_json({"type": "output_transcript", "text": out_tx})
 
                     for part in (sc.get("modelTurn") or {}).get("parts", []):
@@ -274,9 +332,19 @@ async def relay_live_voice_session(
                     if sc.get("interrupted"):
                         await client_ws.send_json({"type": "interrupted"})
                     if sc.get("turnComplete"):
+                        u_txt = "".join(turn_user_buf).strip()
+                        a_txt = "".join(turn_assistant_buf).strip()
+                        turn_user_buf.clear()
+                        turn_assistant_buf.clear()
+                        if u_txt:
+                            memory_coordinator.schedule_learning(
+                                user_prompt=u_txt,
+                                assistant_reply=a_txt,
+                                source="voice_live",
+                            )
                         await client_ws.send_json({"type": "turn_complete"})
 
-                # 2. Workstation tool calls from Gemini Live
+                # 2. Workstation + cognitive memory tool calls from Gemini Live
                 tool_call = data.get("toolCall")
                 if tool_call:
                     responses = []
@@ -284,7 +352,46 @@ async def relay_live_voice_session(
                         fn_id = fn.get("id", "")
                         fn_name = fn.get("name", "")
                         args = fn.get("args") or {}
-                        if fn_name == "dispatch_assistant_action":
+                        if fn_name == "recall_memory":
+                            query = str(args.get("query") or "").strip()
+                            hits = await asyncio.to_thread(memory_coordinator.search_memory_sync, query, 5)
+                            summary_lines = [
+                                f"[{h.get('tier', 'long_term')}/{h.get('category', 'fact')}] {h.get('content', '')}"
+                                for h in hits
+                            ]
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {
+                                    "matches": summary_lines or ["No matching archived or long-term memory found."]
+                                },
+                            })
+                        elif fn_name == "remember_fact":
+                            content = str(args.get("content") or "").strip()
+                            cat_s = str(args.get("category") or "fact").lower()
+                            tier_s = str(args.get("tier") or "long_term").lower()
+                            try:
+                                cat_enum = MemoryCategory(cat_s)
+                            except ValueError:
+                                cat_enum = MemoryCategory.FACT
+                            try:
+                                tier_enum = MemoryTier(tier_s)
+                            except ValueError:
+                                tier_enum = MemoryTier.LONG_TERM
+                            saved = await asyncio.to_thread(
+                                memory_coordinator.store_memory_sync,
+                                content=content,
+                                category=cat_enum,
+                                tier=tier_enum,
+                                importance=0.88,
+                                source="voice_live",
+                            )
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {"stored": bool(saved), "content": content},
+                            })
+                        elif fn_name == "dispatch_assistant_action":
                             cmd = str(args.get("command") or "").strip()
                             try:
                                 dispatch_res = await asyncio.to_thread(

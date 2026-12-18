@@ -15,6 +15,7 @@ import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/models/voice_settings.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
 import 'package:personal_ai_assistant_apps/services/windows_pcm_player.dart';
+import 'package:personal_ai_assistant_apps/views/workspace_views.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_bar_widget.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_controls_sheet.dart';
 
@@ -174,7 +175,8 @@ void main() {
 
     await tester.tap(find.text('Memory & Knowledge'));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Add Memory or Preference'), findsOneWidget);
+    expect(find.text('Cognitive AI Memory Architecture'), findsOneWidget);
+    expect(find.text('Teach or Store Memory'), findsOneWidget);
   });
 
   testWidgets('DeviceSyncDialog smoke test', (WidgetTester tester) async {
@@ -328,6 +330,61 @@ void main() {
       player.stop();
       expect(player.hasPendingAudio, isFalse);
     }
+  });
+
+  testWidgets('Cognitive MemoryKnowledgeView renders tiers, stats, and cards', (WidgetTester tester) async {
+    final now = DateTime.now();
+    final memories = [
+      MemoryEntryItem.fromJson({
+        'id': 'm1',
+        'content': 'Currently organizing tax invoices',
+        'category': 'context',
+        'tier': 'working',
+        'importance': 0.7,
+        'recall_count': 1,
+        'source': 'working_state',
+        'tags': ['taxes'],
+        'created_at': now.toIso8601String(),
+      }),
+      MemoryEntryItem.fromJson({
+        'id': 'm2',
+        'content': 'User prefers concise Bangla-English replies',
+        'category': 'preference',
+        'tier': 'long_term',
+        'importance': 0.92,
+        'recall_count': 4,
+        'source': 'auto_learned',
+        'tags': ['language'],
+        'created_at': now.toIso8601String(),
+      }),
+    ];
+
+    final stats = MemoryStatsItem.fromJson({
+      'backend': 'sqlite',
+      'total': 2,
+      'working': 1,
+      'short_term': 0,
+      'long_term': 1,
+      'archival': 0,
+      'auto_learned': 1,
+      'total_recalls': 5,
+    });
+    expect(stats.longTerm, 1);
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: MemoryKnowledgeView(
+          memories: memories,
+          onRefreshMemories: _noop,
+        ),
+      ),
+    ));
+
+    expect(find.text('Cognitive AI Memory Architecture'), findsOneWidget);
+    expect(find.text('Working (1)'), findsOneWidget);
+    expect(find.text('Long-Term (1)'), findsOneWidget);
+    expect(find.text('User prefers concise Bangla-English replies'), findsOneWidget);
+    expect(find.text('Consolidate AI'), findsOneWidget);
   });
 }
 

@@ -1,10 +1,20 @@
-import logging
-import math
-import os
+from collections import deque
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
-from contracts.memory.models import MemoryCategory, MemoryEntryResponse
+import logging
+import os
+from typing import Deque, Dict, List, Optional, Tuple
+import uuid
+from contracts.memory.models import (
+    MemoryCategory,
+    MemoryEntryResponse,
+    MemoryEventResponse,
+    MemoryStatsResponse,
+    MemoryTier,
+)
 from contracts.reminders.models import ReminderResponse, ReminderStatus
+from automation_service.config import settings
+from automation_service.repository.memory_scoring import cosine_similarity, score_memory_entry
+from automation_service.repository.sqlite_memory import SqliteMemoryRepository
 
 logger = logging.getLogger("automation_service.repository")
 
@@ -43,9 +53,12 @@ class InMemoryReminderRepository:
 
 
 class InMemoryMemoryRepository:
+    backend_name = "memory"
+
     def __init__(self) -> None:
         self._entries: Dict[str, MemoryEntryResponse] = {}
         self._vectors: Dict[str, List[float]] = {}
+        self._events: Deque[MemoryEventResponse] = deque(maxlen=150)
 
     def save(
         self,
@@ -60,39 +73,55 @@ class InMemoryMemoryRepository:
     def get(self, entry_id: str) -> Optional[MemoryEntryResponse]:
         return self._entries.get(entry_id)
 
-    def list(self, category: Optional[MemoryCategory] = None) -> List[MemoryEntryResponse]:
+    def delete(self, entry_id: str) -> bool:
+        existed = entry_id in self._entries
+        self._entries.pop(entry_id, None)
+        self._vectors.pop(entry_id, None)
+        return existed
+
+    def list(
+        self,
+        category: Optional[MemoryCategory] = None,
+        tier: Optional[MemoryTier] = None,
+        include_archived: bool = True,
+    ) -> List[MemoryEntryResponse]:
         entries = list(self._entries.values())
         if category:
             entries = [e for e in entries if e.category == category]
-        return sorted(entries, key=lambda x: x.created_at, reverse=True)
+        if tier:
+            entries = [e for e in entries if e.tier == tier]
+        if not include_archived:
+            entries = [e for e in entries if not e.archived]
+        return sorted(entries, key=lambda x: (x.updated_at, x.created_at), reverse=True)
 
     def search(
         self,
         query: str,
         query_vector: Optional[List[float]] = None,
         category: Optional[MemoryCategory] = None,
+        tier: Optional[MemoryTier] = None,
+        include_archived: bool = True,
         limit: int = 5,
         min_similarity: float = 0.2,
     ) -> List[MemoryEntryResponse]:
         results: List[Tuple[float, MemoryEntryResponse]] = []
-        query_tokens = set(query.lower().split())
+        now = datetime.now(timezone.utc)
 
         for entry_id, entry in self._entries.items():
             if category and entry.category != category:
                 continue
+            if tier and entry.tier != tier:
+                continue
+            if not include_archived and entry.archived:
+                continue
 
-            similarity = 0.0
-
-            # 1. Cosine similarity if vectors exist
-            if query_vector and entry_id in self._vectors:
-                entry_vector = self._vectors[entry_id]
-                similarity = self._cosine_similarity(query_vector, entry_vector)
-            else:
-                # 2. Token overlap similarity fallback
-                entry_tokens = set(entry.content.lower().split())
-                if query_tokens and entry_tokens:
-                    overlap = query_tokens.intersection(entry_tokens)
-                    similarity = len(overlap) / max(len(query_tokens), 1)
+            similarity = score_memory_entry(
+                entry,
+                self._vectors.get(entry_id),
+                query,
+                query_vector,
+                now=now,
+            )
 
             if similarity >= min_similarity:
                 entry_copy = entry.model_copy()
@@ -102,16 +131,66 @@ class InMemoryMemoryRepository:
         results.sort(key=lambda x: x[0], reverse=True)
         return [entry for _, entry in results[:limit]]
 
+    def get_vectors(self, entry_ids: List[str]) -> Dict[str, List[float]]:
+        return {eid: self._vectors[eid] for eid in entry_ids if eid in self._vectors}
+
+    def record_recall(self, entry_ids: List[str]) -> List[MemoryEntryResponse]:
+        now = datetime.now(timezone.utc)
+        updated: List[MemoryEntryResponse] = []
+        for eid in entry_ids:
+            entry = self._entries.get(eid)
+            if entry:
+                new_entry = entry.model_copy(
+                    update={
+                        "recall_count": entry.recall_count + 1,
+                        "last_accessed_at": now,
+                        "updated_at": now,
+                    }
+                )
+                self._entries[eid] = new_entry
+                updated.append(new_entry)
+        return updated
+
+    def log_event(self, event_type: str, detail: str, memory_id: Optional[str] = None) -> MemoryEventResponse:
+        ev = MemoryEventResponse(
+            id=f"mev_{uuid.uuid4().hex[:10]}",
+            memory_id=memory_id,
+            event_type=event_type,
+            detail=detail,
+            created_at=datetime.now(timezone.utc),
+        )
+        self._events.appendleft(ev)
+        return ev
+
+    def list_events(self, limit: int = 30) -> List[MemoryEventResponse]:
+        return list(self._events)[:limit]
+
+    def stats(self) -> MemoryStatsResponse:
+        counts = {"working": 0, "short_term": 0, "long_term": 0, "archival": 0}
+        auto_learned = 0
+        total_recalls = 0
+        for e in self._entries.values():
+            if e.archived or e.tier == MemoryTier.ARCHIVAL:
+                counts["archival"] += 1
+            elif e.tier.value in counts:
+                counts[e.tier.value] += 1
+            if e.source in ("auto_learned", "voice_live", "consolidated"):
+                auto_learned += 1
+            total_recalls += e.recall_count
+        return MemoryStatsResponse(
+            backend=self.backend_name,
+            total=len(self._entries),
+            working=counts["working"],
+            short_term=counts["short_term"],
+            long_term=counts["long_term"],
+            archival=counts["archival"],
+            auto_learned=auto_learned,
+            total_recalls=total_recalls,
+        )
+
     @staticmethod
     def _cosine_similarity(v1: List[float], v2: List[float]) -> float:
-        if not v1 or not v2 or len(v1) != len(v2):
-            return 0.0
-        dot = sum(a * b for a, b in zip(v1, v2))
-        norm1 = math.sqrt(sum(a * a for a in v1))
-        norm2 = math.sqrt(sum(b * b for b in v2))
-        if norm1 == 0 or norm2 == 0:
-            return 0.0
-        return dot / (norm1 * norm2)
+        return cosine_similarity(v1, v2)
 
 
 def _create_automation_repos():
@@ -124,8 +203,12 @@ def _create_automation_repos():
             )
             return PostgresReminderRepository(db_url), PostgresMemoryRepository(db_url)
         except Exception as e:
-            logger.warning(f"PostgreSQL automation repository init failed ({e}); falling back to in-memory.")
-    return InMemoryReminderRepository(), InMemoryMemoryRepository()
+            logger.warning(f"PostgreSQL automation repository init failed ({e}); falling back to SQLite.")
+    try:
+        return InMemoryReminderRepository(), SqliteMemoryRepository(settings.MEMORY_DB_PATH)
+    except Exception as e:
+        logger.warning(f"SQLite memory repository init failed ({e}); using in-memory fallback.")
+        return InMemoryReminderRepository(), InMemoryMemoryRepository()
 
 
 reminder_repo, memory_repo = _create_automation_repos()

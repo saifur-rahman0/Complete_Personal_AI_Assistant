@@ -6,7 +6,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from automation_service.api.routes import memory_router, reminders_router
 from automation_service.config import settings
+from automation_service.domain.memory_store import contextual_memory_store
 from automation_service.domain.scheduler import reminder_scheduler
+from contracts.memory.models import MemoryConsolidateRequest
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,12 +19,17 @@ logger = logging.getLogger("automation_service")
 
 
 async def reminder_monitor_loop():
-    """Background task checking periodically for due reminders."""
+    """Background task checking due reminders and running periodic cognitive memory consolidation."""
+    ticks = 0
     while True:
         try:
             due = reminder_scheduler.check_due_reminders()
             if due:
                 logger.info(f"[MONITOR] Currently {len(due)} reminder(s) due!")
+            ticks += 1
+            if ticks >= 1800:
+                ticks = 0
+                contextual_memory_store.consolidate(MemoryConsolidateRequest())
         except Exception as e:
             logger.error(f"Error checking due reminders: {e}", exc_info=True)
         await asyncio.sleep(settings.POLL_INTERVAL_SECONDS)

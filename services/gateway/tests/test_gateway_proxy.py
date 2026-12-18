@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
 import httpx
-from gateway.api.routes import chats as chats_route, dispatch as dispatch_route, voice as voice_route
+from gateway.api.routes import chats as chats_route, dispatch as dispatch_route, memory as memory_route, voice as voice_route
 from gateway.chat_store import ChatMessageStore
 from gateway.main import app
 
@@ -18,6 +18,7 @@ def isolated_chat_store(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(chats_route, "chat_store", temp_store)
     monkeypatch.setattr(dispatch_route, "chat_store", temp_store)
+    monkeypatch.setattr(memory_route, "chat_store", temp_store)
     monkeypatch.setattr(voice_route, "chat_store", temp_store)
     yield temp_store
 
@@ -215,4 +216,36 @@ def test_live_voice_ws_proxy_persists_turns():
     chats = client.get("/api/v1/chats").json()
     assert any(m["text"] == "Hello Jarvis" for m in chats)
     assert any(m["text"] == "Hi! Great to hear from you." for m in chats)
+
+
+def test_proxy_memory_lifecycle_and_consolidate_chat_digest(isolated_chat_store):
+    for i in range(12):
+        isolated_chat_store.add_message(role="user", text=f"Discussed project topic #{i}", device="windows")
+
+    captured = {}
+
+    async def _fake_request(method, url, **kwargs):
+        captured["method"] = method
+        captured["url"] = url
+        captured["json"] = kwargs.get("json")
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "promoted_to_long_term": 1,
+            "archived_count": 0,
+            "deduplicated_count": 0,
+            "expired_working_count": 0,
+            "notes": ["ok"],
+        }
+        return resp
+
+    with patch("httpx.AsyncClient.request", side_effect=_fake_request):
+        res = client.post("/api/v1/memory/consolidate", json={})
+
+    assert res.status_code == 200
+    assert captured["method"] == "POST"
+    assert captured["url"] == "/api/v1/memory/consolidate"
+    assert len(captured["json"]["summary_notes"]) == 1
+    assert "Discussed project topic" in captured["json"]["summary_notes"][0]
+
 

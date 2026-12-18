@@ -12,6 +12,7 @@ from decision_router.classifiers.laya_classifier import neural_laya_classifier
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
+from decision_router.memory_coordinator import memory_coordinator
 
 logger = logging.getLogger("decision_router.api")
 router = APIRouter(prefix="/api/v1/router", tags=["router"])
@@ -142,6 +143,7 @@ def _format_conversational_response(
     language_mode: str = "bangla_mixed",
     voice_mode: bool = False,
     emotional_intensity: float = 0.65,
+    device_context: str = "windows",
 ) -> str:
     lower = prompt.strip().lower()
 
@@ -180,13 +182,19 @@ def _format_conversational_response(
     if "how are you" in lower or "kemon acho" in lower or "কেমন আছ" in lower:
         return "I'm doing great, thank you for asking! Everything is running smoothly here. How are you doing today?"
 
-    # 2. Try local or cloud LLM with pruned multi-turn conversation history and personality tuning
+    # 2. Recall Working/STM/LTM/Archival memory & working reasoning, then call LLM
+    memory_context = memory_coordinator.recall_for_prompt(
+        prompt,
+        history=history,
+        device_context=device_context,
+    )
     llm_reply = llm_extractor.generate_chat_response(
         prompt,
         history=history,
         language_mode=language_mode,
         voice_mode=voice_mode,
         emotional_intensity=emotional_intensity,
+        memory_context=memory_context,
     )
     if llm_reply:
         return llm_reply
@@ -215,12 +223,43 @@ def _wait_for_task_completion(task_id: str, timeout_seconds: float = 3.0) -> Opt
     return None
 
 
+def _finalize_dispatch(
+    req: RouteRequest,
+    decision: RouteDecision,
+    response: DispatchResponse,
+) -> DispatchResponse:
+    """Updates working memory and schedules autonomous continuous learning asynchronously."""
+    try:
+        memory_coordinator.capture_explicit_fast_memories(
+            prompt=req.prompt,
+            intent=decision.intent.value,
+            action_taken=decision.structured_action,
+            source="auto_learned",
+        )
+        memory_coordinator.schedule_learning(
+            user_prompt=req.prompt,
+            assistant_reply=response.message,
+            history=req.history,
+            intent=decision.intent.value,
+            action_taken=decision.structured_action,
+            source="auto_learned",
+        )
+    except Exception:
+        pass
+    return response
+
+
 @router.post(
     "/dispatch",
     response_model=DispatchResponse,
     summary="Classify prompt and automatically create task in task-service",
 )
 def dispatch_prompt(req: RouteRequest) -> DispatchResponse:
+    result = _dispatch_prompt_inner(req)
+    return _finalize_dispatch(req, result.decision, result)
+
+
+def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
     try:
         decision = classify_prompt(req)
     except Exception as e:
@@ -401,12 +440,19 @@ def dispatch_prompt(req: RouteRequest) -> DispatchResponse:
             )
 
     if decision.intent == IntentType.GENERAL_QUERY:
+        memory_coordinator.capture_explicit_fast_memories(
+            prompt=req.prompt,
+            intent=decision.intent.value,
+            action_taken=decision.structured_action,
+            source="auto_learned",
+        )
         conversational_reply = _format_conversational_response(
             req.prompt,
             history=req.history,
             language_mode=req.language_mode,
             voice_mode=req.voice_mode,
             emotional_intensity=req.emotional_intensity,
+            device_context=req.device_context,
         )
         return DispatchResponse(
             decision=decision,
