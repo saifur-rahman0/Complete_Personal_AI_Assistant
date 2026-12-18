@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import json
 import logging
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from uuid import uuid4
 import httpx
 
 from contracts.files import FileHybridMatch, FileHybridSearchRequest, FileHybridSearchResponse
@@ -16,6 +18,8 @@ from contracts.tasks.models import (
     TaskStatus,
     TaskTargetDevice,
 )
+from decision_router.agents.orchestrator import agent_orchestrator
+from decision_router.classifiers.llm_extractor import format_local_datetime_context, llm_extractor
 from decision_router.config import settings
 
 logger = logging.getLogger("decision_router.file_agent")
@@ -266,16 +270,97 @@ def _short_date(iso_str: Optional[str]) -> str:
         return str(iso_str)[:10]
 
 
+_FILE_BRAIN_TOOLS: List[Dict[str, Any]] = [
+    {
+        "functionDeclarations": [
+            {
+                "name": "search_file_index",
+                "description": (
+                    "Search the cold file index database (SQLite FTS5 + vectors + metadata + date range) "
+                    "across all indexed drives (C, D, E, F). Start here for fast lookup by topic, content, date, or episode."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Search topic, filename, keywords, or normalized episode code like 'S01E09'."},
+                        "folder_hint": {"type": "STRING"},
+                        "drive_letter": {"type": "STRING"},
+                        "file_type": {"type": "STRING"},
+                        "media_kind": {"type": "STRING"},
+                        "date_hint": {"type": "STRING"},
+                        "limit": {"type": "INTEGER"},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "get_index_stats",
+                "description": "Check what drives, file counts, pending cloud embeddings, and pause status are currently in the cold file index DB.",
+                "parameters": {"type": "OBJECT", "properties": {}},
+            },
+            {
+                "name": "list_directory",
+                "description": "List immediate files and folders inside a Windows directory or non-OS drive root (e.g. 'D:\\', 'E:\\', 'D:\\Media'). Supports fuzzy folder matching.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "directory_path": {"type": "STRING", "description": "Clean Windows directory path (NEVER a shell command like dir)."},
+                    },
+                    "required": ["directory_path"],
+                },
+            },
+            {
+                "name": "search_files",
+                "description": "Search files recursively on live disk inside a specific directory using a simple glob pattern (e.g. '*', '*.pdf', '*.mkv').",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "directory_path": {"type": "STRING"},
+                        "pattern": {"type": "STRING"},
+                        "recursive": {"type": "BOOLEAN"},
+                    },
+                    "required": ["directory_path"],
+                },
+            },
+            {
+                "name": "read_file_content",
+                "description": "Read a safe text preview of a specific discovered file to verify it matches the user's question.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "file_path": {"type": "STRING"},
+                    },
+                    "required": ["file_path"],
+                },
+            },
+        ]
+    }
+]
+
+_FILE_BRAIN_SYSTEM_PROMPT = """You are the autonomous File & Workspace Agent brain inside the user's Windows PC.
+YOU decide which tool to call step-by-step until you verify the exact answer from real data:
+1. Prefer `search_file_index` first (fast DB search across metadata, content chunks, dates, and fuzzy episode names).
+2. If the index misses or a drive/folder might not be scanned yet, inspect `get_index_stats`, `list_directory` (supports `D:\\`, `E:\\`, `F:\\`), or `search_files` inside the right subfolder.
+3. Use `read_file_content` when the user asks about a file's internal details and snippets aren't enough.
+4. NEVER fabricate paths, never output CMD/PowerShell commands, and never claim a file is deleted/moved/copied (this brain is read & investigation only; destructive actions go through approval workflow).
+5. When presenting found files or folders, ALWAYS format each match as a clickable markdown link:
+   `• [exact_file_name](file:///D:/path/to/file) — size • YYYY-MM-DD` (use `📁 ` prefix for folders).
+   Include a `  > Snippet: ...` line when quoting document contents.
+6. Reply in the user's language (warm Bangla/Banglish if asked in Bangla/Banglish, clear English if English)."""
+
+
 class AutonomousFileAgent:
     """
-    Bounded multi-step autonomous File Agent (`max_steps = 4`):
-      1. Hybrid indexed search (SQLite metadata/date + FTS5 + 768d/256d vectors + fuzzy episode normalization)
-      2. Drive / root folder discovery fallback via windows-agent if index misses
-      3. Fuzzy folder drill-down (`One Punch Man` -> `D:\\Media\\Movies\\One Punch Men`)
-      4. Grounded clickable markdown formatting with excerpts & modified dates
+    LLM-driven autonomous File Agent (`max_steps = 5`):
+      - Primary brain: bounded Gemini ReAct tool-calling loop where the MODEL itself picks
+        every next step (index DB search, index stats, drive listing, fuzzy folder walk, content read).
+      - Safety: read-only investigation tools only; never runs shell commands.
+      - Live dashboard visibility: reports `brain_file_*` active state to `agent_orchestrator`.
+      - Offline fallback: deterministic 4-step resolver if Gemini is unavailable.
     """
 
     MAX_STEPS = 4
+    MAX_BRAIN_STEPS = 5
 
     def __init__(
         self,
@@ -284,12 +369,14 @@ class AutonomousFileAgent:
         embed_fn: Optional[Callable[[str], Optional[List[float]]]] = None,
         search_fn: Optional[Callable[[FileHybridSearchRequest], Optional[FileHybridSearchResponse]]] = None,
         task_runner: Optional[Callable[[str, Dict[str, Any], float], Optional[TaskResponse]]] = None,
+        tool_step_fn: Optional[Callable[..., Optional[Dict[str, Any]]]] = None,
     ) -> None:
         self._automation_url = (automation_url or settings.AUTOMATION_SERVICE_URL).rstrip("/")
         self._task_url = (task_url or settings.TASK_SERVICE_URL).rstrip("/")
         self._embed_fn = embed_fn
         self._search_fn = search_fn
         self._task_runner = task_runner
+        self._tool_step_fn = tool_step_fn
 
     def embed_query_768d(self, query: str) -> Optional[List[float]]:
         if self._embed_fn is not None:
@@ -432,6 +519,220 @@ class AutonomousFileAgent:
             lines.append(f"{prefix}[{name}]({_format_file_url(path)}){suffix}")
         return "\n".join(lines)
 
+    def _get_index_stats(self) -> Dict[str, Any]:
+        try:
+            with httpx.Client(base_url=self._automation_url, timeout=3.0) as client:
+                r = client.get("/api/v1/files/index/stats")
+                if r.status_code == 200:
+                    return r.json()
+        except Exception as e:
+            return {"error": str(e)}
+        return {"error": "unavailable"}
+
+    def _run_brain_tool(
+        self,
+        name: str,
+        args: Dict[str, Any],
+    ) -> Tuple[Dict[str, Any], Optional[TaskResponse]]:
+        if name == "get_index_stats":
+            return self._get_index_stats(), None
+
+        if name == "search_file_index":
+            q = translate_bangla_file_terms(str(args.get("query") or "")).strip()
+            ep = extract_episode_code(q)
+            d_from, d_to = parse_date_hint(str(args.get("date_hint") or q))
+            use_emb = not ep and len(q.split()) >= 2
+            q_vec = self.embed_query_768d(q) if use_emb else None
+            req = FileHybridSearchRequest(
+                query=q or "*",
+                query_embedding=q_vec,
+                folder_hint=args.get("folder_hint"),
+                drive_letter=(str(args.get("drive_letter")).upper()[:1] if args.get("drive_letter") else None),
+                file_type=args.get("file_type"),
+                media_kind=args.get("media_kind"),
+                date_from=d_from,
+                date_to=d_to,
+                limit=max(1, min(int(args.get("limit") or 12), 25)),
+            )
+            resp = self.search_indexed_files(req)
+            if not resp:
+                return {"results": [], "total_indexed_files": 0}, None
+            return {
+                "total_indexed_files": resp.total_indexed_files,
+                "results": [
+                    {
+                        "file_name": m.file.file_name,
+                        "file_path": m.file.file_path,
+                        "file_url": _format_file_url(m.file.file_path),
+                        "size_bytes": m.file.size_bytes,
+                        "mtime_utc": _short_date(m.file.mtime_utc.isoformat() if isinstance(m.file.mtime_utc, datetime) else str(m.file.mtime_utc or "")),
+                        "score": round(float(m.score), 3),
+                        "matched_chunk": (m.matched_chunk or "")[:360],
+                        "match_reasons": m.match_reasons,
+                    }
+                    for m in resp.results[:15]
+                ],
+            }, None
+
+        if name == "list_directory":
+            dir_p = str(args.get("directory_path") or "").strip()
+            t = self._run_windows_file_task("list_directory", {"directory_path": dir_p}, timeout_seconds=10.0)
+            if not t:
+                return {"error": f"Could not reach windows-agent for list_directory({dir_p})"}, None
+            if t.status != TaskStatus.COMPLETED:
+                return {"status": t.status.value, "error": t.error_message or "failed"}, t
+            files = (t.result_data or {}).get("files", [])
+            return {
+                "folder": (t.result_data or {}).get("folder") or dir_p,
+                "items": [
+                    {
+                        "name": f.get("name"),
+                        "path": f.get("path"),
+                        "file_url": _format_file_url(str(f.get("path") or "")),
+                        "is_dir": bool(f.get("is_dir")),
+                        "size_formatted": f.get("size_formatted", ""),
+                    }
+                    for f in files[:60]
+                ],
+                "total_returned": len(files),
+            }, t
+
+        if name == "search_files":
+            dir_p = str(args.get("directory_path") or "").strip()
+            pat = str(args.get("pattern") or "*").strip()
+            rec = bool(args.get("recursive", True))
+            t = self._run_windows_file_task(
+                "search_files",
+                {"directory_path": dir_p, "pattern": pat, "recursive": rec},
+                timeout_seconds=12.0,
+            )
+            if not t:
+                return {"error": f"Could not reach windows-agent for search_files({dir_p})"}, None
+            if t.status != TaskStatus.COMPLETED:
+                return {"status": t.status.value, "error": t.error_message or "failed"}, t
+            files = (t.result_data or {}).get("files", [])
+            return {
+                "folder": (t.result_data or {}).get("folder") or dir_p,
+                "items": [
+                    {
+                        "name": f.get("name"),
+                        "path": f.get("path"),
+                        "file_url": _format_file_url(str(f.get("path") or "")),
+                        "is_dir": bool(f.get("is_dir")),
+                        "size_formatted": f.get("size_formatted", ""),
+                    }
+                    for f in files[:60]
+                ],
+                "total_returned": len(files),
+            }, t
+
+        if name == "read_file_content":
+            fp = str(args.get("file_path") or "").strip()
+            t = self._run_windows_file_task("read_file", {"file_path": fp}, timeout_seconds=10.0)
+            if not t:
+                return {"error": f"Could not read file {fp}"}, None
+            if t.status != TaskStatus.COMPLETED:
+                return {"status": t.status.value, "error": t.error_message or "failed"}, t
+            return {
+                "file_path": fp,
+                "summary": (t.result_summary or "")[:1200],
+                "content": str((t.result_data or {}).get("content") or "")[:2000],
+            }, t
+
+        return {"error": f"Unknown file agent tool: {name}"}, None
+
+    def _run_llm_brain_loop(
+        self,
+        *,
+        prompt: str,
+        query: str,
+        folder_hint: Optional[str],
+        drive_letter: Optional[str],
+        file_type: Optional[str],
+        media_kind: Optional[str],
+        date_hint: Optional[str],
+    ) -> Optional[Dict[str, Any]]:
+        if self._tool_step_fn is None and (not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none"):
+            return None
+
+        hints = {
+            "user_prompt": prompt,
+            "query": query or prompt,
+            "folder_hint": folder_hint,
+            "drive_letter": drive_letter or normalize_drive_letter(f"{prompt} {query}"),
+            "file_type": file_type,
+            "media_kind": media_kind,
+            "date_hint": date_hint,
+            "normalized_episode": extract_episode_code(f"{prompt} {query}"),
+        }
+        sys_prompt = f"{_FILE_BRAIN_SYSTEM_PROMPT}\nCurrent Local Date & Time: {format_local_datetime_context()}."
+        contents: List[Dict[str, Any]] = [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "text": (
+                            f"Find and verify what the user needs:\n{json.dumps(hints, ensure_ascii=False)}\n"
+                            "Decide your tool calls step by step."
+                        )
+                    }
+                ],
+            }
+        ]
+
+        last_task: Optional[TaskResponse] = None
+        steps = 0
+        while steps < self.MAX_BRAIN_STEPS:
+            steps += 1
+            if self._tool_step_fn is not None:
+                step_res = self._tool_step_fn(system_prompt=sys_prompt, contents=contents, tools=_FILE_BRAIN_TOOLS)
+            else:
+                step_res = llm_extractor.run_tool_step(
+                    system_prompt=sys_prompt,
+                    contents=contents,
+                    tools=_FILE_BRAIN_TOOLS,
+                    temperature=0.15,
+                    max_output_tokens=750,
+                    timeout=12.0,
+                )
+            if not step_res:
+                return None if steps == 1 else None
+
+            calls = step_res.get("tool_calls") or []
+            if step_res.get("content"):
+                contents.append(step_res["content"])
+            if not calls:
+                final_txt = str(step_res.get("text") or "").strip()
+                if final_txt:
+                    return {
+                        "message": final_txt,
+                        "task": last_task,
+                        "steps_used": steps,
+                        "source": "file_agent_brain",
+                    }
+                break
+
+            fn_parts: List[Dict[str, Any]] = []
+            for call in calls[:5]:
+                cname = str(call.get("name") or "")
+                cargs = call.get("args") or {}
+                agent_orchestrator.mark_worker_started(
+                    AgentRole.FILE_AGENT.value,
+                    task_id=f"brain_file_{id(self) % 10000}",
+                    task_title=f"Brain: {cname}",
+                )
+                out, maybe_task = self._run_brain_tool(cname, cargs)
+                if maybe_task is not None:
+                    last_task = maybe_task
+                fn_parts.append({
+                    "functionResponse": {
+                        "name": cname,
+                        "response": {"result": json.loads(json.dumps(out, default=str))},
+                    }
+                })
+            contents.append({"role": "user", "parts": fn_parts})
+        return None
+
     def resolve_file_query(
         self,
         *,
@@ -445,7 +746,71 @@ class AutonomousFileAgent:
         limit: int = 12,
     ) -> Dict[str, Any]:
         """
-        Executes up to MAX_STEPS (4) steps to answer a file lookup / content / media question:
+        Primary entry point for File Agent reasoning:
+          1. Marks FILE_AGENT working under a `brain_file_*` task id so the UI shows live progress.
+          2. Runs the Gemini ReAct brain loop (the model decides every tool call).
+          3. Falls back cleanly to deterministic multi-step resolution if Gemini is offline/unavailable.
+        """
+        job_id = f"brain_file_{uuid4().hex[:8]}"
+        agent_orchestrator.mark_worker_started(
+            AgentRole.FILE_AGENT.value,
+            task_id=job_id,
+            task_title=f"Thinking: {(query or prompt)[:48]}",
+        )
+        try:
+            brain_out = self._run_llm_brain_loop(
+                prompt=prompt,
+                query=query,
+                folder_hint=folder_hint,
+                drive_letter=drive_letter,
+                file_type=file_type,
+                media_kind=media_kind,
+                date_hint=date_hint,
+            )
+            if brain_out is not None:
+                agent_orchestrator.mark_worker_finished(
+                    AgentRole.FILE_AGENT.value,
+                    summary=str(brain_out.get("message") or "")[:160],
+                )
+                return brain_out
+
+            fallback = self._deterministic_resolve_file_query(
+                prompt=prompt,
+                query=query,
+                folder_hint=folder_hint,
+                drive_letter=drive_letter,
+                file_type=file_type,
+                media_kind=media_kind,
+                date_hint=date_hint,
+                limit=limit,
+            )
+            agent_orchestrator.mark_worker_finished(
+                AgentRole.FILE_AGENT.value,
+                summary=str(fallback.get("message") or "")[:160],
+            )
+            return fallback
+        except Exception as e:
+            agent_orchestrator.mark_worker_finished(
+                AgentRole.FILE_AGENT.value,
+                summary=str(e),
+                failed=True,
+            )
+            raise
+
+    def _deterministic_resolve_file_query(
+        self,
+        *,
+        prompt: str,
+        query: str = "",
+        folder_hint: Optional[str] = None,
+        drive_letter: Optional[str] = None,
+        file_type: Optional[str] = None,
+        media_kind: Optional[str] = None,
+        date_hint: Optional[str] = None,
+        limit: int = 12,
+    ) -> Dict[str, Any]:
+        """
+        Offline fallback executor (`max_steps = 4`):
           Step 1: Search indexed files & chunks in automation-service.
           Step 2: If index misses & a drive/folder hint is given, list root drive or fuzzy folder on disk.
           Step 3: Pick highest-scoring subdirectory (e.g. Media -> Movies -> One Punch Men) & drill down.

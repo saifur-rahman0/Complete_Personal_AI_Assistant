@@ -15,6 +15,7 @@ from decision_router.agents.file_agent import (
     normalize_drive_letter,
 )
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
+from decision_router.agents.supervisor_brain import supervisor_brain
 from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.laya_classifier import neural_laya_classifier
 from decision_router.classifiers.llm_extractor import llm_extractor
@@ -566,7 +567,6 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
     if decision.intent == IntentType.FILE_MANAGEMENT and decision.structured_action:
         if decision.structured_action == "search_indexed_files":
             pl = dict(decision.structured_payload or {})
-            agent_orchestrator.mark_worker_started(AgentRole.FILE_AGENT.value, task_title="File Agent: Hybrid Index Search")
             try:
                 res = autonomous_file_agent.resolve_file_query(
                     prompt=req.prompt,
@@ -578,15 +578,19 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                     date_hint=pl.get("date_hint"),
                     limit=int(pl.get("limit") or 12),
                 )
-                msg = str(res.get("message") or "No matching files found.")
-                agent_orchestrator.mark_worker_finished(AgentRole.FILE_AGENT.value, summary=msg[:160])
+                raw_msg = str(res.get("message") or "No matching files found.")
+                msg = supervisor_brain.verify_worker_outcome(
+                    prompt=req.prompt,
+                    worker_role=AgentRole.FILE_AGENT.value,
+                    worker_message=raw_msg,
+                    task_status=(res.get("task").status.value if res.get("task") else None),
+                )
                 return DispatchResponse(
                     decision=decision,
                     task=res.get("task"),
                     message=msg,
                 )
             except Exception as e:
-                agent_orchestrator.mark_worker_finished(AgentRole.FILE_AGENT.value, summary=str(e), failed=True)
                 return DispatchResponse(
                     decision=decision,
                     task=None,
@@ -842,6 +846,20 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
     if decision.intent == IntentType.GENERAL_QUERY or (
         decision.intent == IntentType.FILE_MANAGEMENT and not decision.structured_action
     ):
+        # Main Agent (Supervisor) oversight: answers live DB, agent status, and system-health queries directly
+        if re.search(
+            r"\b(which\s+agents?\s+(?:are|is)\s+(?:working|running|active)|agent\s+status|swarm\s+status|supervisor\s+status|database\s+status|index\s+status|pending\s+vectors?)\b"
+            r"|(কোন\s*এজেন্ট.*(?:কাজ|চল)|এজেন্ট.*কি\s*করছে|সব\s*ঠিকমতো\s*(?:চলছে|হচ্ছে)|ডাটাবেজ.*(?:কি|কী)\s*আছে)",
+            req.prompt,
+            re.IGNORECASE,
+        ):
+            sup_out = supervisor_brain.answer_oversight_query(req.prompt, history=req.history)
+            return DispatchResponse(
+                decision=decision.model_copy(update={"agent_role": AgentRole.SUPERVISOR.value}),
+                task=None,
+                message=str(sup_out.get("message") or ""),
+            )
+
         if decision.structured_action == "local_time_query":
             now_local = datetime.now().astimezone()
             time_12 = now_local.strftime("%I:%M %p").lstrip("0")

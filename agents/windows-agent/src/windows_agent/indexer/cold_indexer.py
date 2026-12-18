@@ -143,6 +143,34 @@ class ColdFileIndexer:
         self.running = False
         self._thread: Optional[threading.Thread] = None
         self._cloud_embedder = QuotaSafeCloudEmbedder()
+        self._last_report_mono: float = 0.0
+
+    def _report_worker_activity(
+        self,
+        state: str,
+        *,
+        task_title: Optional[str] = None,
+        summary: Optional[str] = None,
+        force: bool = False,
+    ) -> None:
+        now = time.monotonic()
+        if not force and state == "working" and (now - self._last_report_mono) < 4.5:
+            return
+        self._last_report_mono = now
+        try:
+            with httpx.Client(base_url=settings.ROUTER_SERVICE_URL, timeout=1.5) as client:
+                client.post(
+                    "/api/v1/router/agents/worker-report",
+                    json={
+                        "role": "file_agent",
+                        "state": state,
+                        "task_id": "idx_bg",
+                        "task_title": task_title,
+                        "summary": summary,
+                    },
+                )
+        except Exception:
+            pass
 
     @staticmethod
     def _lower_thread_priority() -> None:
@@ -398,12 +426,28 @@ class ColdFileIndexer:
                 if len(upsert_buf) >= 20:
                     self._upload_batch(upsert_buf[:20])
                     del upsert_buf[:20]
+                    self._report_worker_activity(
+                        "working",
+                        task_title=f"Indexing files ({indexed_total} updated)",
+                        summary=f"Background Cold Indexer scanning {fp.parent}",
+                    )
                     time.sleep(0.03)
             pending_check.clear()
 
+        self._report_worker_activity(
+            "working",
+            task_title="Scanning local drives...",
+            summary=f"Cold Indexer checking {len(roots)} root(s)",
+            force=True,
+        )
         for root in roots:
             if not self.running:
                 break
+            self._report_worker_activity(
+                "working",
+                task_title=f"Scanning {root}",
+                summary=f"Indexed {indexed_total} new/changed file(s) so far",
+            )
             for dirpath, dirnames, filenames in os.walk(str(root)):
                 if not self.running or indexed_total >= max_files_per_pass:
                     break
@@ -438,9 +482,21 @@ class ColdFileIndexer:
             self._upload_batch(upsert_buf)
 
         # Stage 2: Drain up to 3 rate-limited Gemini batchEmbedContents calls per pass
-        self.process_pending_cloud_embeddings(
+        if bool(cfg.get("online_embedding_enabled", True)):
+            self._report_worker_activity(
+                "working",
+                task_title="Embedding pending chunks...",
+                summary="Quota-safe Gemini 768d vector enrichment",
+                force=True,
+            )
+        committed = self.process_pending_cloud_embeddings(
             online_enabled=bool(cfg.get("online_embedding_enabled", True)),
             max_batches=3,
+        )
+        self._report_worker_activity(
+            "idle",
+            summary=f"Cold Indexer idle • +{indexed_total} files, +{committed} vectors",
+            force=True,
         )
         return indexed_total
 

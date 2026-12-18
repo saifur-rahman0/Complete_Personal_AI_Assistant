@@ -87,6 +87,7 @@ class AgentOrchestrator:
             role: AgentWorkerStatus(role=role, label=label)
             for role, label in _DEFAULT_WORKER_LABELS.items()
         }
+        self._external_heartbeats: Dict[str, Dict[str, Any]] = {}
 
     def push_gateway_event(
         self,
@@ -163,6 +164,49 @@ class AgentOrchestrator:
             snapshot = self._workers[role].model_dump(mode="json")
         self.push_gateway_event(GatewayEventType.AGENT_COMPLETED, {"worker": snapshot})
 
+    def report_external_activity(
+        self,
+        role: str,
+        *,
+        state: str,
+        task_id: Optional[str] = "idx_bg",
+        task_title: Optional[str] = None,
+        summary: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Records live heartbeats from background workers (e.g. Cold File Indexer on windows-agent)."""
+        now = datetime.now(timezone.utc)
+        norm_state = state if state in ("working", "idle", "waiting_approval") else "idle"
+        with self._lock:
+            if norm_state == "working":
+                self._external_heartbeats[role] = {
+                    "task_id": task_id or "idx_bg",
+                    "task_title": (task_title or "Background activity")[:140],
+                    "summary": (summary or "")[:220],
+                    "updated_at": now,
+                }
+            else:
+                self._external_heartbeats.pop(role, None)
+                cur = self._workers.get(role) or AgentWorkerStatus(
+                    role=role, label=_DEFAULT_WORKER_LABELS.get(role, role)
+                )
+                if summary:
+                    self._workers[role] = cur.model_copy(
+                        update={"last_summary": summary[:220], "updated_at": now}
+                    )
+            cur = self._workers.get(role) or AgentWorkerStatus(
+                role=role, label=_DEFAULT_WORKER_LABELS.get(role, role)
+            )
+            snapshot = cur.model_dump(mode="json")
+            if norm_state == "working":
+                snapshot["state"] = "working"
+                snapshot["current_task_id"] = task_id or "idx_bg"
+                snapshot["current_task_title"] = (task_title or "Background activity")[:140]
+                if summary:
+                    snapshot["last_summary"] = summary[:220]
+        if norm_state == "working":
+            self.push_gateway_event(GatewayEventType.AGENT_PROGRESS, {"worker": snapshot})
+        return snapshot
+
     def list_status(self) -> Dict[str, Any]:
         """Merges live worker states with live pending/running task-service queue."""
         tasks: List[Dict[str, Any]] = []
@@ -198,16 +242,34 @@ class AgentOrchestrator:
             )
         )
 
+        now_utc = datetime.now(timezone.utc)
         with self._lock:
             workers_out: List[Dict[str, Any]] = []
             for role, worker in self._workers.items():
                 w = worker.model_copy()
                 w.queued_count = queued_by_role.get(role, 0)
+                ext = self._external_heartbeats.get(role)
+                ext_fresh = bool(ext and (now_utc - ext["updated_at"]).total_seconds() < 25.0)
+                if ext and not ext_fresh:
+                    self._external_heartbeats.pop(role, None)
+
+                cur_tid = str(w.current_task_id or "")
+                is_internal_brain = cur_tid.startswith("brain_") and w.state == "working"
+
                 if role in active_by_role:
                     act = active_by_role[role]
                     w.state = "waiting_approval" if act.get("status") == "awaiting_approval" else "working"
                     w.current_task_id = act.get("id")
                     w.current_task_title = act.get("title")
+                elif is_internal_brain:
+                    # Keep live internal LLM brain loops visible (not wiped by task-service reconciliation)
+                    pass
+                elif ext_fresh and ext is not None:
+                    w.state = "working"
+                    w.current_task_id = ext["task_id"]
+                    w.current_task_title = ext["task_title"]
+                    if ext.get("summary"):
+                        w.last_summary = ext["summary"]
                 elif task_service_reachable and role in ("file_agent", "desktop_agent") and w.state in ("working", "waiting_approval"):
                     # Reconcile stale worker state once task-service marks task completed/failed
                     w.state = "idle"

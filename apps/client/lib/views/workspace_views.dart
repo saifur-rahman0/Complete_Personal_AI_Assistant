@@ -234,10 +234,19 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                       w.isWorking
                           ? 'Running: ${w.currentTaskTitle ?? 'Active task'}'
                           : 'Queue: ${w.queuedCount} • Done: ${w.completedCount}',
-                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
+                      style: TextStyle(color: w.isWorking ? const Color(0xFF22D3EE) : Colors.grey.shade400, fontSize: 11),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    if ((w.lastSummary ?? '').trim().isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        w.lastSummary!,
+                        style: TextStyle(color: Colors.grey.shade500, fontSize: 10),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ],
                 ),
               );

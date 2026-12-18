@@ -14,6 +14,7 @@ from contracts.gateway.models import GatewayEventType
 from contracts.router.models import RouteRequest
 from contracts.tasks.models import TaskCreateRequest, TaskPriority, TaskTargetDevice
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
+from decision_router.agents.supervisor_brain import supervisor_brain
 from decision_router.api.routes.route import dispatch_prompt
 from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.llm_extractor import llm_extractor
@@ -72,9 +73,34 @@ class ProactiveEvaluateResponse(BaseModel):
     gate_reason: str = "no_trigger"
 
 
+class WorkerReportRequest(BaseModel):
+    role: str
+    state: str = "working"
+    task_id: Optional[str] = "idx_bg"
+    task_title: Optional[str] = None
+    summary: Optional[str] = None
+
+
 @router.get("/agents/status", summary="Live status of all specialized worker agents & priority queue")
 def get_agents_status() -> Dict[str, Any]:
     return agent_orchestrator.list_status()
+
+
+@router.post("/agents/worker-report", summary="Report live background worker status (e.g. Cold File Indexer)")
+def report_worker_status(req: WorkerReportRequest) -> Dict[str, Any]:
+    worker = agent_orchestrator.report_external_activity(
+        req.role,
+        state=req.state,
+        task_id=req.task_id,
+        task_title=req.task_title,
+        summary=req.summary,
+    )
+    return {"status": "ok", "worker": worker}
+
+
+@router.get("/supervisor/overview", summary="Unified Main Agent read-only snapshot across all system databases")
+def get_supervisor_overview() -> Dict[str, Any]:
+    return supervisor_brain.hub.get_system_overview()
 
 
 @router.get("/character", response_model=CharacterProfile, summary="Get the in-PC companion character profile")

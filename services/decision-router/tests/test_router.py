@@ -690,12 +690,13 @@ def test_autonomous_file_agent_recovery_and_cmd_sanitization(client):
         return None
 
     agent = AutonomousFileAgent(search_fn=_mock_search, task_runner=_mock_task_runner)
-    resolved = agent.resolve_file_query(
-        prompt="ডি ড্রাইভের ওয়ান পাঞ্চ ম্যান ফোল্ডারের সিজন ওয়ানের এপিসোড নাইন কোনটা",
-        query="One Punch Man Season 1 Episode 9",
-        folder_hint="One Punch Man",
-        drive_letter="D",
-    )
+    with patch("decision_router.agents.file_agent.settings.ONLINE_LLM_PROVIDER", "none"):
+        resolved = agent.resolve_file_query(
+            prompt="ডি ড্রাইভের ওয়ান পাঞ্চ ম্যান ফোল্ডারের সিজন ওয়ানের এপিসোড নাইন কোনটা",
+            query="One Punch Man Season 1 Episode 9",
+            folder_hint="One Punch Man",
+            drive_letter="D",
+        )
     assert resolved["steps_used"] <= 4
     assert "One Punch Man S01E09" in resolved["message"]
     assert "D:/Media/Movies/One Punch Men/" in resolved["message"]
@@ -708,6 +709,111 @@ def test_autonomous_file_agent_recovery_and_cmd_sanitization(client):
         )
         # With offline supervisor disabled, check classify directly routes when intent=file_management
         assert cls_res.status_code == 200
+
+
+def test_file_agent_llm_react_brain_and_supervisor_oversight(client):
+    from unittest.mock import patch
+    from contracts.files.index_models import FileHybridSearchResponse
+    from decision_router.agents.file_agent import AutonomousFileAgent
+    from decision_router.agents.orchestrator import agent_orchestrator
+    from decision_router.agents.supervisor_brain import SupervisorBrain, SystemAccessHub
+
+    # 1. File Agent LLM ReAct Brain decides tool calls step by step
+    step_calls = []
+
+    def _fake_file_brain_step(system_prompt, contents, tools):
+        step_calls.append(len(contents))
+        if len(step_calls) == 1:
+            return {
+                "content": {"role": "model", "parts": [{"functionCall": {"name": "search_file_index", "args": {"query": "budget", "drive_letter": "D"}}}]},
+                "tool_calls": [{"name": "search_file_index", "args": {"query": "budget", "drive_letter": "D"}}],
+                "text": "",
+            }
+        return {
+            "content": {"role": "model", "parts": [{"text": "Found nothing in D drive index yet."}]},
+            "tool_calls": [],
+            "text": "Found nothing in D drive index yet.",
+        }
+
+    file_brain = AutonomousFileAgent(
+        search_fn=lambda req: FileHybridSearchResponse(query=req.query, results=[], total_indexed_files=120),
+        tool_step_fn=_fake_file_brain_step,
+    )
+    brain_res = file_brain.resolve_file_query(prompt="find budget file on D drive", drive_letter="D")
+    assert brain_res["source"] == "file_agent_brain"
+    assert brain_res["steps_used"] == 2
+    assert "Found nothing" in brain_res["message"]
+
+    # 2. SupervisorBrain unified DB access & outcome verification
+    hub = SystemAccessHub()
+    sup_calls = []
+
+    def _fake_sup_step(system_prompt, contents, tools):
+        sup_calls.append(len(contents))
+        if len(sup_calls) == 1:
+            return {
+                "content": {"role": "model", "parts": [{"functionCall": {"name": "get_system_overview", "args": {}}}]},
+                "tool_calls": [{"name": "get_system_overview", "args": {}}],
+                "text": "",
+            }
+        return {
+            "content": {"role": "model", "parts": [{"text": "All agents checked: File Index has 2520 files."}]},
+            "tool_calls": [],
+            "text": "All agents checked: File Index has 2520 files.",
+        }
+
+    fake_overview = {
+        "swarm_workers": [{"role": "file_agent", "label": "File & Workspace Agent", "state": "working", "current_task_title": "Scanning D:\\"}],
+        "total_queued_tasks": 0,
+        "file_index": {"total_files": 2520, "drives": ["C", "D"], "pending_cloud_chunks": 176, "paused": False},
+        "memories_count": 12,
+        "reminders_count": 1,
+        "tasks_and_approvals": {"tasks_total": 3, "pending_approvals_count": 0},
+    }
+    sup = SupervisorBrain(hub=hub, tool_step_fn=_fake_sup_step)
+    with patch.object(hub, "get_system_overview", return_value=fake_overview), \
+         patch.object(hub, "get_file_index_stats", return_value=fake_overview["file_index"]):
+        ov_res = sup.answer_oversight_query("which agents are working?")
+        assert ov_res["source"] == "supervisor_brain"
+        assert "2520" in ov_res["message"]
+
+        verified = sup.verify_worker_outcome(
+            prompt="find xyz",
+            worker_role="file_agent",
+            worker_message="Action failed: could not find xyz",
+            task_status="failed",
+        )
+        assert "Supervisor check:" in verified
+        assert "2520" in verified
+
+    # 3. Live Cold File Indexer heartbeat stays visible as 'working' even when task-service has 0 active tasks
+    rep = client.post(
+        "/api/v1/router/agents/worker-report",
+        json={
+            "role": "file_agent",
+            "state": "working",
+            "task_id": "idx_bg",
+            "task_title": "Scanning D:\\Media",
+            "summary": "Cold Indexer updating files",
+        },
+    )
+    assert rep.status_code == 200
+    assert rep.json()["worker"]["state"] == "working"
+
+    status_resp = client.get("/api/v1/router/agents/status")
+    assert status_resp.status_code == 200
+    fa_row = next(w for w in status_resp.json()["workers"] if w["role"] == "file_agent")
+    assert fa_row["state"] == "working"
+    assert fa_row["current_task_title"] == "Scanning D:\\Media"
+
+    # Also keep internal brain_file_* runs visible
+    agent_orchestrator.mark_worker_started("file_agent", task_id="brain_file_test1", task_title="Brain: search_file_index")
+    status_brain = client.get("/api/v1/router/agents/status").json()
+    fa_brain = next(w for w in status_brain["workers"] if w["role"] == "file_agent")
+    assert fa_brain["state"] == "working"
+    assert fa_brain["current_task_id"] == "brain_file_test1"
+    agent_orchestrator.mark_worker_finished("file_agent", summary="Done test")
+    agent_orchestrator.report_external_activity("file_agent", state="idle", summary="Cold Indexer idle")
 
 
 

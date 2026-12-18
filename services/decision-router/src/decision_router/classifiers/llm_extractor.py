@@ -589,6 +589,66 @@ class LLMToolExtractor:
                 logger.warning(f"Gemini chat_with_tools failed on {model_name}: {e}")
         return None
 
+    def run_tool_step(
+        self,
+        *,
+        system_prompt: str,
+        contents: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        temperature: float = 0.2,
+        max_output_tokens: int = 700,
+        timeout: float = 10.0,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Executes a single multi-turn Gemini Function Calling (ReAct) step while preserving
+        the raw model `content` dict (including any `thoughtSignature` metadata).
+        Returns {'content': dict, 'text': str, 'tool_calls': List[dict]} or None if unavailable.
+        """
+        if not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none":
+            return None
+
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": settings.GEMINI_API_KEY,
+        }
+        for model_name in self._get_gemini_models():
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            gen_cfg = self._build_generation_config(
+                model_name,
+                temperature=temperature,
+                max_output_tokens=max_output_tokens,
+            )
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": contents,
+                "tools": tools,
+                "generationConfig": gen_cfg,
+            }
+            try:
+                with httpx.Client(timeout=timeout, headers=headers) as client:
+                    resp = client.post(url, json=payload)
+                    if resp.status_code in (404, 500, 503, 429):
+                        self._mark_model_cooldown(model_name, resp.status_code)
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    cands = data.get("candidates") or []
+                    model_content = (cands[0].get("content") if cands else None) or {"role": "model", "parts": []}
+                    tool_calls = self._extract_tool_calls(data)
+                    text = self._extract_candidate_text(data)
+                    if tool_calls or text:
+                        self._promote_model(model_name)
+                        return {
+                            "content": model_content,
+                            "text": text or "",
+                            "tool_calls": tool_calls,
+                            "model": model_name,
+                        }
+            except Exception as e:
+                self._mark_model_cooldown(model_name)
+                logger.warning(f"Gemini run_tool_step failed on {model_name}: {e}")
+        return None
+
     def _call_gemini_chat(
         self,
         prompt: str,
