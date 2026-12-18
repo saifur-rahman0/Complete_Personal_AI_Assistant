@@ -274,3 +274,75 @@ def test_synthesize_stream_uses_live_voice_and_falls_back_to_edge(client):
                 )
                 assert res.status_code == 200
                 assert "en-IN-NeerjaNeural" in res.text
+
+
+def test_synthesize_live_tts_stream_keeps_multi_chunk_reply_in_single_wav():
+    import asyncio
+    import base64
+    import json
+    import aiohttp
+    from types import SimpleNamespace
+    from decision_router.voice.live_relay import _LIVE_TTS_CACHE, synthesize_live_tts_stream
+
+    _LIVE_TTS_CACHE.clear()
+    # Two chunks totaling 260,000 bytes (~5.4s @ 24kHz PCM16) > old 192KB split threshold
+    chunk_a = b"\x01\x02" * 65000
+    chunk_b = b"\x03\x04" * 65000
+
+    class _FakeTtsWs:
+        def __init__(self):
+            self.closed = False
+            self._msgs = [
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
+                        "serverContent": {
+                            "modelTurn": {
+                                "parts": [{"inlineData": {"data": base64.b64encode(chunk_a).decode("ascii")}}]
+                            }
+                        }
+                    }),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
+                        "serverContent": {
+                            "modelTurn": {
+                                "parts": [{"inlineData": {"data": base64.b64encode(chunk_b).decode("ascii")}}]
+                            },
+                            "turnComplete": True,
+                        }
+                    }),
+                ),
+            ]
+
+        async def send_str(self, payload: str):
+            return None
+
+        async def close(self):
+            self.closed = True
+
+        async def receive(self):
+            if not self._msgs:
+                raise RuntimeError("EOF")
+            return self._msgs.pop(0)
+
+    async def _fake_connect(*args, **kwargs):
+        return _FakeTtsWs(), "gemini-4-live"
+
+    async def _collect():
+        events = []
+        with patch("decision_router.voice.live_relay._connect_gemini_live", side_effect=_fake_connect):
+            async for ev in synthesize_live_tts_stream(
+                text="This is a five second uninterrupted test reply.",
+                voice_id="bd_mix_female",
+            ):
+                events.append(ev)
+        return events
+
+    events = asyncio.run(_collect())
+    audio_chunks = [e for e in events if e.get("type") == "audio_chunk"]
+    assert len(audio_chunks) == 1
+    decoded = base64.b64decode(audio_chunks[0]["audio_base64"])
+    assert decoded[:4] == b"RIFF"
+    assert len(decoded) == 44 + len(chunk_a) + len(chunk_b)

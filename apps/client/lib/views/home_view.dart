@@ -291,6 +291,13 @@ class _HomeViewState extends State<HomeView> {
     _scrollChatToBottom();
 
     try {
+      // Single-model path: if Gemini 4 Live session is already open, send typed prompts
+      // directly into the same Live WebSocket instead of calling a second model + TTS stream.
+      if (voiceController.isLiveSession && !_isQuietMode && !voiceController.settings.isMuted) {
+        await voiceController.sendLiveText(prompt);
+        return;
+      }
+
       final shouldSpeak = voiceMode || voiceController.settings.autoSpeakReplies;
       if (shouldSpeak && !_isQuietMode && !voiceController.settings.isMuted) {
         await voiceController.dispatchTextWithVoiceStream(

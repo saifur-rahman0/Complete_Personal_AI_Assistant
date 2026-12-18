@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:personal_ai_assistant_apps/models/voice_settings.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:personal_ai_assistant_apps/services/windows_pcm_player.dart';
 import 'package:record/record.dart';
 
 enum VoiceSessionState {
@@ -100,6 +101,7 @@ class VoiceController extends ChangeNotifier {
   Completer<void>? _queueWakeup;
 
   // Gemini 4 Live full-duplex WebSocket session state
+  final WindowsPcmPlayer _pcmPlayer = WindowsPcmPlayer();
   bool _isLiveSession = false;
   int _liveGeneration = 0;
   WebSocket? _liveWs;
@@ -108,6 +110,7 @@ class VoiceController extends ChangeNotifier {
   final BytesBuilder _pcmPlaybackBuf = BytesBuilder(copy: false);
   final Queue<Uint8List> _liveWavQueue = Queue<Uint8List>();
   bool _isDrainingLiveWav = false;
+  bool _liveTurnAudioStarted = false;
   Completer<void>? _liveWavWakeup;
   final StringBuffer _liveUserBuf = StringBuffer();
   final StringBuffer _liveAssistantBuf = StringBuffer();
@@ -116,6 +119,12 @@ class VoiceController extends ChangeNotifier {
   int _liveChunksReceived = 0;
   bool _liveSpeechActive = false;
   int _liveQuietMs = 0;
+  // Stonic [ears] 1.0s preroll ring buffer + 800ms hangover noise gate & [hold] echo guard
+  final Queue<Uint8List> _livePrerollChunks = Queue<Uint8List>();
+  int _livePrerollBytes = 0;
+  int _liveHangoverMs = 0;
+  double _liveNoiseFloor = 0.008;
+  int _liveHoldSpeakTicks = 0;
 
   Future<void> Function(String transcript)? onTranscriptReady;
   void Function(String transcript)? onStreamTranscript;
@@ -162,16 +171,23 @@ class VoiceController extends ChangeNotifier {
 
   void updateSettings(VoiceSettings next) {
     _settings = next;
+    final effectiveVol = _settings.isMuted ? 0.0 : _settings.volume;
     if (_player != null) {
-      _player!.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+      _player!.setVolume(effectiveVol);
     }
+    _pcmPlayer.setVolume(effectiveVol);
     notifyListeners();
   }
 
   void toggleMute() {
     _settings = _settings.copyWith(isMuted: !_settings.isMuted);
+    final effectiveVol = _settings.isMuted ? 0.0 : _settings.volume;
     if (_player != null) {
-      _player!.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+      _player!.setVolume(effectiveVol);
+    }
+    _pcmPlayer.setVolume(effectiveVol);
+    if (_settings.isMuted) {
+      _pcmPlayer.stop();
     }
     notifyListeners();
   }
@@ -286,7 +302,21 @@ class VoiceController extends ChangeNotifier {
       _liveChunksReceived = 0;
       _liveSpeechActive = false;
       _liveQuietMs = 0;
+      _liveTurnAudioStarted = false;
+      _livePrerollChunks.clear();
+      _livePrerollBytes = 0;
+      _liveHangoverMs = 0;
+      _liveHoldSpeakTicks = 0;
       _liveMicWatchdog?.cancel();
+      _pcmPlayer.onTurnDrained = () {
+        if (!_isLiveSession) return;
+        if (_state == VoiceSessionState.speaking) {
+          _state = VoiceSessionState.listening;
+          _statusMessage = 'Live • Listening...';
+          notifyListeners();
+        }
+      };
+      _pcmPlayer.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
 
       final readyCompleter = Completer<bool>();
       final int sessionGen = _liveGeneration;
@@ -367,12 +397,7 @@ class VoiceController extends ChangeNotifier {
               _liveMicWatchdog?.cancel();
             }
             _liveChunksReceived++;
-            if (!_settings.isMuted) {
-              try {
-                _liveWs!.add(pcmChunk);
-              } catch (_) {}
-            }
-            _updateLiveMicWaveform(pcmChunk);
+            _processLiveMicChunk(pcmChunk);
           }
         },
         onError: (_) => unawaited(stopLiveSession()),
@@ -383,7 +408,7 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
-  void _updateLiveMicWaveform(Uint8List pcmChunk) {
+  void _processLiveMicChunk(Uint8List pcmChunk) {
     if (pcmChunk.length < 4) return;
     _liveTickCount++;
 
@@ -400,20 +425,73 @@ class VoiceController extends ChangeNotifier {
     final rms = counted > 0 ? math.sqrt(sumSq / counted) : 0.0;
     final chunkMs = ((pcmChunk.length * 1000) ~/ 32000).clamp(20, 250);
 
+    // Maintain 1.0s rolling preroll ring buffer (32,000 bytes @ 16kHz PCM16)
+    _livePrerollChunks.add(pcmChunk);
+    _livePrerollBytes += pcmChunk.length;
+    while (_livePrerollBytes > 32000 && _livePrerollChunks.length > 1) {
+      final dropped = _livePrerollChunks.removeFirst();
+      _livePrerollBytes -= dropped.length;
+    }
+
+    final isAiSpeaking = _state == VoiceSessionState.speaking || _pcmPlayer.hasPendingAudio;
+    final speechThreshold = isAiSpeaking
+        ? math.max(0.042, _liveNoiseFloor * 3.8)
+        : math.max(0.016, _liveNoiseFloor * 2.1);
+    final isVoiced = rms > speechThreshold;
+
+    if (!isVoiced && !isAiSpeaking) {
+      _liveNoiseFloor = (_liveNoiseFloor * 0.94 + rms * 0.06).clamp(0.003, 0.025);
+    }
+
     bool statusChanged = false;
-    if (!_settings.isMuted && _state == VoiceSessionState.listening) {
-      if (rms > 0.018) {
-        _liveSpeechActive = true;
-        _liveQuietMs = 0;
-        if (_liveUserBuf.isEmpty && _statusMessage != 'Live • Hearing you...') {
-          _statusMessage = 'Live • Hearing you...';
-          statusChanged = true;
+    bool gateOpen = false;
+    if (!_settings.isMuted) {
+      if (isVoiced) {
+        if (isAiSpeaking) {
+          _liveHoldSpeakTicks++;
+          // Stonic [hold] echo guard: require >=2 consecutive loud chunks before interrupting AI audio
+          if (_liveHoldSpeakTicks >= 2) {
+            gateOpen = true;
+            _liveHangoverMs = 800;
+          }
+        } else {
+          _liveHoldSpeakTicks = 0;
+          gateOpen = true;
+          _liveHangoverMs = 800;
+          _liveSpeechActive = true;
+          _liveQuietMs = 0;
+          if (_liveUserBuf.isEmpty && _statusMessage != 'Live • Hearing you...') {
+            _statusMessage = 'Live • Hearing you...';
+            statusChanged = true;
+          }
         }
-      } else if (_liveSpeechActive) {
-        _liveQuietMs += chunkMs;
-        if (_liveQuietMs >= 1100) {
-          flushLiveTurn();
+      } else {
+        _liveHoldSpeakTicks = 0;
+        if (_liveHangoverMs > 0) {
+          _liveHangoverMs = (_liveHangoverMs - chunkMs).clamp(0, 800);
+          gateOpen = true;
         }
+        if (_liveSpeechActive && _state == VoiceSessionState.listening) {
+          _liveQuietMs += chunkMs;
+          if (_liveQuietMs >= 1100) {
+            flushLiveTurn();
+          }
+        }
+      }
+
+      if (gateOpen && _liveWs != null) {
+        try {
+          // Flush 1.0s preroll once when speech opens so first word never clips
+          if (_livePrerollChunks.length > 1) {
+            final allButLast = _livePrerollChunks.toList()..removeLast();
+            for (final pre in allButLast) {
+              _liveWs!.add(pre);
+            }
+          }
+          _livePrerollChunks.clear();
+          _livePrerollBytes = 0;
+          _liveWs!.add(pcmChunk);
+        } catch (_) {}
       }
     }
 
@@ -424,11 +502,33 @@ class VoiceController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sends a typed user message through the open Gemini 4 Live session (single-model mode).
+  Future<void> sendLiveText(String text, {bool echoToChat = false}) async {
+    final trimmed = text.trim();
+    if (!_isLiveSession || _liveWs == null || trimmed.isEmpty) return;
+    _liveSpeechActive = false;
+    _liveQuietMs = 0;
+    _liveTurnAudioStarted = false;
+    _liveUserBuf.clear();
+    _liveAssistantBuf.clear();
+    _lastUserPrompt = trimmed;
+    if (echoToChat) {
+      onStreamTranscript?.call(trimmed);
+    }
+    _state = VoiceSessionState.thinking;
+    _statusMessage = 'Live • Thinking...';
+    notifyListeners();
+    try {
+      _liveWs!.add(jsonEncode({'type': 'text', 'text': trimmed}));
+    } catch (_) {}
+  }
+
   /// Signals end-of-utterance on the open Live WebSocket so Gemini responds immediately.
   void flushLiveTurn() {
     if (!_isLiveSession || _liveWs == null) return;
     _liveSpeechActive = false;
     _liveQuietMs = 0;
+    _liveHangoverMs = 0;
     try {
       _liveWs!.add(jsonEncode({'type': 'audio_end'}));
       if (_state == VoiceSessionState.listening) {
@@ -441,27 +541,48 @@ class VoiceController extends ChangeNotifier {
   void _handleLiveAudioBytes(Uint8List pcmOut) {
     if (_settings.isMuted) return;
     _pcmPlaybackBuf.add(pcmOut);
-    // Buffer ~600ms on first chunk and ~1.5s afterward to avoid choppy MediaFoundation gaps
-    final threshold = _isDrainingLiveWav || _liveWavQueue.isNotEmpty ? 72000 : 28800;
-    if (_pcmPlaybackBuf.length >= threshold) {
-      _flushPcmBufferToQueue();
+    if (_pcmPlayer.isSupported) {
+      // Stonic start_cushion_secs (~0.85s = 40,800B @ 24kHz PCM16) on first buffer,
+      // then feed 200ms (9,600B) slices continuously into Windows waveOut (0ms gap).
+      final threshold = _liveTurnAudioStarted ? 9600 : 40800;
+      if (_pcmPlaybackBuf.length >= threshold) {
+        _flushPcmBufferToQueue();
+      }
+    } else {
+      final threshold = _isDrainingLiveWav || _liveWavQueue.isNotEmpty ? 72000 : 40800;
+      if (_pcmPlaybackBuf.length >= threshold) {
+        _flushPcmBufferToQueue();
+      }
     }
   }
 
-  void _flushPcmBufferToQueue() {
-    if (_pcmPlaybackBuf.isEmpty) return;
-    final raw = _pcmPlaybackBuf.takeBytes();
-    _liveWavQueue.add(raw);
-    if (_state != VoiceSessionState.speaking) {
-      _state = VoiceSessionState.speaking;
-      _statusMessage = 'Speaking (Gemini 4 Live)';
-      notifyListeners();
-    }
-    if (_liveWavWakeup != null && !_liveWavWakeup!.isCompleted) {
-      _liveWavWakeup!.complete();
-    }
-    if (!_isDrainingLiveWav) {
-      unawaited(_drainLiveWavQueue(_liveGeneration));
+  void _flushPcmBufferToQueue({bool turnComplete = false}) {
+    if (_pcmPlaybackBuf.isNotEmpty) {
+      final raw = _pcmPlaybackBuf.takeBytes();
+      _liveTurnAudioStarted = true;
+      if (_state != VoiceSessionState.speaking) {
+        _state = VoiceSessionState.speaking;
+        _statusMessage = 'Speaking (Gemini 4 Live)';
+        notifyListeners();
+      }
+      if (_pcmPlayer.isSupported) {
+        _pcmPlayer.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+        if (_pcmPlayer.enqueuePcm(raw)) {
+          if (turnComplete) {
+            _pcmPlayer.markTurnComplete();
+          }
+          return;
+        }
+      }
+      _liveWavQueue.add(raw);
+      if (_liveWavWakeup != null && !_liveWavWakeup!.isCompleted) {
+        _liveWavWakeup!.complete();
+      }
+      if (!_isDrainingLiveWav) {
+        unawaited(_drainLiveWavQueue(_liveGeneration));
+      }
+    } else if (turnComplete && _pcmPlayer.isSupported) {
+      _pcmPlayer.markTurnComplete();
     }
   }
 
@@ -562,8 +683,10 @@ class VoiceController extends ChangeNotifier {
       }
     } else if (type == 'interrupted') {
       _liveGeneration++;
+      _liveTurnAudioStarted = false;
       _pcmPlaybackBuf.clear();
       _liveWavQueue.clear();
+      _pcmPlayer.stop();
       if (_segmentCompleter != null && !_segmentCompleter!.isCompleted) {
         _segmentCompleter!.complete();
       }
@@ -574,7 +697,8 @@ class VoiceController extends ChangeNotifier {
       _statusMessage = 'Listening (Interrupted)...';
       notifyListeners();
     } else if (type == 'turn_complete') {
-      _flushPcmBufferToQueue();
+      _flushPcmBufferToQueue(turnComplete: true);
+      _liveTurnAudioStarted = false;
       _flushLiveUserTranscript();
       _flushLiveAssistantTranscript();
       _currentSpokenSentence = '';
@@ -594,8 +718,14 @@ class VoiceController extends ChangeNotifier {
     _liveChunksReceived = 0;
     _liveSpeechActive = false;
     _liveQuietMs = 0;
+    _liveTurnAudioStarted = false;
+    _livePrerollChunks.clear();
+    _livePrerollBytes = 0;
+    _liveHangoverMs = 0;
+    _liveHoldSpeakTicks = 0;
     _pcmPlaybackBuf.clear();
     _liveWavQueue.clear();
+    _pcmPlayer.stop();
     if (_liveWavWakeup != null && !_liveWavWakeup!.isCompleted) {
       _liveWavWakeup!.complete();
     }
@@ -1025,9 +1155,28 @@ class VoiceController extends ChangeNotifier {
 
         try {
           final audioBytes = base64Decode(seg.audioBase64);
-          _segmentCompleter = Completer<void>();
-          await player.play(BytesSource(audioBytes));
-          await _segmentCompleter!.future.timeout(const Duration(seconds: 25), onTimeout: () {});
+          final pcmPayload = _extractPcm24kFromWav(audioBytes);
+          if (pcmPayload != null && _pcmPlayer.isSupported) {
+            _pcmPlayer.setVolume(_settings.isMuted ? 0.0 : _settings.volume);
+            final doneCompleter = Completer<void>();
+            final prevDrained = _pcmPlayer.onTurnDrained;
+            _pcmPlayer.onTurnDrained = () {
+              if (!doneCompleter.isCompleted) doneCompleter.complete();
+              prevDrained?.call();
+            };
+            if (_pcmPlayer.enqueuePcm(pcmPayload)) {
+              _pcmPlayer.markTurnComplete();
+              await doneCompleter.future.timeout(const Duration(seconds: 35), onTimeout: () {});
+            } else {
+              _segmentCompleter = Completer<void>();
+              await player.play(BytesSource(audioBytes));
+              await _segmentCompleter!.future.timeout(const Duration(seconds: 25), onTimeout: () {});
+            }
+          } else {
+            _segmentCompleter = Completer<void>();
+            await player.play(BytesSource(audioBytes));
+            await _segmentCompleter!.future.timeout(const Duration(seconds: 25), onTimeout: () {});
+          }
         } catch (_) {}
 
         if (gen != _speechGeneration) break;
@@ -1040,15 +1189,21 @@ class VoiceController extends ChangeNotifier {
       if (gen == _speechGeneration) {
         _speakWaveTimer?.cancel();
         _vadTimer?.cancel();
-        try {
-          if (_recorder != null && await _recorder!.isRecording()) {
-            await _recorder!.cancel();
-          }
-        } catch (_) {}
+        if (!_isLiveSession) {
+          try {
+            if (_recorder != null && await _recorder!.isRecording()) {
+              await _recorder!.cancel();
+            }
+          } catch (_) {}
+        }
         _currentSpokenSentence = '';
         _resetWaveform();
 
-        if (autoContinueHandsFree && _settings.handsFreeLoop) {
+        if (_isLiveSession) {
+          _state = VoiceSessionState.listening;
+          _statusMessage = 'Live • Listening...';
+          notifyListeners();
+        } else if (autoContinueHandsFree && _settings.handsFreeLoop) {
           await startListening();
         } else {
           _state = VoiceSessionState.idle;
@@ -1057,6 +1212,25 @@ class VoiceController extends ChangeNotifier {
         }
       }
     }
+  }
+
+  /// Extracts raw 24 kHz 16-bit mono PCM payload if [bytes] is a matching RIFF WAV.
+  static Uint8List? _extractPcm24kFromWav(Uint8List bytes) {
+    if (bytes.length <= 44) return null;
+    if (bytes[0] != 0x52 || bytes[1] != 0x49 || bytes[2] != 0x46 || bytes[3] != 0x46) {
+      return null;
+    }
+    if (bytes[8] != 0x57 || bytes[9] != 0x41 || bytes[10] != 0x56 || bytes[11] != 0x45) {
+      return null;
+    }
+    final bd = ByteData.sublistView(bytes);
+    final channels = bd.getUint16(22, Endian.little);
+    final sampleRate = bd.getUint32(24, Endian.little);
+    final bitsPerSample = bd.getUint16(34, Endian.little);
+    if (channels == 1 && sampleRate == 24000 && bitsPerSample == 16) {
+      return Uint8List.sublistView(bytes, 44);
+    }
+    return null;
   }
 
   Future<void> _startBargeInMonitor() async {
@@ -1093,6 +1267,7 @@ class VoiceController extends ChangeNotifier {
     if (_state != VoiceSessionState.speaking) return;
     _state = VoiceSessionState.paused;
     _statusMessage = 'Paused';
+    _pcmPlayer.pause();
     try {
       await _player?.pause();
     } catch (_) {}
@@ -1103,6 +1278,7 @@ class VoiceController extends ChangeNotifier {
     if (_state != VoiceSessionState.paused) return;
     _state = VoiceSessionState.speaking;
     _statusMessage = 'Speaking (${_formatEmotionLabel(_currentEmotion)})';
+    _pcmPlayer.resume();
     try {
       await _player?.resume();
     } catch (_) {}
@@ -1115,6 +1291,7 @@ class VoiceController extends ChangeNotifier {
     _audioQueue.clear();
     _wakeQueue();
     _speakWaveTimer?.cancel();
+    _pcmPlayer.stop();
     if (_segmentCompleter != null && !_segmentCompleter!.isCompleted) {
       _segmentCompleter!.complete();
     }
@@ -1123,15 +1300,17 @@ class VoiceController extends ChangeNotifier {
     } catch (_) {}
     if (resetToIdle) {
       _vadTimer?.cancel();
-      try {
-        if (_recorder != null && await _recorder!.isRecording()) {
-          await _recorder!.cancel();
-        }
-      } catch (_) {}
+      if (!_isLiveSession) {
+        try {
+          if (_recorder != null && await _recorder!.isRecording()) {
+            await _recorder!.cancel();
+          }
+        } catch (_) {}
+      }
       _currentSpokenSentence = '';
       _resetWaveform();
-      _state = VoiceSessionState.idle;
-      _statusMessage = null;
+      _state = _isLiveSession ? VoiceSessionState.listening : VoiceSessionState.idle;
+      _statusMessage = _isLiveSession ? 'Live • Listening...' : null;
       notifyListeners();
     }
   }
@@ -1173,6 +1352,7 @@ class VoiceController extends ChangeNotifier {
     _speakWaveTimer?.cancel();
     _recorder?.dispose();
     _player?.dispose();
+    _pcmPlayer.dispose();
     super.dispose();
   }
 }

@@ -14,6 +14,7 @@ import 'package:personal_ai_assistant_apps/models/system_telemetry.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/models/voice_settings.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
+import 'package:personal_ai_assistant_apps/services/windows_pcm_player.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_bar_widget.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_controls_sheet.dart';
 
@@ -307,6 +308,26 @@ void main() {
       home: Scaffold(body: VoiceControlsSheet(controller: controller)),
     ));
     expect(find.text('Gemini 4 Live Voice (Real-time emotional audio)'), findsOneWidget);
+  });
+
+  test('WindowsPcmPlayer continuous PCM sink lifecycle', () {
+    final disabled = WindowsPcmPlayer(enabled: false);
+    expect(disabled.isSupported, isFalse);
+    expect(disabled.enqueuePcm(Uint8List(480)), isFalse);
+    disabled.dispose();
+
+    final player = WindowsPcmPlayer();
+    addTearDown(player.dispose);
+    if (player.ensureOpen()) {
+      final silentPcm = Uint8List(4800); // 100ms @ 24kHz mono PCM16
+      expect(player.enqueuePcm(silentPcm), isTrue);
+      player.setVolume(0.5);
+      player.pause();
+      player.resume();
+      player.markTurnComplete();
+      player.stop();
+      expect(player.hasPendingAudio, isFalse);
+    }
   });
 }
 

@@ -474,9 +474,10 @@ async def synthesize_live_tts_stream(
                     inline = part.get("inlineData")
                     if inline and inline.get("data"):
                         pcm_buf.extend(base64.b64decode(inline["data"]))
-                        # Flush only on large 4-second boundaries (192,000 bytes @ 24kHz PCM16)
-                        # so normal replies play as one seamless WAV without mid-word breaks.
-                        if len(pcm_buf) >= 192000:
+                        # Keep normal replies in one single uninterrupted WAV buffer
+                        # (15s = 720,000 bytes @ 24kHz PCM16) so audioplayers never
+                        # inserts mid-sentence gaps between chunks.
+                        if len(pcm_buf) >= 720000:
                             wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(bytes(pcm_buf))).decode("ascii")
                             pcm_buf.clear()
                             payload = {
