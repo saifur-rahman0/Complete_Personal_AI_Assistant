@@ -165,6 +165,9 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
                     pass
                 elif action in ("copy_file", "move_file") and not llm_params.get("destination_path"):
                     pass
+                elif action == "create_folder" and re.search(r"\b(copy|duplicate|move|transfer)\b|(কপি|সরাও|পাঠা)", req.prompt, re.IGNORECASE):
+                    # Compound create+copy/move must flow to multi-argument tool calling rather than dropping copy
+                    decision.structured_action = None
                 else:
                     if not llm_params.get("directory_path") and action in ("list_directory", "search_files", "organize_folder"):
                         llm_params["directory_path"] = str(Path.home() / "Downloads")
@@ -514,9 +517,12 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                 resp = client.post("/api/v1/tasks", json=task_create.model_dump())
                 resp.raise_for_status()
                 created_task = TaskResponse(**resp.json())
+                agent_orchestrator.mark_worker_started(
+                    AgentRole.FILE_AGENT.value, task_id=created_task.id, task_title=task_create.title
+                )
 
                 # Await quick task completion for instant results in chat
-                completed = _wait_for_task_completion(created_task.id, timeout_seconds=7.0)
+                completed = _wait_for_task_completion(created_task.id, timeout_seconds=12.0)
                 if completed and completed.status == TaskStatus.COMPLETED:
                     agent_orchestrator.mark_worker_finished(
                         AgentRole.FILE_AGENT.value, summary=completed.result_summary

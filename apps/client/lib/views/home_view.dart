@@ -267,6 +267,26 @@ class _HomeViewState extends State<HomeView> {
         type == 'task.status_changed' ||
         type == 'approval.requested' ||
         type == 'approval.resolved') {
+      if (type == 'agent.completed' && payload['task'] is Map<String, dynamic>) {
+        final tMap = payload['task'] as Map<String, dynamic>;
+        final tid = (tMap['id'] as String? ?? '').trim();
+        final tsum = (tMap['result_summary'] as String? ?? '').trim();
+        final tstat = (tMap['status'] as String? ?? '').toLowerCase();
+        if (tid.isNotEmpty && tsum.isNotEmpty && tstat == 'completed') {
+          var updatedInline = false;
+          setState(() {
+            for (var i = _messages.length - 1; i >= 0; i--) {
+              final curText = _messages[i]['text'] ?? '';
+              if (_messages[i]['role'] == 'assistant' && curText.contains(tid)) {
+                _messages[i] = {..._messages[i], 'text': tsum};
+                updatedInline = true;
+                break;
+              }
+            }
+          });
+          if (updatedInline) _scrollChatToBottom();
+        }
+      }
       unawaited(_refreshData(silent: true, forceMemories: _selectedTab == 3));
     }
   }
@@ -926,7 +946,7 @@ class _HomeViewState extends State<HomeView> {
                   _StatusBadgePill(
                     dotColor: _character.awarenessEnabled ? const Color(0xFF34D399) : Colors.grey,
                     icon: Icons.visibility_outlined,
-                    label: _character.awarenessEnabled ? 'Awareness On' : 'Awareness Off',
+                    label: _character.awarenessEnabled ? 'Aware On' : 'Aware Off',
                     onTap: () async {
                       final updated = await apiService.updateCharacterProfile({
                         'awareness_enabled': !_character.awarenessEnabled,
@@ -940,7 +960,7 @@ class _HomeViewState extends State<HomeView> {
                   _StatusBadgePill(
                     icon: Icons.hub_outlined,
                     dotColor: const Color(0xFFC084FC),
-                    label: 'Agents (${_agentWorkers.where((w) => w.isWorking).length} active)',
+                    label: 'Agents: ${_agentWorkers.where((w) => w.isWorking).length}',
                     onTap: () => _selectTab(2),
                   ),
                   const SizedBox(width: 6),

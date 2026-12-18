@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 import aiohttp
 from fastapi import WebSocket, WebSocketDisconnect
+import httpx
 
 from contracts.memory.models import MemoryCategory, MemoryTier
 from contracts.router.models import RouteRequest
@@ -132,6 +133,9 @@ def build_live_setup_payload(
         "- Speak expressively with natural human warmth, cadence, subtle sighs/pauses, and authentic emotion matching the user.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n"
         "- For files, folders (search, list, open, copy, move, rename, delete, create folder), apps, CPU/battery telemetry, Bangla/English reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first—never claim you scheduled a reminder or copied/created files unless `dispatch_assistant_action` returned success.\n"
+        "- If creating a folder AND copying/moving files into it, pass ONE clear copy command like 'Copy all video files (*.mp4,*.mkv,*.mov) from Downloads to F:\\Saifur' (`copy_files` automatically creates the target folder!).\n"
+        "- Report ONLY facts explicitly present in the returned tool JSON. NEVER invent progress or claim files are still copying unless a task status is actually 'pending' or 'running'.\n"
+        "- Whenever the user asks 'is it finished?' / 'কাজটা কি শেষ হয়েছে?' / 'এখনো হয় নাই কেন?', ALWAYS call `check_task_status` before answering.\n"
         "- Use `recall_memory` when the user asks about past topics, preferences, or older facts, and `remember_fact` whenever they ask you to remember something important."
     )
 
@@ -208,6 +212,22 @@ def build_live_setup_payload(
                                     },
                                 },
                                 "required": ["content"],
+                            },
+                        },
+                        {
+                            "name": "check_task_status",
+                            "description": (
+                                "Check the live status (pending, running, completed, failed) and exact result summary "
+                                "of recent background workstation tasks (file searches, copies, folder creation, telemetry)."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "task_id": {
+                                        "type": "STRING",
+                                        "description": "Optional specific Task ID; omit to inspect the latest tasks.",
+                                    }
+                                },
                             },
                         },
                     ]
@@ -557,6 +577,36 @@ async def relay_live_voice_session(
                                     "name": fn_name,
                                     "response": {"error": str(e)},
                                 })
+                        elif fn_name == "check_task_status":
+                            tid = str(args.get("task_id") or "").strip()
+
+                            def _fetch_status() -> Dict[str, Any]:
+                                with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=3.5) as c:
+                                    if tid:
+                                        r = c.get(f"/api/v1/tasks/{tid}")
+                                        if r.status_code == 200:
+                                            return {"tasks": [r.json()]}
+                                    r = c.get("/api/v1/tasks")
+                                    r.raise_for_status()
+                                    items = r.json().get("items", [])[:5]
+                                    return {
+                                        "tasks": [
+                                            {
+                                                "id": t.get("id"),
+                                                "title": t.get("title"),
+                                                "status": t.get("status"),
+                                                "result_summary": t.get("result_summary"),
+                                                "error_message": t.get("error_message"),
+                                            }
+                                            for t in items
+                                        ]
+                                    }
+
+                            try:
+                                task_data = await asyncio.to_thread(_fetch_status)
+                                responses.append({"id": fn_id, "name": fn_name, "response": task_data})
+                            except Exception as e:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"error": str(e)}})
                     if responses:
                         await gemini_ws.send_str(json.dumps({
                             "toolResponse": {"functionResponses": responses}

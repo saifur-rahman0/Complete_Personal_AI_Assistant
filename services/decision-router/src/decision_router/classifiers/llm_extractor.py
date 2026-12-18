@@ -12,6 +12,7 @@ EXTRACTION_SYSTEM_PROMPT = """You are an AI tool parameter extractor for a perso
 Given the current user command and recent conversation context (such as previously searched or listed files), extract structured parameters for file and folder operations (supporting both English and Bangla/Banglish commands).
 If the user refers to previous files (e.g. "open the first one", "copy those files", "read the resume", "delete it", "এই ফাইলগুলো কপি করো"), resolve the exact file path(s) from the conversation history.
 Normalize spoken/Bangla drive references like "F drive", "এফ ড্রাইভ", "F: Temporary folder", "এফ ড্রাইভের Temporary ফোল্ডার" to Windows paths like "F:\\Temporary".
+CRITICAL: If the user asks to create a folder AND copy or move files into it (e.g. "Create a folder named Saifur in F drive and copy all video files from Downloads into it"), ALWAYS return "action": "copy_file" (or "move_file") with "destination_path" set to that new folder (and "directory_path"+"pattern" or "source_paths"), NEVER "create_folder" alone—copy_file/move_file auto-creates destination_path.
 
 Return ONLY valid JSON matching this schema:
 {

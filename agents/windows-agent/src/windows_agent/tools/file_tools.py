@@ -153,24 +153,47 @@ class FileTools:
         scored_entries: List[Tuple[float, FileInfo]] = []
         recent_fallback: List[FileInfo] = []
         seen_paths = set()
+        skip_dirs = {
+            ".git", "node_modules", ".venv", "venv", "__pycache__",
+            "site-packages", "$recycle.bin", "appdata", ".dart_tool", "build",
+        }
+        has_filter = bool(required_ext or category_exts or keywords)
+
+        def _iter_entries(root_dir: Path):
+            if not recursive:
+                try:
+                    for item in root_dir.iterdir():
+                        yield item
+                except (PermissionError, OSError):
+                    return
+                return
+            for dirpath, dirnames, filenames in os.walk(str(root_dir)):
+                dirnames[:] = [
+                    d for d in dirnames
+                    if d.lower() not in skip_dirs and not d.startswith(".")
+                ]
+                if not has_filter:
+                    for d in dirnames:
+                        yield Path(dirpath) / d
+                for fn in filenames:
+                    yield Path(dirpath) / fn
 
         for s_dir in search_dirs:
-            iterator = s_dir.rglob("*") if recursive else s_dir.iterdir()
-            for entry in iterator:
+            for entry in _iter_entries(s_dir):
                 try:
-                    entry_path_str = str(entry.resolve())
-                    if entry_path_str in seen_paths:
-                        continue
-                    if entry.is_dir() and (required_ext or category_exts or keywords):
-                        continue
-
                     entry_name_lower = entry.name.lower()
                     entry_ext = entry.suffix.lower()
 
-                    # Exact extension or category filter if explicitly requested
+                    # Fast pre-filter BEFORE calling resolve() or stat() on thousands of files
                     if required_ext and entry_ext != required_ext:
                         continue
                     if category_exts and not required_ext and not keywords and entry_ext not in category_exts:
+                        continue
+
+                    entry_path_str = str(entry.resolve())
+                    if entry_path_str in seen_paths:
+                        continue
+                    if has_filter and entry.is_dir():
                         continue
 
                     seen_paths.add(entry_path_str)

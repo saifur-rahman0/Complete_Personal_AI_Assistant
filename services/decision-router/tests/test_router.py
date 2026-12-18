@@ -494,6 +494,45 @@ def test_bangla_time_reminder_and_copy_folder_routing(client, monkeypatch):
         assert r"C:\Users\Saifu\Downloads\demo.mp4" in sent_task["payload"]["source_paths"]
 
 
+def test_compound_create_and_copy_never_drops_copy_and_worker_reconciles(client, monkeypatch):
+    from unittest.mock import MagicMock, patch
+    from decision_router.agents.orchestrator import agent_orchestrator
+
+    # If file parameter extractor mistakenly picks create_folder on a create+copy prompt,
+    # route.classify_prompt must reject create_folder so tool calling handles copy_files.
+    with patch(
+        "decision_router.api.routes.route.llm_extractor.extract_file_parameters",
+        return_value={"action": "create_folder", "directory_path": r"F:\Saifur"},
+    ):
+        res = client.post(
+            "/api/v1/router/classify",
+            json={"prompt": "Create a folder named Saifur in the F drive and copy all video files from Downloads into it"},
+        )
+        assert res.status_code == 200
+        assert res.json()["structured_action"] != "create_folder"
+
+    # Worker state marked 'working' reconciles cleanly back to 'idle' once task-service has no active task
+    agent_orchestrator.mark_worker_started("file_agent", task_id="t-done-1", task_title="File Action: Create Folder")
+    mock_tasks_resp = MagicMock()
+    mock_tasks_resp.status_code = 200
+    mock_tasks_resp.json.return_value = {
+        "items": [
+            {"id": "t-done-1", "title": "File Action: Create Folder", "status": "completed", "agent_role": "file_agent"}
+        ]
+    }
+    mock_cli = MagicMock()
+    mock_cli.get.return_value = mock_tasks_resp
+    mock_cli.__enter__.return_value = mock_cli
+    mock_cli.__exit__.return_value = None
+
+    with patch("decision_router.agents.orchestrator.httpx.Client", return_value=mock_cli):
+        st = agent_orchestrator.list_status()
+        file_w = next(w for w in st["workers"] if w["role"] == "file_agent")
+        assert file_w["state"] == "idle"
+        assert file_w["current_task_id"] is None
+
+
+
 
 
 

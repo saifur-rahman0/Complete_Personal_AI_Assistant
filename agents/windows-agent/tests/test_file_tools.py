@@ -129,3 +129,23 @@ def test_create_folder_and_copy_files(sandbox_tools, tmp_path):
     assert last_call.kwargs["status"] == TaskStatus.COMPLETED
     assert last_call.kwargs["result_data"]["type"] == "copy_result"
 
+
+def test_search_files_prunes_heavy_dirs(sandbox_tools, tmp_path):
+    (tmp_path / "good_clip.mp4").write_bytes(b"ok")
+    sub = tmp_path / "Movies"
+    sub.mkdir()
+    (sub / "movie.mkv").write_bytes(b"ok2")
+
+    nm = tmp_path / "node_modules" / "pkg"
+    nm.mkdir(parents=True)
+    (nm / "ignored.mp4").write_bytes(b"skip")
+
+    venv_dir = tmp_path / ".venv" / "lib"
+    venv_dir.mkdir(parents=True)
+    (venv_dir / "ignored2.mp4").write_bytes(b"skip2")
+
+    found = sandbox_tools.search_files(tmp_path, pattern="*.mp4,*.mkv,*.mov", recursive=True)
+    names = {f.name for f in found}
+    assert names == {"good_clip.mp4", "movie.mkv"}
+
+

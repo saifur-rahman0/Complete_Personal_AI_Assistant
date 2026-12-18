@@ -168,10 +168,12 @@ class AgentOrchestrator:
         tasks: List[Dict[str, Any]] = []
         queued_by_role: Dict[str, int] = {}
         active_by_role: Dict[str, Dict[str, Any]] = {}
+        task_service_reachable = False
         try:
             with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=2.5) as client:
                 r = client.get("/api/v1/tasks")
                 if r.status_code == 200:
+                    task_service_reachable = True
                     tasks = r.json().get("items", [])
         except Exception:
             tasks = []
@@ -206,6 +208,12 @@ class AgentOrchestrator:
                     w.state = "waiting_approval" if act.get("status") == "awaiting_approval" else "working"
                     w.current_task_id = act.get("id")
                     w.current_task_title = act.get("title")
+                elif task_service_reachable and role in ("file_agent", "desktop_agent") and w.state in ("working", "waiting_approval"):
+                    # Reconcile stale worker state once task-service marks task completed/failed
+                    w.state = "idle"
+                    w.current_task_id = None
+                    w.current_task_title = None
+                    self._workers[role] = w
                 workers_out.append(w.model_dump(mode="json"))
 
         return {

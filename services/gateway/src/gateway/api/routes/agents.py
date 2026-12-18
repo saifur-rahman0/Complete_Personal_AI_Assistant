@@ -33,6 +33,12 @@ async def ingest_internal_event(req: InternalEventRequest):
         msg = str(req.payload.get("message") or "").strip()
         if msg and req.payload.get("job_id"):
             chat_store.add_message(role="assistant", text=msg, device="assistant")
+        task_obj = req.payload.get("task")
+        if isinstance(task_obj, dict):
+            tid = str(task_obj.get("id") or "").strip()
+            tsum = str(task_obj.get("result_summary") or "").strip()
+            if tid and tsum and str(task_obj.get("status", "")).lower() == "completed":
+                chat_store.update_task_message(tid, tsum)
 
     ev = sync_engine.record_event(
         event_type=req.event_type,
