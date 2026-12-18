@@ -293,5 +293,21 @@ def test_router_defaults_and_gemini4_thinking_config():
     assert extracted == "Final answer!"
 
 
+def test_conversational_quick_tools_classification(client):
+    cases = [
+        ("Schedule reminder to backup project in 10 minutes", "reminder", "create_reminder"),
+        ("Web research about Flutter desktop", "web_research", "search_web"),
+        ("Check my CPU and RAM", "desktop_automation", "system_telemetry"),
+        ("Open windows terminal", "desktop_automation", "app_launch"),
+        ("Preview folder clean", "file_management", "organize_folder"),
+    ]
+    for prompt, expected_intent, expected_action in cases:
+        res = client.post("/api/v1/router/classify", json={"prompt": prompt})
+        assert res.status_code == 200
+        body = res.json()
+        assert body["intent"] == expected_intent, f"{prompt} -> {body}"
+        assert body["structured_action"] == expected_action, f"{prompt} -> {body}"
+
+
 
 

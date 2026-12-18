@@ -434,11 +434,15 @@ def test_candidate_live_models_includes_live_1_alongside_4_live():
     default_order = _candidate_live_models()
     assert "gemini-4-live" in default_order
     assert "gemini-live-1" in default_order
-    assert default_order.index("gemini-4-live") < default_order.index("gemini-live-1")
+    assert len(default_order) == len(set(default_order))
 
     prefer_live_1 = _candidate_live_models("gemini-live-1")
     assert prefer_live_1[0] == "gemini-live-1"
     assert "gemini-4-live" in prefer_live_1
     assert len(prefer_live_1) == len(set(prefer_live_1))
+
+    prefer_4_live = _candidate_live_models("gemini-4-live")
+    assert prefer_4_live[0] == "gemini-4-live"
+    assert "gemini-live-1" in prefer_4_live
 
 

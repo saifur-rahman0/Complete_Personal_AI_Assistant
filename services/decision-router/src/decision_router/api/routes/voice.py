@@ -159,11 +159,9 @@ async def converse_voice_stream(req: ConverseStreamRequest):
             ),
         )
 
-        reply_text = (
-            dispatch_res.task.result_summary
-            if (dispatch_res.task and dispatch_res.task.result_summary)
-            else dispatch_res.message
-        )
+        task_summary = (dispatch_res.task.result_summary or "").strip() if dispatch_res.task else ""
+        msg_text = (dispatch_res.message or "").strip()
+        reply_text = msg_text if ("file://" in msg_text or not task_summary) else task_summary
         yield json.dumps({
             "type": "reply",
             "user_text": user_text,

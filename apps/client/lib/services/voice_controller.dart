@@ -795,6 +795,9 @@ class VoiceController extends ChangeNotifier {
           onStreamReply?.call(text);
         }
       }
+      if (onStreamCompleted != null) {
+        unawaited(onStreamCompleted!());
+      }
     } else if (type == 'interrupted') {
       _liveGeneration++;
       _liveTurnAudioStarted = false;

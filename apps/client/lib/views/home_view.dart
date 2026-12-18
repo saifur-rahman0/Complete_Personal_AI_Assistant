@@ -48,6 +48,9 @@ class _HomeViewState extends State<HomeView> {
   bool _isResolvingApproval = false;
   bool _isBackendOnline = false;
   bool _isRefreshing = false;
+  bool _queuedRefresh = false;
+  bool _queuedForceFull = false;
+  bool _queuedSilent = true;
   bool _isQuietMode = false;
   bool _isSleepMode = false;
 
@@ -60,6 +63,8 @@ class _HomeViewState extends State<HomeView> {
   final List<double> _cpuHistory = [];
 
   Timer? _clockTimer;
+  Timer? _pendingTaskPollTimer;
+  int _pendingTaskPollsRemaining = 0;
   DateTime _now = DateTime.now();
   int _pollTick = 0;
   int? _liveUserBubbleIndex;
@@ -156,9 +161,27 @@ class _HomeViewState extends State<HomeView> {
     voiceController.onLiveAssistantText = null;
     voiceController.onStreamCompleted = null;
     _clockTimer?.cancel();
+    _pendingTaskPollTimer?.cancel();
     _chatScrollController.dispose();
     _historySearchController.dispose();
     super.dispose();
+  }
+
+  void _selectTab(int idx) {
+    setState(() => _selectedTab = idx);
+    if (idx == 2 || idx == 3 || idx == 4) {
+      _refreshData(forceMemories: true);
+    }
+  }
+
+  void _schedulePendingTaskPoll() {
+    if (_pendingTaskPollsRemaining <= 0 || _pendingTaskPollTimer != null) return;
+    _pendingTaskPollTimer = Timer(const Duration(milliseconds: 1500), () {
+      _pendingTaskPollTimer = null;
+      if (!mounted) return;
+      _pendingTaskPollsRemaining = (_pendingTaskPollsRemaining - 1).clamp(0, 6);
+      _refreshData(silent: true, forceMemories: true);
+    });
   }
 
   void _openVoiceSettings() {
@@ -233,7 +256,12 @@ class _HomeViewState extends State<HomeView> {
   }
 
   Future<void> _refreshData({bool silent = false, bool forceMemories = false}) async {
-    if (_isRefreshing) return;
+    if (_isRefreshing) {
+      _queuedRefresh = true;
+      _queuedForceFull = _queuedForceFull || !silent || forceMemories;
+      _queuedSilent = _queuedSilent && silent;
+      return;
+    }
     _isRefreshing = true;
 
     try {
@@ -241,7 +269,8 @@ class _HomeViewState extends State<HomeView> {
       if (!mounted) return;
 
       if (online) {
-        final bool fetchFull = !silent || forceMemories || _selectedTab == 3 || (_pollTick % 4 == 0);
+        final bool fetchFull =
+            !silent || forceMemories || _selectedTab == 2 || _selectedTab == 3 || _selectedTab == 4 || (_pollTick % 4 == 0);
         if (silent) {
           _pollTick++;
         }
@@ -304,6 +333,14 @@ class _HomeViewState extends State<HomeView> {
             }
           }
         });
+        if (tasks.any((t) => t.isRunning || t.isPending)) {
+          if (_pendingTaskPollsRemaining == 0) {
+            _pendingTaskPollsRemaining = 4;
+          }
+          _schedulePendingTaskPoll();
+        } else {
+          _pendingTaskPollsRemaining = 0;
+        }
       } else {
         if (!mounted) return;
         setState(() => _isBackendOnline = false);
@@ -312,6 +349,14 @@ class _HomeViewState extends State<HomeView> {
       // Gracefully handle transient network failures
     } finally {
       _isRefreshing = false;
+      if (_queuedRefresh && mounted) {
+        final nextSilent = _queuedSilent;
+        final nextForce = _queuedForceFull;
+        _queuedRefresh = false;
+        _queuedForceFull = false;
+        _queuedSilent = true;
+        unawaited(_refreshData(silent: nextSilent, forceMemories: nextForce));
+      }
     }
   }
 
@@ -323,7 +368,7 @@ class _HomeViewState extends State<HomeView> {
     setState(() {
       _isLoading = true;
       if (_isSleepMode) _isSleepMode = false;
-      if (switchToChat && _selectedTab == 0) {
+      if (switchToChat && (_selectedTab == 0 || _selectedTab == 5)) {
         _selectedTab = 1;
       }
       _messages.add({
@@ -378,7 +423,9 @@ class _HomeViewState extends State<HomeView> {
       );
       if (!mounted) return;
 
-      final messageText = (result.createdTask != null &&
+      final hasFileLinks = result.message.contains('file://');
+      final messageText = (!hasFileLinks &&
+              result.createdTask != null &&
               result.createdTask!.status.toLowerCase() == 'completed' &&
               result.createdTask!.resultSummary != null &&
               result.createdTask!.resultSummary!.isNotEmpty)
@@ -603,8 +650,7 @@ class _HomeViewState extends State<HomeView> {
                     child: AppSidebar(
                       selectedIndex: _selectedTab,
                       onSelectTab: (idx) {
-                        setState(() => _selectedTab = idx);
-                        if (idx == 3) _refreshData(forceMemories: true);
+                        _selectTab(idx);
                         Navigator.pop(context);
                       },
                       isBackendOnline: _isBackendOnline,
@@ -638,10 +684,7 @@ class _HomeViewState extends State<HomeView> {
               if (isMedium)
                 AppSidebar(
                   selectedIndex: _selectedTab,
-                  onSelectTab: (idx) {
-                    setState(() => _selectedTab = idx);
-                    if (idx == 3) _refreshData(forceMemories: true);
-                  },
+                  onSelectTab: _selectTab,
                   isBackendOnline: _isBackendOnline,
                   isPaired: apiService.isPaired,
                   isQuietMode: _isQuietMode,
@@ -677,10 +720,7 @@ class _HomeViewState extends State<HomeView> {
                   cpuHistory: _cpuHistory,
                   latencyHistory: apiService.latencyHistory,
                   onDispatchCommand: (cmd) => _handleCommand(cmd),
-                  onSelectTab: (idx) {
-                    setState(() => _selectedTab = idx);
-                    if (idx == 3) _refreshData(forceMemories: true);
-                  },
+                  onSelectTab: _selectTab,
                   onOpenSync: _showSyncDialog,
                   onOpenResearchModal: _openResearchDialog,
                   onOpenReminderModal: _openNewReminderDialog,
@@ -692,10 +732,7 @@ class _HomeViewState extends State<HomeView> {
               : NavigationBar(
                   backgroundColor: const Color(0xFF141825),
                   selectedIndex: _selectedTab < 4 ? _selectedTab : 0,
-                  onDestinationSelected: (idx) {
-                    setState(() => _selectedTab = idx);
-                    if (idx == 3) _refreshData(forceMemories: true);
-                  },
+                  onDestinationSelected: _selectTab,
                   destinations: [
                     const NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
                     const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
@@ -750,7 +787,7 @@ class _HomeViewState extends State<HomeView> {
                     icon: Icons.hub_outlined,
                     dotColor: const Color(0xFFC084FC),
                     label: 'Router + Gemini',
-                    onTap: () => setState(() => _selectedTab = 4),
+                    onTap: () => _selectTab(4),
                   ),
                   const SizedBox(width: 6),
                   ListenableBuilder(
@@ -801,7 +838,7 @@ class _HomeViewState extends State<HomeView> {
 
   Widget _buildApprovalBanner() {
     return InkWell(
-      onTap: () => setState(() => _selectedTab = 2),
+      onTap: () => _selectTab(2),
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
@@ -839,11 +876,12 @@ class _HomeViewState extends State<HomeView> {
           onDismissReminder: _handleDismissReminder,
           onOpenNewReminder: _openNewReminderDialog,
           onDispatchCommand: (cmd) => _handleCommand(cmd),
+          onRefresh: () => _refreshData(forceMemories: true),
         );
       case 3:
         return MemoryKnowledgeView(
           memories: _memories,
-          onRefreshMemories: () => _refreshData(),
+          onRefreshMemories: () => _refreshData(forceMemories: true),
         );
       case 4:
         return SystemIntegrationView(
@@ -854,7 +892,7 @@ class _HomeViewState extends State<HomeView> {
           ramPercent: _ramPercent,
           ramTotalGb: _ramTotalGb,
           batteryPercent: _batteryPercent,
-          onRefreshCluster: () => _refreshData(),
+          onRefreshCluster: () => _refreshData(forceMemories: true),
           onOpenSync: _showSyncDialog,
           onDispatchCommand: (cmd) => _handleCommand(cmd),
         );

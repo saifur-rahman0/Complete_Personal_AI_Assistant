@@ -154,8 +154,9 @@ def build_live_setup_payload(
                         {
                             "name": "dispatch_assistant_action",
                             "description": (
-                                "Execute workstation actions on the user's PC: search/list/open/organize files, "
-                                "check CPU/RAM/battery telemetry, launch/close apps, set reminders, or research the web."
+                                "Execute workstation & quick tool actions on the user's PC: organize/preview Downloads, "
+                                "find/list/open files (such as PDFs), check CPU/RAM/battery telemetry, launch/close apps "
+                                "(terminal, notepad, calculator, vscode, explorer, edge), schedule reminders, or run web research."
                             ),
                             "parameters": {
                                 "type": "OBJECT",
@@ -521,11 +522,9 @@ async def relay_live_voice_session(
                                         emotional_intensity=emotional_intensity,
                                     ),
                                 )
-                                summary = (
-                                    dispatch_res.task.result_summary
-                                    if (dispatch_res.task and dispatch_res.task.result_summary)
-                                    else dispatch_res.message
-                                )
+                                msg_text = (dispatch_res.message or "").strip()
+                                task_sum = (dispatch_res.task.result_summary or "").strip() if dispatch_res.task else ""
+                                summary = msg_text if ("file://" in msg_text or not task_sum) else task_sum
                                 await client_ws.send_json({
                                     "type": "action_result",
                                     "command": cmd,

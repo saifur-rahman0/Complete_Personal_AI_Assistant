@@ -385,8 +385,9 @@ void main() {
     expect(find.text('User prefers concise Bangla-English replies'), findsOneWidget);
     expect(find.text('Add Memory'), findsOneWidget);
     expect(find.text('Search memories...'), findsOneWidget);
+    expect(find.byTooltip('Refresh Memories'), findsOneWidget);
   });
 }
 
-void _noop() {}
+Future<void> _noop() async {}
 

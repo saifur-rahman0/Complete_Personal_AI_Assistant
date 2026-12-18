@@ -16,6 +16,7 @@ class WorkspacesTasksView extends StatefulWidget {
   final ValueChanged<String> onDismissReminder;
   final VoidCallback onOpenNewReminder;
   final ValueChanged<String> onDispatchCommand;
+  final Future<void> Function()? onRefresh;
 
   const WorkspacesTasksView({
     super.key,
@@ -27,6 +28,7 @@ class WorkspacesTasksView extends StatefulWidget {
     required this.onDismissReminder,
     required this.onOpenNewReminder,
     required this.onDispatchCommand,
+    this.onRefresh,
   });
 
   @override
@@ -170,6 +172,12 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                 color: const Color(0xFF22D3EE),
               ),
             ),
+            if (widget.onRefresh != null)
+              TextButton.icon(
+                onPressed: widget.onRefresh,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Refresh'),
+              ),
           ],
         ),
         Wrap(
@@ -198,7 +206,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
 
 class MemoryKnowledgeView extends StatefulWidget {
   final List<MemoryEntryItem> memories;
-  final VoidCallback onRefreshMemories;
+  final Future<void> Function() onRefreshMemories;
 
   const MemoryKnowledgeView({
     super.key,
@@ -221,8 +229,12 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
   bool _isSearching = false;
   bool _isConsolidating = false;
   List<MemoryEntryItem>? _searchResults;
-  MemoryStatsItem? _stats;
   List<MemoryEventItem> _events = [];
+  final Set<String> _hiddenIds = <String>{};
+  final Map<String, MemoryEntryItem> _localOverrides = <String, MemoryEntryItem>{};
+
+  static String _memoryFingerprint(List<MemoryEntryItem> items) =>
+      items.map((m) => '${m.id}:${m.tier}:${m.archived}:${m.recallCount}').join('|');
 
   @override
   void initState() {
@@ -233,20 +245,19 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
   @override
   void didUpdateWidget(covariant MemoryKnowledgeView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.memories.length != widget.memories.length) {
+    if (_memoryFingerprint(oldWidget.memories) != _memoryFingerprint(widget.memories)) {
+      final incomingIds = widget.memories.map((m) => m.id).toSet();
+      _hiddenIds.removeWhere((id) => !incomingIds.contains(id));
+      _localOverrides.removeWhere((id, _) => !incomingIds.contains(id));
       _loadTelemetry();
     }
   }
 
   Future<void> _loadTelemetry() async {
-    final results = await Future.wait([
-      apiService.getMemoryStats(),
-      apiService.getMemoryEvents(limit: 30),
-    ]);
+    final events = await apiService.getMemoryEvents(limit: 30);
     if (!mounted) return;
     setState(() {
-      _stats = results[0] as MemoryStatsItem?;
-      _events = results[1] as List<MemoryEventItem>;
+      _events = events;
     });
   }
 
@@ -271,9 +282,15 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
 
     if (created != null) {
       _contentController.clear();
-      setState(() => _showComposer = false);
-      widget.onRefreshMemories();
-      _loadTelemetry();
+      setState(() {
+        _showComposer = false;
+        if (_searchResults != null) {
+          _searchResults = [created, ..._searchResults!];
+        }
+      });
+      await widget.onRefreshMemories();
+      await _loadTelemetry();
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Saved to ${_tierLabel(created.tier, created.archived)} memory.'),
@@ -310,9 +327,14 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     setState(() => _isConsolidating = true);
     final res = await apiService.consolidateMemories();
     if (!mounted) return;
-    setState(() => _isConsolidating = false);
-    widget.onRefreshMemories();
-    _loadTelemetry();
+    setState(() {
+      _isConsolidating = false;
+      _localOverrides.clear();
+      _searchResults = null;
+    });
+    await widget.onRefreshMemories();
+    await _loadTelemetry();
+    if (!mounted) return;
     if (res != null) {
       final promoted = res['promoted_to_long_term'] ?? 0;
       final archived = res['archived_count'] ?? 0;
@@ -328,9 +350,20 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
 
   Future<void> _promoteToLongTerm(MemoryEntryItem item) async {
     final updated = await apiService.updateMemory(item.id, tier: 'long_term', archived: false);
-    if (updated != null && mounted) {
-      widget.onRefreshMemories();
-      _loadTelemetry();
+    if (!mounted) return;
+    if (updated != null) {
+      setState(() {
+        _localOverrides[updated.id] = updated;
+        if (_searchResults != null) {
+          _searchResults = _searchResults!.map((m) => m.id == updated.id ? updated : m).toList();
+        }
+      });
+      await widget.onRefreshMemories();
+      await _loadTelemetry();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to promote memory.'), backgroundColor: Colors.redAccent),
+      );
     }
   }
 
@@ -341,17 +374,44 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
       tier: nextArchive ? 'archival' : 'short_term',
       archived: nextArchive,
     );
-    if (updated != null && mounted) {
-      widget.onRefreshMemories();
-      _loadTelemetry();
+    if (!mounted) return;
+    if (updated != null) {
+      setState(() {
+        _localOverrides[updated.id] = updated;
+        if (_searchResults != null) {
+          _searchResults = _searchResults!.map((m) => m.id == updated.id ? updated : m).toList();
+        }
+      });
+      await widget.onRefreshMemories();
+      await _loadTelemetry();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Failed to update memory.'), backgroundColor: Colors.redAccent),
+      );
     }
   }
 
   Future<void> _deleteMemory(MemoryEntryItem item) async {
+    setState(() {
+      _hiddenIds.add(item.id);
+      _localOverrides.remove(item.id);
+      if (_searchResults != null) {
+        _searchResults = _searchResults!.where((m) => m.id != item.id).toList();
+      }
+    });
     final ok = await apiService.deleteMemory(item.id);
-    if (ok && mounted) {
-      widget.onRefreshMemories();
-      _loadTelemetry();
+    if (!mounted) return;
+    if (ok) {
+      await widget.onRefreshMemories();
+      await _loadTelemetry();
+    } else {
+      setState(() => _hiddenIds.remove(item.id));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to delete memory. Check automation-service.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
     }
   }
 
@@ -388,17 +448,24 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
 
   @override
   Widget build(BuildContext context) {
-    final baseList = _searchResults ?? widget.memories;
+    final visibleMemories = widget.memories
+        .where((m) => !_hiddenIds.contains(m.id))
+        .map((m) => _localOverrides[m.id] ?? m)
+        .toList();
+    final baseList = (_searchResults ?? visibleMemories)
+        .where((m) => !_hiddenIds.contains(m.id))
+        .map((m) => _localOverrides[m.id] ?? m)
+        .toList();
     final displayed = baseList.where((m) {
       if (_activeTabFilter == 'all' || _activeTabFilter == 'events') return true;
       if (_activeTabFilter == 'archival') return m.archived || m.tier == 'archival';
       return !m.archived && m.tier == _activeTabFilter;
     }).toList();
 
-    final workingCount = _stats?.working ?? widget.memories.where((m) => !m.archived && m.tier == 'working').length;
-    final stmCount = _stats?.shortTerm ?? widget.memories.where((m) => !m.archived && m.tier == 'short_term').length;
-    final ltmCount = _stats?.longTerm ?? widget.memories.where((m) => !m.archived && m.tier == 'long_term').length;
-    final archivalCount = _stats?.archival ?? widget.memories.where((m) => m.archived || m.tier == 'archival').length;
+    final workingCount = visibleMemories.where((m) => !m.archived && m.tier == 'working').length;
+    final stmCount = visibleMemories.where((m) => !m.archived && m.tier == 'short_term').length;
+    final ltmCount = visibleMemories.where((m) => !m.archived && m.tier == 'long_term').length;
+    final archivalCount = visibleMemories.where((m) => m.archived || m.tier == 'archival').length;
 
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -412,7 +479,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                 runSpacing: 8,
                 children: [
                   _MemoryTierPill(
-                    label: 'All (${widget.memories.length})',
+                    label: 'All (${visibleMemories.length})',
                     selected: _activeTabFilter == 'all',
                     color: const Color(0xFFC084FC),
                     onTap: () => setState(() => _activeTabFilter = 'all'),
@@ -454,6 +521,15 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
               ),
             ),
             const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Refresh Memories',
+              onPressed: () async {
+                setState(() => _hiddenIds.clear());
+                await widget.onRefreshMemories();
+                await _loadTelemetry();
+              },
+              icon: const Icon(Icons.refresh_rounded, size: 19, color: Colors.white70),
+            ),
             IconButton(
               tooltip: 'Consolidate Memories',
               onPressed: _isConsolidating ? null : _runConsolidation,

@@ -56,10 +56,17 @@ class SystemOneClassifier(BaseClassifier):
         re.compile(r"\b(list|show files|view files|what is inside)\b", re.IGNORECASE),
     ]
     REMINDER_PATTERNS = [
-        re.compile(r"\b(remind me|set reminder|reminder to|alert me|notify me at)\b", re.IGNORECASE),
+        re.compile(
+            r"\b(remind me|schedule(?:\s+a)?\s+reminder|set(?:\s+a)?\s+reminder|create(?:\s+a)?\s+reminder|add(?:\s+a)?\s+reminder|new reminder|reminder to|alert me|notify me at)\b",
+            re.IGNORECASE,
+        ),
     ]
     WEB_PATTERNS = [
-        re.compile(r"\b(search the web|google|scrape|look up online|find on the internet)\b", re.IGNORECASE),
+        re.compile(
+            r"\b(search the web|web research|research\s+(?:about|on|for)|search online|check online|google|scrape|look up online|look up\s+\w+|find on the internet)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(r"^research\s+", re.IGNORECASE),
     ]
 
     def classify(self, request: RouteRequest) -> RouteDecision:
@@ -290,8 +297,18 @@ class SystemOneClassifier(BaseClassifier):
         for prefix in [
             "remind me to",
             "remind me",
+            "schedule a reminder to",
+            "schedule a reminder",
+            "schedule reminder to",
+            "schedule reminder",
+            "set a reminder to",
+            "set a reminder",
             "set reminder to",
             "set reminder",
+            "create a reminder to",
+            "create reminder to",
+            "add a reminder to",
+            "add reminder to",
             "alert me to",
             "alert me",
             "notify me to",
@@ -340,22 +357,47 @@ class SystemOneClassifier(BaseClassifier):
             "original_prompt": text,
         }
 
-    def _classify_desktop_action(self, text: str) -> Optional[Tuple[str, Dict[str, Any], float]]:
-        # 1. Telemetry check
-        if re.search(r"\b(system status|telemetry|battery|cpu usage|ram usage|how much memory|what windows are open)\b", text, re.IGNORECASE):
-            return "system_telemetry", {"action": "system_telemetry"}, 0.95
+    _APP_ALIAS_MAP = {
+        "notepad": "notepad",
+        "calculator": "calculator",
+        "calc": "calc",
+        "code": "code",
+        "vscode": "vscode",
+        "vs code": "vscode",
+        "explorer": "explorer",
+        "file explorer": "explorer",
+        "taskmgr": "taskmgr",
+        "task manager": "taskmgr",
+        "edge": "edge",
+        "browser": "edge",
+        "terminal": "terminal",
+        "windows terminal": "terminal",
+        "powershell": "terminal",
+        "cmd": "terminal",
+        "command prompt": "terminal",
+    }
 
-        # 2. App launch check
-        m_launch = re.search(r"\b(?:open|launch|start)\s+(notepad|calculator|calc|code|vscode|explorer|taskmgr|terminal)\b", text, re.IGNORECASE)
+    def _classify_desktop_action(self, text: str) -> Optional[Tuple[str, Dict[str, Any], float]]:
+        app_pattern = r"(?:vs code|vscode|file explorer|explorer|task manager|taskmgr|windows terminal|command prompt|powershell|terminal|notepad|calculator|calc|code|edge|browser|cmd)"
+        # 1. App launch check (before telemetry so "open windows terminal" matches terminal, not "open windows")
+        m_launch = re.search(rf"\b(?:open|launch|start)\s+(?:the\s+)?({app_pattern})\b", text, re.IGNORECASE)
         if m_launch:
-            app_raw = m_launch.group(1).lower()
+            app_raw = self._APP_ALIAS_MAP.get(m_launch.group(1).lower(), m_launch.group(1).lower())
             return "app_launch", {"action": "app_launch", "app_name": app_raw}, 0.96
 
-        # 3. App close check
-        m_close = re.search(r"\b(?:close|terminate|kill)\s+(notepad|calculator|calc|code|vscode|explorer|taskmgr|terminal)\b", text, re.IGNORECASE)
+        # 2. App close check
+        m_close = re.search(rf"\b(?:close|terminate|kill)\s+(?:the\s+)?({app_pattern})\b", text, re.IGNORECASE)
         if m_close:
-            app_raw = m_close.group(1).lower()
+            app_raw = self._APP_ALIAS_MAP.get(m_close.group(1).lower(), m_close.group(1).lower())
             return "app_close", {"action": "app_close", "target": app_raw, "force": False, "require_approval": True}, 0.96
+
+        # 3. Telemetry check
+        if re.search(
+            r"\b(system status|system health|system info|telemetry|workstation status|battery|cpu|cpu usage|ram|ram usage|how much memory|what windows are open|open windows)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            return "system_telemetry", {"action": "system_telemetry"}, 0.95
 
         return None
 

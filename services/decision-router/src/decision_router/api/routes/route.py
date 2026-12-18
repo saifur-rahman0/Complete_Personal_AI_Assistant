@@ -372,7 +372,13 @@ def _dispatch_prompt_inner(req: RouteRequest) -> DispatchResponse:
 
     # If it is a web research request, dispatch to web-research service
     if decision.intent == IntentType.WEB_RESEARCH:
-        research_query = decision.structured_payload.get("query", req.prompt)
+        raw_query = decision.structured_payload.get("query", req.prompt)
+        research_query = re.sub(
+            r"^(?:search\s+the\s+web\s+for|web\s+research(?:\s+on|\s+for|\s+about)?|research(?:\s+about|\s+on|\s+for)?|search\s+online\s+for|look\s+up\s+online|find\s+on\s+the\s+internet\s+for)\s+",
+            "",
+            str(raw_query).strip(),
+            flags=re.IGNORECASE,
+        ).strip() or str(raw_query).strip()
         try:
             with httpx.Client(base_url=settings.WEB_RESEARCH_SERVICE_URL, timeout=15.0) as client:
                 resp = client.post("/api/v1/research/search", json={"query": research_query, "max_sources": 3})
