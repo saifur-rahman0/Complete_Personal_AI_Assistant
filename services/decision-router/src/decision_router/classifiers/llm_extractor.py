@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import logging
 import time
@@ -8,16 +9,18 @@ from decision_router.config import settings
 logger = logging.getLogger("decision_router.llm")
 
 EXTRACTION_SYSTEM_PROMPT = """You are an AI tool parameter extractor for a personal assistant.
-Given the current user command and recent conversation context (such as previously searched or listed files), extract structured parameters for file operations.
-If the user refers to previous files (e.g. "open the first one", "read the resume", "delete it", "show that file"), resolve the exact file path from the conversation history.
+Given the current user command and recent conversation context (such as previously searched or listed files), extract structured parameters for file and folder operations (supporting both English and Bangla/Banglish commands).
+If the user refers to previous files (e.g. "open the first one", "copy those files", "read the resume", "delete it", "এই ফাইলগুলো কপি করো"), resolve the exact file path(s) from the conversation history.
+Normalize spoken/Bangla drive references like "F drive", "এফ ড্রাইভ", "F: Temporary folder", "এফ ড্রাইভের Temporary ফোল্ডার" to Windows paths like "F:\\Temporary".
 
 Return ONLY valid JSON matching this schema:
 {
-  "action": "list_directory" | "search_files" | "read_file" | "open_file" | "move_file" | "rename_file" | "delete_file" | "organize_folder",
+  "action": "list_directory" | "search_files" | "read_file" | "open_file" | "move_file" | "copy_file" | "create_folder" | "rename_file" | "delete_file" | "organize_folder",
   "file_path": "string absolute path or null",
   "new_name": "string new filename with extension or null",
   "directory_path": "string path or null",
   "source_path": "string path or null",
+  "source_paths": ["string absolute path", ...],
   "destination_path": "string path or null",
   "pattern": "string pattern or null",
   "strategy": "by_extension" | "by_date" | null,
@@ -25,6 +28,16 @@ Return ONLY valid JSON matching this schema:
 }
 Do not include any conversational text or explanation. Only return JSON.
 """
+
+
+def format_local_datetime_context() -> str:
+    """Returns current system local date, time, and UTC offset formatted clearly."""
+    now_local = datetime.now().astimezone()
+    tz_name = now_local.strftime("%Z") or "Local"
+    offset = now_local.strftime("%z")
+    if len(offset) == 5:
+        offset = f"{offset[:3]}:{offset[3:]}"
+    return now_local.strftime(f"%A, %B %d, %Y at %I:%M %p (%H:%M:%S, {tz_name} UTC{offset})")
 
 
 CHAT_SYSTEM_PROMPT = """You are Jarvis, the user's warm, friendly, intelligent, and emotionally aware personal AI companion.
@@ -81,8 +94,15 @@ def build_chat_system_prompt(
     elif emotional_intensity > 0.8:
         extra.append("Be expressive and lively while remaining authentic and grounded.")
     base = CHAT_SYSTEM_PROMPT
-    if extra:
-        base += "\n\nCurrent Session Guidance:\n- " + "\n- ".join(extra)
+    local_time_note = (
+        f"Current Local Date & Time on User's PC: {format_local_datetime_context()}. "
+        "ALWAYS use this exact local clock/timezone when answering time or date questions, converting 'AM/PM', or scheduling reminders—never use UTC unless explicitly asked."
+    )
+    tool_honesty_note = (
+        "Never claim you set a reminder, created a folder, or copied/moved/deleted files unless a backend tool result actually succeeded."
+    )
+    extra = [local_time_note, tool_honesty_note, *extra]
+    base += "\n\nCurrent Session Guidance:\n- " + "\n- ".join(extra)
     if memory_context.strip():
         base += (
             "\n\nRecalled AI Cognitive Memory (Working, Short-Term, Long-Term & Archival):\n"
@@ -647,6 +667,56 @@ Instructions:
 
         return None
 
+    def extract_reminder_parameters(
+        self,
+        prompt: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Extracts structured reminder title and local ISO trigger_at using LLM."""
+        if not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none":
+            return None
+
+        now_local = datetime.now().astimezone()
+        local_ctx = format_local_datetime_context()
+        reminder_prompt = (
+            "Extract a reminder title and trigger timestamp from the user's English or Bangla/Banglish message.\n"
+            f"Current Local Date & Time: {local_ctx} (ISO: {now_local.isoformat()})\n"
+            "Rules:\n"
+            "1. Output ONLY JSON: {\"title\": \"...\", \"trigger_at\": \"YYYY-MM-DDTHH:MM:SS+HH:MM\"}\n"
+            "2. Always interpret clock times (like '8:06', 'আটটা ছয় মিনিটে') in the user's LOCAL timezone above.\n"
+            "3. If AM/PM is omitted, choose the nearest upcoming valid local occurrence (e.g. if current time is 20:04 and user says '8:06', choose 20:06 today, not 08:06 AM).\n\n"
+            f"User Message: {prompt}"
+        )
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": settings.GEMINI_API_KEY,
+        }
+        payload = {"contents": [{"role": "user", "parts": [{"text": reminder_prompt}]}]}
+        for model_name in self._get_gemini_models():
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            payload["generationConfig"] = self._build_generation_config(
+                model_name,
+                temperature=0.0,
+                max_output_tokens=200,
+                response_mime_type="application/json",
+            )
+            try:
+                with httpx.Client(timeout=5.0, headers=headers) as client:
+                    resp = client.post(url, json=payload)
+                    if resp.status_code in (404, 500, 503, 429):
+                        self._mark_model_cooldown(model_name, resp.status_code)
+                        continue
+                    resp.raise_for_status()
+                    text = self._extract_candidate_text(resp.json())
+                    if text:
+                        parsed = json.loads(text)
+                        if isinstance(parsed, dict) and parsed.get("trigger_at"):
+                            return parsed
+            except Exception as e:
+                self._mark_model_cooldown(model_name)
+                logger.debug(f"Reminder parameter extraction failed on {model_name}: {e}")
+        return None
+
     def extract_learned_memories(
         self,
         *,
@@ -674,8 +744,9 @@ Instructions:
 
         reflection_prompt = (
             "You are Jarvis's autonomous cognitive memory curator.\n"
+            f"Current Local Date & Time: {format_local_datetime_context()}\n"
             "Reflect on this interaction and extract ONLY genuinely useful things to remember or update.\n"
-            "Do NOT save trivial greetings or generic filler.\n"
+            "Do NOT save trivial greetings or generic filler. Keep AM/PM exact to the local clock above.\n"
             "Return valid JSON:\n"
             "{\n"
             '  "working_note": "short active focus/task note or empty string",\n'

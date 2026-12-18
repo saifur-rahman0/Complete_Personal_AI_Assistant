@@ -131,7 +131,7 @@ def build_live_setup_payload(
         f"- {prosody_line}\n"
         "- Speak expressively with natural human warmth, cadence, subtle sighs/pauses, and authentic emotion matching the user.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n"
-        "- For files, folders, apps, CPU/battery telemetry, reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first.\n"
+        "- For files, folders (search, list, open, copy, move, rename, delete, create folder), apps, CPU/battery telemetry, Bangla/English reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first—never claim you scheduled a reminder or copied/created files unless `dispatch_assistant_action` returned success.\n"
         "- Use `recall_memory` when the user asks about past topics, preferences, or older facts, and `remember_fact` whenever they ask you to remember something important."
     )
 
@@ -157,8 +157,9 @@ def build_live_setup_payload(
                             "name": "dispatch_assistant_action",
                             "description": (
                                 "Execute workstation & quick tool actions on the user's PC: organize/preview Downloads, "
-                                "find/list/open files (such as PDFs), check CPU/RAM/battery telemetry, launch/close apps "
-                                "(terminal, notepad, calculator, vscode, explorer, edge), schedule reminders, or run web research."
+                                "find/list/open/copy/move/delete files or create folders (including other drives like F:\\Temporary), "
+                                "check CPU/RAM/battery telemetry, launch/close apps "
+                                "(terminal, notepad, calculator, vscode, explorer, edge), schedule Bangla/English reminders, or run web research."
                             ),
                             "parameters": {
                                 "type": "OBJECT",
@@ -323,6 +324,7 @@ async def relay_live_voice_session(
     )
     turn_user_buf: List[str] = []
     turn_assistant_buf: List[str] = []
+    session_history: List[Dict[str, str]] = []
     dsp_pcm_buf = bytearray()
     needs_dsp = abs(speed - 1.0) >= 0.02 or pitch != 0 or not (0.55 <= expressiveness <= 0.80)
 
@@ -457,6 +459,12 @@ async def relay_live_voice_session(
                         turn_user_buf.clear()
                         turn_assistant_buf.clear()
                         if u_txt:
+                            session_history.append({"role": "user", "text": u_txt})
+                        if a_txt:
+                            session_history.append({"role": "assistant", "text": a_txt})
+                        if len(session_history) > 12:
+                            del session_history[:-12]
+                        if u_txt:
                             memory_coordinator.schedule_learning(
                                 user_prompt=u_txt,
                                 assistant_reply=a_txt,
@@ -518,6 +526,7 @@ async def relay_live_voice_session(
                                     dispatch_fn,
                                     RouteRequest(
                                         prompt=cmd,
+                                        history=list(session_history[-6:]),
                                         device_context=device_context,
                                         voice_mode=True,
                                         language_mode=language_mode,
@@ -527,6 +536,8 @@ async def relay_live_voice_session(
                                 msg_text = (dispatch_res.message or "").strip()
                                 task_sum = (dispatch_res.task.result_summary or "").strip() if dispatch_res.task else ""
                                 summary = msg_text if ("file://" in msg_text or not task_sum) else task_sum
+                                session_history.append({"role": "user", "text": cmd})
+                                session_history.append({"role": "assistant", "text": summary})
                                 await client_ws.send_json({
                                     "type": "action_result",
                                     "command": cmd,

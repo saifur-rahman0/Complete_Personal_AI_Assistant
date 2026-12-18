@@ -1,4 +1,6 @@
 from contracts.files.models import (
+    CopyFileRequest,
+    CreateFolderRequest,
     FileActionResult,
     FileActionType,
     FileInfo,
@@ -14,6 +16,8 @@ __all__ = [
     "ListDirectoryRequest",
     "SearchFilesRequest",
     "MoveFileRequest",
+    "CopyFileRequest",
+    "CreateFolderRequest",
     "OrganizeFolderRequest",
     "FileActionResult",
 ]

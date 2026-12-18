@@ -4,7 +4,7 @@
   "warmth": 0.85,
   "playfulness": 0.65,
   "proactive_enabled": true,
-  "awareness_enabled": false,
+  "awareness_enabled": true,
   "camera_awareness_enabled": false,
   "min_checkin_gap_minutes": 12,
   "long_session_alert_hours": 3.0,

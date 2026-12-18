@@ -1,3 +1,6 @@
+import os
+import string
+import sys
 from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,9 +29,27 @@ class AgentSettings(BaseSettings):
             user_home / "Downloads",
             user_home / "Documents",
             user_home / "Desktop",
+            user_home / "Videos",
+            user_home / "Pictures",
+            user_home / "Music",
             Path.cwd().resolve(),
         ]
-        return [p.resolve() for p in defaults if p.exists()]
+        roots = [p.resolve() for p in defaults if p.exists()]
+
+        # Also allow user subfolders on mounted non-OS Windows drives (e.g. D:\, E:\, F:\);
+        # validate_path() still blocks direct drive roots (F:\) and system paths.
+        if sys.platform == "win32":
+            sys_drive = os.environ.get("SystemDrive", "C:").rstrip("\\/").upper()
+            for letter in string.ascii_uppercase:
+                if f"{letter}:" == sys_drive or letter == "C":
+                    continue
+                drive_root = Path(f"{letter}:\\")
+                try:
+                    if drive_root.exists():
+                        roots.append(drive_root.resolve())
+                except OSError:
+                    continue
+        return roots
 
 
 settings = AgentSettings()

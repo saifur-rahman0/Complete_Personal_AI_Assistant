@@ -369,5 +369,61 @@ def test_gemini_decision_2_multi_agent_supervisor_and_character_api(client, monk
     client.patch("/api/v1/router/character", json={"name": "Jarvis", "mood": "calm"})
 
 
+def test_bangla_time_reminder_and_copy_folder_routing(client):
+    from datetime import datetime
+    from decision_router.classifiers.llm_extractor import build_chat_system_prompt
+
+    # 1. System prompt injects exact PC local timezone & tool honesty rule
+    sys_prompt = build_chat_system_prompt()
+    assert "Current Local Date & Time on User's PC:" in sys_prompt
+    assert "UTC" in sys_prompt
+
+    # 2. Local clock query returns real PC local time with 0 tokens
+    t_res = client.post("/api/v1/router/dispatch", json={"prompt": "এখন কয়টা বাজে?"})
+    assert t_res.status_code == 200
+    expected_hour = datetime.now().astimezone().strftime("%I").lstrip("0")
+    assert expected_hour in t_res.json()["message"]
+
+    # 3. Bangla reminder ("আটটা ছয় মিনিটে ডাক দিও") routes cleanly with parsed local 8:06
+    r_res = client.post(
+        "/api/v1/router/classify",
+        json={"prompt": "আচ্ছা তুমি এবার আটটা ছয় মিনিটে ডাক দিও তো একটু।"},
+    )
+    assert r_res.status_code == 200
+    r_body = r_res.json()
+    assert r_body["intent"] == "reminder"
+    assert r_body["structured_action"] == "create_reminder"
+    assert r_body["structured_payload"]["parsed_time_explicit"] is True
+    local_dt = datetime.fromisoformat(r_body["structured_payload"]["trigger_at_local"])
+    assert local_dt.hour in (8, 20)
+    assert local_dt.minute == 6
+
+    # 4. Copy & create folder in English + Bangla resolve F:\Temporary and history paths
+    c1 = client.post(
+        "/api/v1/router/classify",
+        json={"prompt": "create Temporary folder in F drive"},
+    ).json()
+    assert c1["intent"] == "file_management"
+    assert c1["structured_action"] == "create_folder"
+    assert c1["structured_payload"]["directory_path"] == r"F:\Temporary"
+
+    c2 = client.post(
+        "/api/v1/router/classify",
+        json={
+            "prompt": "এফ ড্রাইভের Temporary ফোল্ডারে এই ভিডিও ফাইলগুলো কপি করে দাও",
+            "history": [
+                {
+                    "role": "assistant",
+                    "text": "• [demo.mp4](file:///C:/Users/Saifu/Downloads/demo.mp4) — 3.5 MB",
+                }
+            ],
+        },
+    ).json()
+    assert c2["intent"] == "file_management"
+    assert c2["structured_action"] == "copy_file"
+    assert c2["structured_payload"]["destination_path"] == r"F:\Temporary"
+
+
+
 
 

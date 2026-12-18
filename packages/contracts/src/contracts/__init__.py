@@ -26,6 +26,8 @@ from contracts.approvals import (
     ApprovalStatus,
 )
 from contracts.files import (
+    CopyFileRequest,
+    CreateFolderRequest,
     FileActionResult,
     FileActionType,
     FileInfo,
@@ -109,6 +111,8 @@ __all__ = [
     "ListDirectoryRequest",
     "SearchFilesRequest",
     "MoveFileRequest",
+    "CopyFileRequest",
+    "CreateFolderRequest",
     "OrganizeFolderRequest",
     "FileActionResult",
     "IntentType",

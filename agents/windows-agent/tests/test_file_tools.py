@@ -73,3 +73,59 @@ def test_move_file(sandbox_tools, tmp_path):
     assert res.success is True
     assert not src.exists()
     assert (dest_dir / "source.txt").exists()
+
+
+def test_create_folder_and_copy_files(sandbox_tools, tmp_path):
+    # Create target folder & copy multiple video files by pattern and explicit list
+    (tmp_path / "clip1.mp4").write_bytes(b"video1")
+    (tmp_path / "clip2.mkv").write_bytes(b"video2")
+    (tmp_path / "note.txt").write_text("ignore")
+
+    dest_folder = tmp_path / "Temporary"
+    mk_res = sandbox_tools.create_folder(dest_folder)
+    assert mk_res.success is True
+    assert dest_folder.is_dir()
+
+    copy_res = sandbox_tools.copy_files(
+        destination_path=dest_folder,
+        directory_path=tmp_path,
+        pattern="*.mp4,*.mkv,*.mov",
+    )
+    assert copy_res.success is True
+    assert copy_res.affected_count == 2
+    assert (dest_folder / "clip1.mp4").exists()
+    assert (dest_folder / "clip2.mkv").exists()
+    assert not (dest_folder / "note.txt").exists()
+    # Originals must still exist on copy
+    assert (tmp_path / "clip1.mp4").exists()
+
+    # Single-file + subfolder copy via TaskExecutor
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+    from contracts.tasks.models import TaskPriority, TaskResponse, TaskStatus, TaskTargetDevice
+    from windows_agent.executor import TaskExecutor
+
+    mock_client = MagicMock()
+    executor = TaskExecutor(client=mock_client, tools=sandbox_tools)
+    dest2 = tmp_path / "Temporary2"
+    task = TaskResponse(
+        id="task-copy-1",
+        title="File Action: Copy File",
+        status=TaskStatus.PENDING,
+        priority=TaskPriority.NORMAL,
+        target_device=TaskTargetDevice.WINDOWS,
+        payload={
+            "action": "copy_file",
+            "source_paths": [str(tmp_path / "clip1.mp4")],
+            "destination_path": str(dest2),
+            "require_approval": False,
+        },
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    executor.execute(task)
+    assert (dest2 / "clip1.mp4").read_bytes() == b"video1"
+    last_call = mock_client.update_task.call_args_list[-1]
+    assert last_call.kwargs["status"] == TaskStatus.COMPLETED
+    assert last_call.kwargs["result_data"]["type"] == "copy_result"
+

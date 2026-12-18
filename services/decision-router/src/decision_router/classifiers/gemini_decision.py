@@ -85,10 +85,10 @@ class GeminiDecisionSupervisor:
                 "type": "choice",
                 "instructions": "Which specialized worker agent owns the user's primary request?",
                 "criteria": {
-                    "file_agent": "Search, list, open, read, move, rename, delete, or organize files and folders",
+                    "file_agent": "Search, list, open, read, copy, move, rename, delete, organize files, or create folders on C/D/E/F drives (English or Bangla: কপি, ফোল্ডার তৈরি)",
                     "desktop_agent": "Check CPU/RAM/battery/open windows telemetry or launch/close Windows apps",
                     "research_agent": "Search the internet, crawl URLs, or summarize live online web information",
-                    "scheduler_agent": "Create or schedule timed reminders and alerts",
+                    "scheduler_agent": "Create or schedule timed reminders and alarms (English or Bangla: ডাক দিও, মনে করিয়ে দিও, রিমাইন্ডার)",
                     "memory_agent": "Explicitly save or recall user facts, preferences, or long-term notes",
                     "companion_chat": "Natural friendship conversation, greetings, questions, or emotional check-ins without local tools",
                 },

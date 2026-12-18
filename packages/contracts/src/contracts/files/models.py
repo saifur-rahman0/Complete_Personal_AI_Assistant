@@ -10,6 +10,8 @@ class FileActionType(str, Enum):
     READ_FILE = "read_file"
     OPEN_FILE = "open_file"
     MOVE_FILE = "move_file"
+    COPY_FILE = "copy_file"
+    CREATE_FOLDER = "create_folder"
     RENAME_FILE = "rename_file"
     DELETE_FILE = "delete_file"
     ORGANIZE_FOLDER = "organize_folder"
@@ -50,9 +52,24 @@ class RenameFileRequest(BaseModel):
 
 
 class MoveFileRequest(BaseModel):
-    source_path: str = Field(..., description="Absolute path of source file")
+    source_path: Optional[str] = Field(default=None, description="Absolute path of source file")
+    source_paths: List[str] = Field(default_factory=list, description="Optional list of source paths for batch moves")
     destination_path: str = Field(..., description="Absolute destination file or directory path")
     overwrite: bool = Field(default=False)
+
+
+class CopyFileRequest(BaseModel):
+    source_path: Optional[str] = Field(default=None, description="Absolute path of source file or folder")
+    source_paths: List[str] = Field(default_factory=list, description="Multiple source paths to copy")
+    destination_path: str = Field(..., description="Destination folder or file path")
+    directory_path: Optional[str] = Field(default=None, description="Source directory when copying by pattern")
+    pattern: Optional[str] = Field(default=None, description="Optional wildcard/category filter when copying")
+    recursive: bool = Field(default=True)
+    overwrite: bool = Field(default=False)
+
+
+class CreateFolderRequest(BaseModel):
+    directory_path: str = Field(..., description="Absolute path of directory to create")
 
 
 class DeleteFileRequest(BaseModel):

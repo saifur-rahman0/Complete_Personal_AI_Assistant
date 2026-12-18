@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import logging
 from pathlib import Path
 import re
@@ -68,14 +69,18 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
     if decision.agent_role == "supervisor":
         decision.agent_role = _INTENT_TO_AGENT_ROLE.get(decision.intent, "companion_chat")
 
-    # 1b. If compound/multi-task OR uncertain, ask Gemini Decision 2 (~150ms, 0 output tokens)
-    is_compound = bool(re.search(r"\b(and also|and then|and\s+(?:check|find|open|launch|remind|organize|search))\b", req.prompt, re.IGNORECASE))
+    # 1b. If compound/multi-task OR uncertain OR supervisor detects specialized intent, ask Gemini Decision 2
+    is_compound = bool(re.search(r"\b(and also|and then|and\s+(?:check|find|open|launch|remind|organize|search|copy|create))\b", req.prompt, re.IGNORECASE))
     if gemini_decision_supervisor.is_enabled() and (
         is_compound or decision.requires_deep_reasoning or decision.confidence < settings.CONFIDENCE_THRESHOLD
     ):
         sup_decision = gemini_decision_supervisor.classify_work(req)
         if sup_decision is not None:
-            if len(sup_decision.multi_agent_roles) > 1 or decision.confidence < settings.CONFIDENCE_THRESHOLD:
+            if (
+                len(sup_decision.multi_agent_roles) > 1
+                or decision.confidence < settings.CONFIDENCE_THRESHOLD
+                or (decision.intent == IntentType.GENERAL_QUERY and sup_decision.intent != IntentType.GENERAL_QUERY)
+            ):
                 decision.priority = sup_decision.priority
                 decision.agent_role = sup_decision.agent_role
                 decision.multi_agent_roles = sup_decision.multi_agent_roles
@@ -89,6 +94,22 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
                 if decision.confidence < sup_decision.confidence:
                     decision.confidence = sup_decision.confidence
                 decision.requires_deep_reasoning = sup_decision.requires_deep_reasoning
+
+    # Ensure REMINDER decisions always have valid title + trigger_at in local timezone
+    if decision.intent == IntentType.REMINDER:
+        if not decision.structured_action:
+            decision.structured_action = "create_reminder"
+        payload_rem = dict(decision.structured_payload or {})
+        if not payload_rem.get("trigger_at"):
+            parsed_rem = system_one_classifier._extract_reminder_payload(req.prompt)
+            payload_rem = {**parsed_rem, **payload_rem}
+        if not payload_rem.get("parsed_time_explicit") and settings.ONLINE_LLM_PROVIDER != "none":
+            llm_rem = llm_extractor.extract_reminder_parameters(req.prompt, history=req.history)
+            if llm_rem and llm_rem.get("trigger_at"):
+                payload_rem["trigger_at"] = llm_rem["trigger_at"]
+                if llm_rem.get("title"):
+                    payload_rem["title"] = llm_rem["title"]
+        decision.structured_payload = payload_rem
 
     # 2. If System One requires deep reasoning or has low confidence, try LLM extraction for file candidates
     prompt_lower = req.prompt.lower()
@@ -116,7 +137,7 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
             ]))
         )
     )
-    if is_file_candidate and (decision.requires_deep_reasoning or decision.confidence < settings.CONFIDENCE_THRESHOLD):
+    if is_file_candidate and (decision.requires_deep_reasoning or decision.confidence < settings.CONFIDENCE_THRESHOLD or decision.structured_action in ("copy_file", "move_file", "create_folder") and not (decision.structured_payload or {}).get("destination_path") and not (decision.structured_payload or {}).get("directory_path")):
         # Prioritize zero-token Neural Laya decision classifier before LLM
         if active_use_neural and neural_laya_classifier.is_available():
             laya_decision = neural_laya_classifier.classify(req)
@@ -128,12 +149,16 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
             llm_params = llm_extractor.extract_file_parameters(req.prompt, history=req.history)
             if llm_params and "action" in llm_params:
                 action = llm_params["action"]
-                # Validate required file_path for single-file operations
+                # Validate required parameters per action
                 if action in ("read_file", "open_file", "rename_file", "delete_file") and not (llm_params.get("file_path") or llm_params.get("path")):
+                    pass
+                elif action in ("copy_file", "move_file") and not llm_params.get("destination_path"):
                     pass
                 else:
                     if not llm_params.get("directory_path") and action in ("list_directory", "search_files", "organize_folder"):
                         llm_params["directory_path"] = str(Path.home() / "Downloads")
+                    if action == "copy_file" and "require_approval" not in llm_params:
+                        llm_params["require_approval"] = False
                     decision.intent = IntentType.FILE_MANAGEMENT
                     decision.confidence = 0.95
                     decision.target_service = "windows-agent"
@@ -426,7 +451,13 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
                 resp = client.post("/api/v1/reminders", json=reminder_create)
                 resp.raise_for_status()
                 data = resp.json()
-                msg = f"Scheduled reminder: '{data['title']}' (triggers at {data['trigger_at']})"
+                local_label = str(data.get("trigger_at") or "")
+                try:
+                    dt_local = datetime.fromisoformat(local_label.replace("Z", "+00:00")).astimezone()
+                    local_label = dt_local.strftime("%I:%M %p, %b %d (%Z)").lstrip("0")
+                except Exception:
+                    pass
+                msg = f"Scheduled reminder: '{data['title']}' (triggers at {local_label})"
                 agent_orchestrator.mark_worker_finished(AgentRole.SCHEDULER_AGENT.value, summary=msg)
                 return DispatchResponse(
                     decision=decision,
@@ -541,6 +572,22 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
             )
 
     if decision.intent == IntentType.GENERAL_QUERY:
+        if decision.structured_action == "local_time_query":
+            now_local = datetime.now().astimezone()
+            time_12 = now_local.strftime("%I:%M %p").lstrip("0")
+            date_str = now_local.strftime("%A, %B %d, %Y")
+            has_bangla = bool(re.search(r"[\u0980-\u09FF]", req.prompt)) or "koyta" in req.prompt.lower()
+            msg_time = (
+                f"এখন স্থানীয় সময় {time_12} ({date_str})।"
+                if has_bangla
+                else f"It is currently {time_12} on {date_str}."
+            )
+            return DispatchResponse(
+                decision=decision,
+                task=None,
+                message=msg_time,
+            )
+
         memory_coordinator.capture_explicit_fast_memories(
             prompt=req.prompt,
             intent=decision.intent.value,

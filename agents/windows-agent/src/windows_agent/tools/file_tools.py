@@ -121,11 +121,14 @@ class FileTools:
         category_exts: List[str] = []
         keywords: List[str] = []
 
-        # Check for explicit extension like *.pdf or "pdf"
-        ext_match = re.search(r"\*?\.([a-zA-Z0-9]+)\b", clean)
-        if ext_match:
-            required_ext = f".{ext_match.group(1).lower()}"
-            clean = re.sub(r"\*?\.[a-zA-Z0-9]+\b", "", clean)
+        # Check for explicit extension(s) like *.pdf or "*.mp4,*.mkv,*.mov"
+        ext_matches = re.findall(r"\*?\.([a-zA-Z0-9]+)\b", clean)
+        if len(ext_matches) == 1:
+            required_ext = f".{ext_matches[0].lower()}"
+        elif len(ext_matches) > 1:
+            category_exts.extend([f".{e.lower()}" for e in ext_matches])
+        if ext_matches:
+            clean = re.sub(r"\*?\.[a-zA-Z0-9]+\b", "", clean).replace(",", " ")
 
         # Stop words to ignore during file search
         stop_words = {
@@ -164,8 +167,10 @@ class FileTools:
                     entry_name_lower = entry.name.lower()
                     entry_ext = entry.suffix.lower()
 
-                    # Exact extension filter if explicitly requested (e.g. *.pdf)
+                    # Exact extension or category filter if explicitly requested
                     if required_ext and entry_ext != required_ext:
+                        continue
+                    if category_exts and not required_ext and not keywords and entry_ext not in category_exts:
                         continue
 
                     seen_paths.add(entry_path_str)
@@ -335,6 +340,126 @@ class FileTools:
             message=f"Moved '{src.name}' to '{dest}'",
             affected_count=1,
             details={"source": str(src), "destination": str(dest)},
+        )
+
+    def resolve_batch_sources(
+        self,
+        *,
+        source_path: Optional[str | Path] = None,
+        source_paths: Optional[List[str | Path]] = None,
+        directory_path: Optional[str | Path] = None,
+        pattern: Optional[str] = None,
+        recursive: bool = True,
+    ) -> List[Path]:
+        """Resolves explicit files/folders or a directory+pattern search into validated Paths."""
+        resolved: List[Path] = []
+        seen: set[str] = set()
+        candidates: List[str | Path] = []
+        if source_paths:
+            candidates.extend(source_paths)
+        elif source_path:
+            candidates.append(source_path)
+
+        for raw in candidates:
+            if not raw or not str(raw).strip():
+                continue
+            p = validate_path(raw, self.allowed_roots)
+            if p.exists() and str(p) not in seen:
+                seen.add(str(p))
+                resolved.append(p)
+
+        if not resolved and (pattern or directory_path):
+            matches = self.search_files(
+                directory_path=directory_path,
+                pattern=pattern or "*",
+                recursive=recursive,
+                max_results=200,
+            )
+            for m in matches:
+                p = validate_path(m.path, self.allowed_roots)
+                if p.exists() and not p.is_dir() and str(p) not in seen:
+                    seen.add(str(p))
+                    resolved.append(p)
+        return resolved
+
+    def create_folder(self, directory_path: str | Path) -> FileActionResult:
+        """Safely creates a folder (and parent folders) inside allowed roots."""
+        target = validate_path(directory_path, self.allowed_roots)
+        if target.exists() and not target.is_dir():
+            raise FileExistsError(f"A file already exists at '{target}'")
+        existed = target.exists()
+        target.mkdir(parents=True, exist_ok=True)
+        return FileActionResult(
+            action=FileActionType.CREATE_FOLDER,
+            success=True,
+            message=f"{'Folder already ready' if existed else 'Created folder'}: [{target.name}]({target})",
+            affected_count=0 if existed else 1,
+            details={"path": str(target), "name": target.name, "already_existed": existed},
+        )
+
+    def copy_files(
+        self,
+        *,
+        destination_path: str | Path,
+        source_path: Optional[str | Path] = None,
+        source_paths: Optional[List[str | Path]] = None,
+        directory_path: Optional[str | Path] = None,
+        pattern: Optional[str] = None,
+        recursive: bool = True,
+        overwrite: bool = False,
+    ) -> FileActionResult:
+        """Safely copies one or more files or folders into destination_path."""
+        sources = self.resolve_batch_sources(
+            source_path=source_path,
+            source_paths=source_paths,
+            directory_path=directory_path,
+            pattern=pattern,
+            recursive=recursive,
+        )
+        if not sources:
+            raise FileNotFoundError("No matching source files or folders found to copy.")
+
+        dest = validate_path(destination_path, self.allowed_roots)
+        treat_as_dir = (len(sources) > 1) or sources[0].is_dir() or not dest.suffix
+        if treat_as_dir:
+            dest.mkdir(parents=True, exist_ok=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+
+        copied: List[Dict[str, str]] = []
+        skipped: List[str] = []
+        for src in sources:
+            target = (dest / src.name) if dest.is_dir() else dest
+            if target.resolve() == src.resolve():
+                skipped.append(f"{src.name} (same source and destination)")
+                continue
+            if target.exists() and not overwrite and src.is_file():
+                skipped.append(f"{src.name} (already exists)")
+                continue
+            if src.is_dir():
+                shutil.copytree(str(src), str(target), dirs_exist_ok=overwrite or target.exists())
+            else:
+                shutil.copy2(str(src), str(target))
+            copied.append({"name": src.name, "source": str(src), "destination": str(target)})
+
+        dest_folder = dest if dest.is_dir() else dest.parent
+        count = len(copied)
+        if count == 0 and skipped:
+            msg = f"0 items copied to [{dest_folder.name}]({dest_folder}); skipped {len(skipped)} existing item(s)."
+        else:
+            msg = f"Copied {count} item{'s' if count != 1 else ''} into [{dest_folder.name}]({dest_folder})."
+            if skipped:
+                msg += f" Skipped {len(skipped)} existing."
+        return FileActionResult(
+            action=FileActionType.COPY_FILE,
+            success=count > 0 or bool(skipped),
+            message=msg,
+            affected_count=count,
+            details={
+                "destination": str(dest_folder),
+                "copied": copied,
+                "skipped": skipped,
+            },
         )
 
     def execute_organize(

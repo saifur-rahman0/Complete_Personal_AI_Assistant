@@ -66,6 +66,10 @@ class TaskExecutor:
                     self._handle_open_file(task, payload)
                 elif action == FileActionType.MOVE_FILE:
                     self._handle_move(task, payload)
+                elif action == FileActionType.COPY_FILE:
+                    self._handle_copy(task, payload)
+                elif action == FileActionType.CREATE_FOLDER:
+                    self._handle_create_folder(task, payload)
                 elif action == FileActionType.RENAME_FILE:
                     self._handle_rename(task, payload)
                 elif action == FileActionType.DELETE_FILE:
@@ -216,9 +220,55 @@ class TaskExecutor:
 
     def _handle_move(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
         src = payload.get("source_path")
+        src_list = payload.get("source_paths") or []
         dest = payload.get("destination_path")
+        pattern = payload.get("pattern")
+        dir_path = payload.get("directory_path")
         overwrite = payload.get("overwrite", False)
         require_approval = payload.get("require_approval", True)
+
+        if not dest:
+            raise ValueError("Missing required 'destination_path' parameter.")
+
+        if src_list or (not src and pattern):
+            sources = self.tools.resolve_batch_sources(
+                source_path=src,
+                source_paths=src_list,
+                directory_path=dir_path,
+                pattern=pattern,
+            )
+            if not sources:
+                raise FileNotFoundError("No matching files found to move.")
+            desc = f"Move {len(sources)} item(s) to '{dest}'"
+            if require_approval:
+                approval = self.client.request_approval(
+                    task_id=task.id,
+                    action_type="file_move",
+                    description=desc,
+                    details={"sources": [str(s) for s in sources[:20]], "destination": dest, "overwrite": overwrite},
+                )
+                resolved = self.client.poll_approval(approval.id, timeout_seconds=300.0)
+                if resolved.status != ApprovalStatus.APPROVED:
+                    reason = resolved.rejection_reason or "Action was not approved by user."
+                    self.client.update_task(
+                        task.id,
+                        status=TaskStatus.FAILED,
+                        error_message=f"Move operation rejected: {reason}",
+                    )
+                    return
+            moved_count = 0
+            for s in sources:
+                self.tools.move_file(s, dest, overwrite=overwrite)
+                moved_count += 1
+            self.client.update_task(
+                task.id,
+                status=TaskStatus.COMPLETED,
+                result_summary=f"Moved {moved_count} item(s) to '{dest}'.",
+            )
+            return
+
+        if not src:
+            raise ValueError("Missing required 'source_path' parameter.")
 
         if require_approval:
             approval = self.client.request_approval(
@@ -242,6 +292,96 @@ class TaskExecutor:
             task.id,
             status=TaskStatus.COMPLETED,
             result_summary=result.message,
+        )
+
+    def _handle_copy(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
+        dest = payload.get("destination_path")
+        if not dest:
+            raise ValueError("Missing required 'destination_path' parameter for copy.")
+        overwrite = bool(payload.get("overwrite", False))
+        require_approval = bool(payload.get("require_approval", False)) or overwrite
+
+        if require_approval:
+            approval = self.client.request_approval(
+                task_id=task.id,
+                action_type="file_copy",
+                description=f"Copy files/folders to '{dest}' (overwrite={overwrite})",
+                details={
+                    "source": payload.get("source_path"),
+                    "source_paths": payload.get("source_paths") or [],
+                    "pattern": payload.get("pattern"),
+                    "destination": dest,
+                    "overwrite": overwrite,
+                },
+            )
+            resolved = self.client.poll_approval(approval.id, timeout_seconds=300.0)
+            if resolved.status != ApprovalStatus.APPROVED:
+                reason = resolved.rejection_reason or "Copy operation rejected by user."
+                self.client.update_task(
+                    task.id,
+                    status=TaskStatus.FAILED,
+                    error_message=f"Copy operation rejected: {reason}",
+                )
+                return
+
+        result = self.tools.copy_files(
+            destination_path=dest,
+            source_path=payload.get("source_path"),
+            source_paths=payload.get("source_paths") or None,
+            directory_path=payload.get("directory_path"),
+            pattern=payload.get("pattern"),
+            recursive=bool(payload.get("recursive", True)),
+            overwrite=overwrite,
+        )
+        copied_files = [
+            {
+                "name": item["name"],
+                "path": item["destination"],
+                "is_directory": False,
+                "size_bytes": 0,
+                "size_formatted": "Copied",
+            }
+            for item in (result.details or {}).get("copied", [])
+        ]
+        self.client.update_task(
+            task.id,
+            status=TaskStatus.COMPLETED if result.success else TaskStatus.FAILED,
+            result_summary=result.message,
+            result_data={
+                "type": "copy_result",
+                "folder": (result.details or {}).get("destination", str(dest)),
+                "count": len(copied_files),
+                "files": copied_files,
+                **result.model_dump(),
+            },
+        )
+
+    def _handle_create_folder(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
+        folder = payload.get("directory_path") or payload.get("destination_path")
+        if not folder:
+            raise ValueError("Missing required 'directory_path' parameter.")
+        result = self.tools.create_folder(folder)
+        folder_path = (result.details or {}).get("path", str(folder))
+        folder_name = (result.details or {}).get("name", str(folder))
+        self.client.update_task(
+            task.id,
+            status=TaskStatus.COMPLETED,
+            result_summary=result.message,
+            result_data={
+                "type": "create_folder",
+                "folder": folder_path,
+                "count": 1,
+                "files": [
+                    {
+                        "name": folder_name,
+                        "path": folder_path,
+                        "is_directory": True,
+                        "size_bytes": 0,
+                        "size_formatted": "Folder",
+                    }
+                ],
+                **result.model_dump(),
+            },
         )
 
     def _handle_organize(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
