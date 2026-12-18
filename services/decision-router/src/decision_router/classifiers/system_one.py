@@ -187,9 +187,15 @@ class SystemOneClassifier(BaseClassifier):
     def _extract_reminder_payload(self, text: str) -> Dict[str, Any]:
         now_local = datetime.now().astimezone()
         clean_text = re.sub(
-            r"^(?:remind me to|remind me|schedule a reminder to|schedule reminder to|schedule a reminder|schedule reminder|set a reminder to|set reminder to|create a reminder to|create reminder to)\s*",
+            r"^(?:remind me to|remind me|schedule a reminder to|schedule reminder to|schedule a reminder|schedule reminder|set a reminder to|set reminder to|set a reminder|create a reminder to|create reminder to)\s*",
             "",
             text,
+            flags=re.IGNORECASE,
+        ).strip()
+        clean_text = re.sub(
+            r"^(?:for|at|around)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*(?:to\s+)?",
+            "",
+            clean_text,
             flags=re.IGNORECASE,
         ).strip()
 

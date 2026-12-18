@@ -9,6 +9,7 @@ class AutomationSettings(BaseSettings):
     PORT: int = 8003
     POLL_INTERVAL_SECONDS: float = 1.0
     TASK_SERVICE_URL: str = "http://localhost:8001"
+    ROUTER_SERVICE_URL: str | None = None
     GATEWAY_URL: str | None = None
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     EMBEDDING_MODEL: str = "nomic-embed-text"

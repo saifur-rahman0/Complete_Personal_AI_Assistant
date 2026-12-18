@@ -53,7 +53,7 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "title": {"type": "STRING", "description": "Short reminder label or wake-up note."},
+                        "title": {"type": "STRING", "description": "Clean concise action label ONLY (e.g. 'Get up from the table', 'ওষুধ খাওয়া'), NEVER include 'Set a reminder for...'."},
                         "trigger_at_iso": {
                             "type": "STRING",
                             "description": "Local or offset-aware ISO-8601 timestamp (e.g. 2026-12-18T20:06:00+06:00).",

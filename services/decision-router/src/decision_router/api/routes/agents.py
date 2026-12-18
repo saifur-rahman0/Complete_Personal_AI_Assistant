@@ -1,8 +1,12 @@
 import asyncio
 import logging
+import re
+import threading
+import time
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 from fastapi import APIRouter
+import httpx
 from pydantic import BaseModel, Field
 
 from contracts.companion import CharacterMood, CharacterProfile, DeviceActivitySnapshot, ProactiveCheckInEvent
@@ -13,10 +17,27 @@ from decision_router.agents.orchestrator import agent_orchestrator, character_st
 from decision_router.api.routes.route import dispatch_prompt
 from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.llm_extractor import llm_extractor
+from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 
 logger = logging.getLogger("decision_router.api.agents")
 router = APIRouter(prefix="/api/v1/router", tags=["agents"])
+
+_PROACTIVE_LOCK = threading.Lock()
+_LAST_REASON_CHECKIN_AT: Dict[str, float] = {}
+_REASON_COOLDOWN_SECONDS: Dict[str, float] = {
+    "high_cpu": 3600.0,
+    "low_battery": 1800.0,
+    "long_session": 3600.0,
+}
+
+
+class ReminderDueRequest(BaseModel):
+    reminder_id: str = ""
+    title: str
+    description: Optional[str] = None
+    trigger_at: Optional[str] = None
+    device_id: str = "windows"
 
 
 class CharacterPatchRequest(BaseModel):
@@ -105,27 +126,38 @@ def evaluate_proactive(req: ProactiveEvaluateRequest) -> ProactiveEvaluateRespon
         return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="awareness_disabled")
     if req.quiet_mode or req.user_busy_on_call:
         return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="user_quiet_or_busy")
-    if (
-        req.recent_checkin_minutes_ago is not None
-        and req.recent_checkin_minutes_ago < profile.min_checkin_gap_minutes
-        and not req.completed_summary
-    ):
-        return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="cooldown_active")
+
+    now_mono = time.monotonic()
+    min_gap_sec = max(float(profile.min_checkin_gap_minutes), 15.0) * 60.0
+    if not req.completed_summary:
+        if req.recent_checkin_minutes_ago is not None and req.recent_checkin_minutes_ago < profile.min_checkin_gap_minutes:
+            return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="cooldown_active")
+        with _PROACTIVE_LOCK:
+            if (now_mono - _LAST_REASON_CHECKIN_AT.get("__global__", -1e9)) < min_gap_sec:
+                return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="cooldown_active")
 
     snap = req.snapshot
     triggers: List[str] = []
-    if req.completed_summary:
-        triggers.append(f"Completed background task: {req.completed_summary}")
-    if snap.continuous_active_minutes >= profile.long_session_alert_hours * 60.0:
-        hrs = round(snap.continuous_active_minutes / 60.0, 1)
-        triggers.append(f"Continuous active workstation time reached {hrs} hours ({snap.active_app_category})")
-    if snap.battery_percent is not None and not snap.is_charging and snap.battery_percent <= profile.low_battery_threshold:
-        triggers.append(f"Battery dropped to {snap.battery_percent}% and is unplugged")
-    if snap.cpu_percent >= profile.high_cpu_threshold:
-        triggers.append(f"Sustained high CPU usage at {snap.cpu_percent:.0f}%")
+    fired_reason_keys: List[str] = []
+    with _PROACTIVE_LOCK:
+        if req.completed_summary:
+            triggers.append(f"Completed background task: {req.completed_summary}")
+        if snap.continuous_active_minutes >= profile.long_session_alert_hours * 60.0:
+            if (now_mono - _LAST_REASON_CHECKIN_AT.get("long_session", -1e9)) >= _REASON_COOLDOWN_SECONDS["long_session"]:
+                hrs = round(snap.continuous_active_minutes / 60.0, 1)
+                triggers.append(f"Continuous active workstation time reached {hrs} hours ({snap.active_app_category})")
+                fired_reason_keys.append("long_session")
+        if snap.battery_percent is not None and not snap.is_charging and snap.battery_percent <= profile.low_battery_threshold:
+            if (now_mono - _LAST_REASON_CHECKIN_AT.get("low_battery", -1e9)) >= _REASON_COOLDOWN_SECONDS["low_battery"]:
+                triggers.append(f"Battery dropped to {snap.battery_percent}% and is unplugged")
+                fired_reason_keys.append("low_battery")
+        if snap.cpu_percent >= profile.high_cpu_threshold:
+            if (now_mono - _LAST_REASON_CHECKIN_AT.get("high_cpu", -1e9)) >= _REASON_COOLDOWN_SECONDS["high_cpu"]:
+                triggers.append(f"Sustained high CPU usage at {snap.cpu_percent:.0f}%")
+                fired_reason_keys.append("high_cpu")
 
     if not triggers:
-        return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="healthy_baseline")
+        return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="reason_cooldown_or_healthy")
 
     summary_block = (
         f"Active App: {snap.active_window_title or snap.active_app_category} | "
@@ -177,9 +209,89 @@ def evaluate_proactive(req: ProactiveEvaluateRequest) -> ProactiveEvaluateRespon
         speak_aloud=not req.quiet_mode and not req.user_busy_on_call,
         priority=gate.get("urgency", "normal"),
     )
+    with _PROACTIVE_LOCK:
+        ts_now = time.monotonic()
+        _LAST_REASON_CHECKIN_AT["__global__"] = ts_now
+        for k in fired_reason_keys:
+            _LAST_REASON_CHECKIN_AT[k] = ts_now
     agent_orchestrator.push_gateway_event(
         GatewayEventType.PROACTIVE_CHECKIN,
         ev.model_dump(mode="json"),
         device_id=snap.device_id,
     )
     return ProactiveEvaluateResponse(triggered=True, event=ev, mood=chosen_mood, gate_reason="; ".join(triggers))
+
+
+@router.post("/proactive/reminder-due", summary="Generate a warm natural-language reminder alert matching user chat language")
+def notify_reminder_due(req: ReminderDueRequest) -> Dict[str, Any]:
+    profile = character_store.get()
+    recent_msgs: List[Dict[str, Any]] = []
+    gw = (settings.GATEWAY_URL or "").strip().rstrip("/")
+    if gw:
+        try:
+            with httpx.Client(base_url=gw, timeout=2.0) as client:
+                r = client.get("/api/v1/chats", params={"limit": 6})
+                if r.status_code == 200:
+                    data = r.json()
+                    if isinstance(data, list):
+                        recent_msgs = data[-6:]
+        except Exception:
+            pass
+
+    recent_text = " ".join(str(m.get("text") or "") for m in recent_msgs)
+    is_bangla_context = bool(re.search(r"[\u0980-\u09FF]", f"{recent_text} {req.title} {req.description or ''}"))
+    is_banglish = any(w in recent_text.lower() for w in ("kemon", "ki obostha", "korcho", "korte", "amar", "tumi", "bolo"))
+    clean_task = re.sub(
+        r"^(?:set\s+a\s+reminder(?:\s+for\s+[^to]+)?\s+to\s+|remind\s+me\s+to\s+)",
+        "",
+        req.title.strip(),
+        flags=re.IGNORECASE,
+    ).strip() or req.title.strip()
+
+    lang_hint = (
+        "Respond in warm, friendly conversational Bangla (natural spoken Bengali, matching the user's current chat tone)."
+        if is_bangla_context
+        else (
+            "Respond in natural casual Banglish / Bangla-English mix matching the user's chat tone."
+            if is_banglish
+            else "Respond in warm, caring conversational English matching the user's tone (or Bangla-English mix if natural)."
+        )
+    )
+    prompt = (
+        f"[Natural due reminder as close companion '{profile.name}'] "
+        f"It is now exact time for the user's scheduled reminder: '{clean_task}' "
+        f"(original request: '{req.description or clean_task}'). "
+        f"{lang_hint} "
+        f"Speak directly in 1-2 short natural caring sentences like a close friend reminding them right now—NEVER start with 'Reminder:' or robotic labels."
+    )
+    character_store.set_mood(CharacterMood.CARING)
+    friendly = llm_extractor.generate_chat_response(
+        prompt,
+        history=[{"role": m.get("role", "user"), "text": m.get("text", "")} for m in recent_msgs[-4:]],
+        language_mode="bangla_mixed" if (is_bangla_context or is_banglish) else "english",
+        voice_mode=True,
+        emotional_intensity=profile.warmth,
+        character_profile=profile,
+    )
+    if not friendly:
+        friendly = (
+            f"এই যে, এখন কিন্তু সময় হয়ে গেছে—'{clean_task}' করার কথা ছিল তোমার!"
+            if is_bangla_context
+            else f"Hey, it's time right now—don't forget: {clean_task}."
+        )
+
+    ev = ProactiveCheckInEvent(
+        event_id=f"rem_{(req.reminder_id or uuid4().hex)[:8]}",
+        message=friendly,
+        mood=CharacterMood.CARING,
+        reason="reminder_due",
+        speak_aloud=True,
+        priority="high",
+    )
+    dev_target = "windows" if req.device_id in ("any", "", None) else req.device_id
+    agent_orchestrator.push_gateway_event(
+        GatewayEventType.PROACTIVE_CHECKIN,
+        ev.model_dump(mode="json"),
+        device_id=dev_target,
+    )
+    return {"status": "ok", "message": friendly, "event_id": ev.event_id}

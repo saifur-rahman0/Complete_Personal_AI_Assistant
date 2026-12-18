@@ -21,11 +21,15 @@ logger = logging.getLogger("automation_service")
 async def reminder_monitor_loop():
     """Background task checking due reminders and running periodic cognitive memory consolidation."""
     ticks = 0
+    seen_due_ids: set[str] = set()
     while True:
         try:
             due = reminder_scheduler.check_due_reminders()
-            if due:
-                logger.info(f"[MONITOR] Currently {len(due)} reminder(s) due!")
+            current_due_ids = {r.id for r in due}
+            newly_reported = current_due_ids - seen_due_ids
+            if newly_reported:
+                logger.info(f"[MONITOR] {len(newly_reported)} reminder(s) newly due (total due: {len(due)}).")
+            seen_due_ids = current_due_ids
             ticks += 1
             if ticks >= 1800:
                 ticks = 0

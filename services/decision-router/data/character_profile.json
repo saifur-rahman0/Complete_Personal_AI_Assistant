@@ -10,6 +10,6 @@
   "long_session_alert_hours": 3.0,
   "high_cpu_threshold": 85.0,
   "low_battery_threshold": 20,
-  "mood": "concerned",
+  "mood": "caring",
   "custom_persona": ""
 }

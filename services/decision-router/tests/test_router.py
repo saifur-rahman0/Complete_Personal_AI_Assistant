@@ -532,6 +532,74 @@ def test_compound_create_and_copy_never_drops_copy_and_worker_reconciles(client,
         assert file_w["current_task_id"] is None
 
 
+def test_proactive_cpu_cooldown_and_conversational_due_reminder(client):
+    from unittest.mock import MagicMock, patch
+    from decision_router.api.routes import agents as agents_route
+
+    # Clean title extraction strips robotic "Set a reminder for X to" prefix
+    rem_cls = client.post(
+        "/api/v1/router/classify",
+        json={"prompt": "Set a reminder for 9:45 pm to get up from the table"},
+    ).json()
+    assert rem_cls["intent"] == "reminder"
+    assert rem_cls["structured_payload"]["title"] == "Get up from the table"
+
+    # Reset server-side proactive cooldown state
+    agents_route._LAST_REASON_CHECKIN_AT.clear()
+
+    snap = {
+        "device_id": "windows",
+        "active_window_title": "VS Code",
+        "active_app_category": "coding",
+        "continuous_active_minutes": 10.0,
+        "idle_seconds": 1.0,
+        "cpu_percent": 98.0,
+        "ram_percent": 75.0,
+        "battery_percent": 60,
+        "is_charging": True,
+    }
+    with patch("decision_router.api.routes.agents.memory_coordinator.recall_for_prompt", return_value=""), \
+         patch("decision_router.api.routes.agents.gemini_decision_supervisor.evaluate_proactive_checkin", return_value={"should_speak": True, "mood": "caring", "urgency": "normal"}), \
+         patch("decision_router.api.routes.agents.llm_extractor.generate_chat_response", return_value="CPU একটু বেশি চলছে, খেয়াল রেখো।"), \
+         patch("decision_router.api.routes.agents.agent_orchestrator.push_gateway_event"):
+        first = client.post("/api/v1/router/proactive/evaluate", json={"snapshot": snap})
+        assert first.status_code == 200
+        assert first.json()["triggered"] is True
+
+        # Second high-CPU check within 60 minutes must be blocked even without caller cooldown
+        second = client.post("/api/v1/router/proactive/evaluate", json={"snapshot": snap})
+        assert second.status_code == 200
+        assert second.json()["triggered"] is False
+
+    # Conversational due reminder generates warm Bangla/English friend message instead of "Reminder: ..."
+    gw_chats = MagicMock()
+    gw_chats.status_code = 200
+    gw_chats.json.return_value = [{"role": "user", "text": "কী অবস্থা তোর?"}]
+    gw_cli = MagicMock()
+    gw_cli.get.return_value = gw_chats
+    gw_cli.__enter__.return_value = gw_cli
+    gw_cli.__exit__.return_value = None
+
+    with patch("decision_router.api.routes.agents.httpx.Client", return_value=gw_cli), \
+         patch("decision_router.api.routes.agents.llm_extractor.generate_chat_response", return_value=None), \
+         patch("decision_router.api.routes.agents.agent_orchestrator.push_gateway_event") as push_mock:
+        due_res = client.post(
+            "/api/v1/router/proactive/reminder-due",
+            json={
+                "reminder_id": "r123",
+                "title": "Set a reminder for 9:45 pm to get up from the table",
+                "description": "Set a reminder for 9:45 pm to get up from the table",
+                "device_id": "any",
+            },
+        )
+        assert due_res.status_code == 200
+        msg = due_res.json()["message"]
+        assert "Reminder:" not in msg
+        assert "get up from the table" in msg
+        assert push_mock.called
+
+
+
 
 
 

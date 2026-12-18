@@ -40,6 +40,8 @@ class DeviceActivityMonitor:
         self._last_tick_at: float = time.monotonic()
         self._last_checkin_at: Optional[float] = None
         self._last_snapshot_push: float = 0.0
+        self._high_cpu_streak: int = 0
+        self._reason_last_alert: dict[str, float] = {}
 
     @staticmethod
     def get_idle_seconds() -> float:
@@ -149,12 +151,25 @@ class DeviceActivityMonitor:
         long_hrs = float(char_cfg.get("long_session_alert_hours", 3.0))
         low_bat = int(char_cfg.get("low_battery_threshold", 20))
         high_cpu = float(char_cfg.get("high_cpu_threshold", 85.0))
-        threshold_hit = (
-            snap.continuous_active_minutes >= long_hrs * 60.0
-            or (snap.battery_percent is not None and not snap.is_charging and snap.battery_percent <= low_bat)
-            or snap.cpu_percent >= high_cpu
-        )
-        if not threshold_hit:
+
+        if snap.cpu_percent >= high_cpu:
+            self._high_cpu_streak += 1
+        elif snap.cpu_percent < 70.0:
+            self._high_cpu_streak = 0
+
+        due_reasons: list[tuple[str, float]] = []
+        if snap.continuous_active_minutes >= long_hrs * 60.0:
+            due_reasons.append(("long_session", 3600.0))
+        if snap.battery_percent is not None and not snap.is_charging and snap.battery_percent <= low_bat:
+            due_reasons.append(("low_battery", 1800.0))
+        if self._high_cpu_streak >= 3:
+            due_reasons.append(("high_cpu", 3600.0))
+
+        ready_reasons = [
+            name for name, cd in due_reasons
+            if (now_mono - self._reason_last_alert.get(name, -1e9)) >= cd
+        ]
+        if not ready_reasons:
             return snap
 
         mins_ago = (now_mono - self._last_checkin_at) / 60.0 if self._last_checkin_at is not None else None
@@ -170,6 +185,8 @@ class DeviceActivityMonitor:
                 )
                 if res.status_code == 200 and res.json().get("triggered"):
                     self._last_checkin_at = now_mono
+                    for name in ready_reasons:
+                        self._reason_last_alert[name] = now_mono
         except Exception as e:
             logger.debug("Proactive evaluate failed: %s", e)
 

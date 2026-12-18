@@ -58,28 +58,48 @@ class ReminderScheduler:
                 self.repo.save(r)
                 newly_due.append(r)
                 logger.info(f"Reminder DUE: '{r.title}' (ID: {r.id}) for target device '{r.target_device}'")
+                router_url = (settings.ROUTER_SERVICE_URL or "").strip().rstrip("/")
                 gw = (settings.GATEWAY_URL or "").strip().rstrip("/")
-                if gw:
-                    def _push_due(rem: ReminderResponse = r, base: str = gw) -> None:
-                        try:
-                            with httpx.Client(base_url=base, timeout=2.5) as client:
-                                client.post(
-                                    "/api/v1/internal/events",
-                                    json={
-                                        "event_type": GatewayEventType.PROACTIVE_CHECKIN.value,
-                                        "device_id": rem.target_device.value if hasattr(rem.target_device, "value") else str(rem.target_device),
-                                        "payload": {
-                                            "event_id": f"rem_{rem.id[:8]}",
-                                            "message": f"Reminder: {rem.title}",
-                                            "mood": "caring",
-                                            "reason": "reminder_due",
-                                            "speak_aloud": True,
-                                            "priority": "high",
+                if router_url or gw:
+                    def _push_due(rem: ReminderResponse = r, r_base: str = router_url, gw_base: str = gw) -> None:
+                        dev_id = rem.target_device.value if hasattr(rem.target_device, "value") else str(rem.target_device)
+                        if r_base:
+                            try:
+                                with httpx.Client(base_url=r_base, timeout=5.0) as client:
+                                    res = client.post(
+                                        "/api/v1/router/proactive/reminder-due",
+                                        json={
+                                            "reminder_id": rem.id,
+                                            "title": rem.title,
+                                            "description": rem.description,
+                                            "trigger_at": rem.trigger_at.isoformat(),
+                                            "device_id": dev_id,
                                         },
-                                    },
-                                )
-                        except Exception:
-                            pass
+                                    )
+                                    if res.status_code == 200:
+                                        return
+                            except Exception:
+                                pass
+                        if gw_base:
+                            try:
+                                with httpx.Client(base_url=gw_base, timeout=2.5) as client:
+                                    client.post(
+                                        "/api/v1/internal/events",
+                                        json={
+                                            "event_type": GatewayEventType.PROACTIVE_CHECKIN.value,
+                                            "device_id": dev_id,
+                                            "payload": {
+                                                "event_id": f"rem_{rem.id[:8]}",
+                                                "message": f"Hey, it's time right now: {rem.title}",
+                                                "mood": "caring",
+                                                "reason": "reminder_due",
+                                                "speak_aloud": True,
+                                                "priority": "high",
+                                            },
+                                        },
+                                    )
+                            except Exception:
+                                pass
                     threading.Thread(target=_push_due, daemon=True).start()
 
         return due_items
