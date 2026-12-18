@@ -17,7 +17,7 @@ async def _proxy_automation(
     json_body: Optional[Any] = None,
 ) -> Any:
     try:
-        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=6.0) as client:
+        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=6.0, trust_env=False) as client:
             resp = await client.request(method, path, params=params, json=json_body)
             if resp.status_code == 404:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=resp.text)

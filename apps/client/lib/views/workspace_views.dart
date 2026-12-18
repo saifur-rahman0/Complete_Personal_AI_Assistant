@@ -215,7 +215,8 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
   final TextEditingController _searchController = TextEditingController();
   String _selectedCategory = 'preference';
   String _selectedTier = 'long_term';
-  String _activeTabFilter = 'all'; // all, working, short_term, long_term, archival, events
+  String _activeTabFilter = 'all'; // all, long_term, short_term, working, archival, events
+  bool _showComposer = false;
   bool _isSaving = false;
   bool _isSearching = false;
   bool _isConsolidating = false;
@@ -270,11 +271,12 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
 
     if (created != null) {
       _contentController.clear();
+      setState(() => _showComposer = false);
       widget.onRefreshMemories();
       _loadTelemetry();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Saved to ${created.tier.replaceAll('_', ' ').toUpperCase()} memory.'),
+          content: Text('Saved to ${_tierLabel(created.tier, created.archived)} memory.'),
           backgroundColor: Colors.teal,
         ),
       );
@@ -317,7 +319,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
       final deduped = res['deduplicated_count'] ?? 0;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('AI Memory Consolidated: $promoted promoted to Long-Term, $archived archived, $deduped merged.'),
+          content: Text('Consolidated: $promoted promoted, $archived archived, $deduped merged.'),
           backgroundColor: const Color(0xFF6366F1),
         ),
       );
@@ -367,16 +369,21 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
   }
 
   String _tierLabel(String tier, bool archived) {
-    if (archived || tier == 'archival') return 'ARCHIVAL';
+    if (archived || tier == 'archival') return 'Archived';
     switch (tier) {
       case 'working':
-        return 'WORKING';
+        return 'Working';
       case 'short_term':
-        return 'SHORT-TERM';
+        return 'Short-Term';
       case 'long_term':
       default:
-        return 'LONG-TERM';
+        return 'Long-Term';
     }
+  }
+
+  String _categoryLabel(String raw) {
+    if (raw.isEmpty) return 'Note';
+    return raw[0].toUpperCase() + raw.substring(1);
   }
 
   @override
@@ -394,61 +401,13 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     final archivalCount = _stats?.archival ?? widget.memories.where((m) => m.archived || m.tier == 'archival').length;
 
     return ListView(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       children: [
-        // Cognitive Memory Tier Overview Banner
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF192038), Color(0xFF1E1B3A)],
-            ),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.35)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.psychology_rounded, color: Color(0xFFC084FC), size: 20),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Cognitive AI Memory Architecture',
-                      style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  if (_stats != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF22D3EE).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '${_stats!.backend.toUpperCase()} • ${_stats!.autoLearned} Learned • ${_stats!.totalRecalls} Recalls',
-                        style: const TextStyle(color: Color(0xFF67E8F9), fontSize: 10.5, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: _isConsolidating ? null : _runConsolidation,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFC084FC),
-                      side: BorderSide(color: const Color(0xFFC084FC).withValues(alpha: 0.45)),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    icon: _isConsolidating
-                        ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.auto_fix_high_rounded, size: 15),
-                    label: const Text('Consolidate AI', style: TextStyle(fontSize: 11.5)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
+        // Simple Top Header & Actions
+        Row(
+          children: [
+            Expanded(
+              child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
@@ -459,10 +418,10 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                     onTap: () => setState(() => _activeTabFilter = 'all'),
                   ),
                   _MemoryTierPill(
-                    label: 'Working ($workingCount)',
-                    selected: _activeTabFilter == 'working',
-                    color: const Color(0xFF22D3EE),
-                    onTap: () => setState(() => _activeTabFilter = 'working'),
+                    label: 'Long-Term ($ltmCount)',
+                    selected: _activeTabFilter == 'long_term',
+                    color: const Color(0xFF34D399),
+                    onTap: () => setState(() => _activeTabFilter = 'long_term'),
                   ),
                   _MemoryTierPill(
                     label: 'Short-Term ($stmCount)',
@@ -471,19 +430,19 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                     onTap: () => setState(() => _activeTabFilter = 'short_term'),
                   ),
                   _MemoryTierPill(
-                    label: 'Long-Term ($ltmCount)',
-                    selected: _activeTabFilter == 'long_term',
-                    color: const Color(0xFF34D399),
-                    onTap: () => setState(() => _activeTabFilter = 'long_term'),
+                    label: 'Working ($workingCount)',
+                    selected: _activeTabFilter == 'working',
+                    color: const Color(0xFF22D3EE),
+                    onTap: () => setState(() => _activeTabFilter = 'working'),
                   ),
                   _MemoryTierPill(
-                    label: 'Archival ($archivalCount)',
+                    label: 'Archived ($archivalCount)',
                     selected: _activeTabFilter == 'archival',
                     color: const Color(0xFF94A3B8),
                     onTap: () => setState(() => _activeTabFilter = 'archival'),
                   ),
                   _MemoryTierPill(
-                    label: 'AI Learning Log (${_events.length})',
+                    label: 'Log (${_events.length})',
                     selected: _activeTabFilter == 'events',
                     color: const Color(0xFFF472B6),
                     onTap: () {
@@ -493,185 +452,162 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Consolidate Memories',
+              onPressed: _isConsolidating ? null : _runConsolidation,
+              icon: _isConsolidating
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.auto_fix_high_rounded, size: 19, color: Color(0xFFC084FC)),
+            ),
+            ElevatedButton.icon(
+              onPressed: () => setState(() => _showComposer = !_showComposer),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _showComposer ? const Color(0xFF2A314A) : const Color(0xFF8B5CF6),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              icon: Icon(_showComposer ? Icons.close_rounded : Icons.add_rounded, size: 17),
+              label: Text(_showComposer ? 'Close' : 'Add Memory', style: const TextStyle(fontSize: 12.5)),
+            ),
+          ],
         ),
 
-        const SizedBox(height: 14),
-
-        // Store Memory Card
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color(0xFF1A1F30),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Teach or Store Memory',
-                style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _contentController,
-                style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                maxLines: 2,
-                decoration: InputDecoration(
-                  hintText: 'e.g. "My resume PDFs are in Downloads/Documents" or "Always answer briefly in Banglish"',
-                  hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
-                  filled: true,
-                  fillColor: const Color(0xFF121624),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+        // Optional Compact Add Memory Composer
+        if (_showComposer) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1A1F30),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.35)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: _contentController,
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    hintText: 'Write something for Jarvis to remember...',
+                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+                    filled: true,
+                    fillColor: const Color(0xFF121624),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  DropdownButton<String>(
-                    value: _selectedTier,
-                    dropdownColor: const Color(0xFF1E2438),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    items: const [
-                      DropdownMenuItem(value: 'long_term', child: Text('Long-Term')),
-                      DropdownMenuItem(value: 'short_term', child: Text('Short-Term')),
-                      DropdownMenuItem(value: 'working', child: Text('Working')),
-                      DropdownMenuItem(value: 'archival', child: Text('Archival')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _selectedTier = v);
-                    },
-                  ),
-                  DropdownButton<String>(
-                    value: _selectedCategory,
-                    dropdownColor: const Color(0xFF1E2438),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    items: const [
-                      DropdownMenuItem(value: 'preference', child: Text('Preference')),
-                      DropdownMenuItem(value: 'fact', child: Text('Fact')),
-                      DropdownMenuItem(value: 'procedural', child: Text('Procedural')),
-                      DropdownMenuItem(value: 'reasoning', child: Text('Reasoning')),
-                      DropdownMenuItem(value: 'episodic', child: Text('Episodic')),
-                      DropdownMenuItem(value: 'note', child: Text('Note')),
-                      DropdownMenuItem(value: 'context', child: Text('Context')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _selectedCategory = v);
-                    },
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: _isSaving ? null : _saveMemory,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF8B5CF6),
-                      foregroundColor: Colors.white,
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    DropdownButton<String>(
+                      value: _selectedTier,
+                      dropdownColor: const Color(0xFF1E2438),
+                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      underline: const SizedBox(),
+                      items: const [
+                        DropdownMenuItem(value: 'long_term', child: Text('Long-Term')),
+                        DropdownMenuItem(value: 'short_term', child: Text('Short-Term')),
+                        DropdownMenuItem(value: 'working', child: Text('Working')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _selectedTier = v);
+                      },
                     ),
-                    icon: _isSaving
-                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                        : const Icon(Icons.save_outlined, size: 16),
-                    label: const Text('Save Memory'),
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(width: 12),
+                    DropdownButton<String>(
+                      value: _selectedCategory,
+                      dropdownColor: const Color(0xFF1E2438),
+                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      underline: const SizedBox(),
+                      items: const [
+                        DropdownMenuItem(value: 'preference', child: Text('Preference')),
+                        DropdownMenuItem(value: 'fact', child: Text('Fact')),
+                        DropdownMenuItem(value: 'procedural', child: Text('Routine')),
+                        DropdownMenuItem(value: 'note', child: Text('Note')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _selectedCategory = v);
+                      },
+                    ),
+                    const Spacer(),
+                    ElevatedButton(
+                      onPressed: _isSaving ? null : _saveMemory,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF8B5CF6),
+                        foregroundColor: Colors.white,
+                      ),
+                      child: Text(_isSaving ? 'Saving...' : 'Save'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
 
         const SizedBox(height: 14),
 
         if (_activeTabFilter == 'events') ...[
-          _SectionTitle(
-            title: 'Autonomous AI Learning & Reasoning Log (${_events.length})',
-            color: const Color(0xFFF472B6),
-          ),
           if (_events.isEmpty)
-            const _EmptyStateBox(message: 'No AI memory learning or consolidation events recorded yet.')
+            const _EmptyStateBox(message: 'No memory learning events recorded yet.')
           else
             ..._events.map((ev) => Container(
                   margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF171C2C),
+                    color: const Color(0xFF181D2E),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                   ),
                   child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF472B6).withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          ev.eventType.toUpperCase(),
-                          style: const TextStyle(color: Color(0xFFF472B6), fontSize: 10, fontWeight: FontWeight.bold),
-                        ),
-                      ),
+                      const Icon(Icons.bolt_rounded, size: 15, color: Color(0xFFF472B6)),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: Text(ev.detail, style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+                        child: Text(ev.detail, style: const TextStyle(color: Colors.white, fontSize: 13)),
                       ),
                     ],
                   ),
                 )),
         ] else ...[
-          // Hybrid Recall Search Bar
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                  decoration: InputDecoration(
-                    hintText: 'Recall across Working, STM, LTM & Archival memory...',
-                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-                    prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFFC084FC)),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _searchResults = null);
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: const Color(0xFF1A1F30),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-                  ),
-                  onSubmitted: (_) => _runSearch(),
-                ),
-              ),
-              const SizedBox(width: 10),
-              ElevatedButton(
-                onPressed: _isSearching ? null : _runSearch,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF22D3EE),
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                ),
-                child: Text(_isSearching ? '...' : 'Recall'),
-              ),
-            ],
+          // Clean Single-Row Search Bar
+          TextField(
+            controller: _searchController,
+            style: const TextStyle(color: Colors.white, fontSize: 13.5),
+            decoration: InputDecoration(
+              hintText: 'Search memories...',
+              hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+              prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFFC084FC), size: 20),
+              suffixIcon: _isSearching
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    )
+                  : (_searchController.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchResults = null);
+                          },
+                        )
+                      : null),
+              filled: true,
+              fillColor: const Color(0xFF181D2E),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+            ),
+            onSubmitted: (_) => _runSearch(),
           ),
 
-          const SizedBox(height: 16),
-
-          _SectionTitle(
-            title: _searchResults != null
-                ? 'Recalled Matches (${displayed.length})'
-                : 'Stored Knowledge & Cognitive Memory (${displayed.length})',
-            color: const Color(0xFFC084FC),
-          ),
+          const SizedBox(height: 14),
 
           if (displayed.isEmpty)
-            const _EmptyStateBox(message: 'No memories stored in this tier yet. Chat naturally with Jarvis to auto-learn!')
+            const _EmptyStateBox(message: 'No memories here yet. Chat naturally with Jarvis to build memory.')
           else
             ...displayed.map((m) {
               final tColor = _tierColor(m.tier, m.archived);
@@ -679,11 +615,11 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
               final isArchivedItem = m.archived || m.tier == 'archival';
               return Container(
                 margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1A1F30),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: tColor.withValues(alpha: 0.25)),
+                  color: const Color(0xFF181D2E),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -691,94 +627,58 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                     Row(
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
-                            color: tColor.withValues(alpha: 0.18),
+                            color: tColor.withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
                             tLabel,
-                            style: TextStyle(color: tColor, fontSize: 10, fontWeight: FontWeight.bold),
+                            style: TextStyle(color: tColor, fontSize: 11, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF8B5CF6).withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            m.category.toUpperCase(),
-                            style: const TextStyle(color: Color(0xFFC084FC), fontSize: 10, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
                         Text(
-                          '• ${m.source.replaceAll('_', ' ')} • ${(m.importance * 100).round()}% imp',
-                          style: TextStyle(color: Colors.grey.shade400, fontSize: 10.5),
+                          _categoryLabel(m.category),
+                          style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
                         ),
-                        if (m.recallCount > 0) ...[
-                          const SizedBox(width: 6),
+                        if (m.similarity != null) ...[
+                          const SizedBox(width: 8),
                           Text(
-                            '• Recalled ${m.recallCount}x',
-                            style: const TextStyle(color: Color(0xFF67E8F9), fontSize: 10.5, fontWeight: FontWeight.w600),
+                            '• ${(m.similarity! * 100).round()}% match',
+                            style: const TextStyle(color: Color(0xFF34D399), fontSize: 11, fontWeight: FontWeight.w600),
                           ),
                         ],
                         const Spacer(),
-                        if (m.similarity != null)
-                          Text(
-                            'Match ${(m.similarity! * 100).toStringAsFixed(0)}%',
-                            style: const TextStyle(color: Color(0xFF34D399), fontSize: 11, fontWeight: FontWeight.bold),
-                          ),
+                        PopupMenuButton<String>(
+                          icon: Icon(Icons.more_horiz_rounded, color: Colors.grey.shade400, size: 18),
+                          color: const Color(0xFF1E2438),
+                          padding: EdgeInsets.zero,
+                          onSelected: (action) {
+                            if (action == 'promote') {
+                              _promoteToLongTerm(m);
+                            } else if (action == 'archive') {
+                              _toggleArchive(m);
+                            } else if (action == 'delete') {
+                              _deleteMemory(m);
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            if (m.tier != 'long_term' || isArchivedItem)
+                              const PopupMenuItem(value: 'promote', child: Text('Promote to Long-Term', style: TextStyle(color: Colors.white, fontSize: 13))),
+                            PopupMenuItem(
+                              value: 'archive',
+                              child: Text(isArchivedItem ? 'Restore to Short-Term' : 'Move to Archived', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                            ),
+                            const PopupMenuItem(value: 'delete', child: Text('Delete', style: TextStyle(color: Colors.redAccent, fontSize: 13))),
+                          ],
+                        ),
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Text(m.content, style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.4)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        if (m.tags.isNotEmpty)
-                          Expanded(
-                            child: Wrap(
-                              spacing: 6,
-                              children: m.tags
-                                  .take(4)
-                                  .map((t) => Text('#$t', style: TextStyle(color: Colors.grey.shade400, fontSize: 11)))
-                                  .toList(),
-                            ),
-                          )
-                        else
-                          const Spacer(),
-                        if (m.tier != 'long_term' || isArchivedItem)
-                          TextButton.icon(
-                            onPressed: () => _promoteToLongTerm(m),
-                            style: TextButton.styleFrom(
-                              foregroundColor: const Color(0xFF34D399),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            icon: const Icon(Icons.upgrade_rounded, size: 15),
-                            label: const Text('Promote LTM', style: TextStyle(fontSize: 11)),
-                          ),
-                        IconButton(
-                          tooltip: isArchivedItem ? 'Restore to Short-Term' : 'Move to Archival',
-                          icon: Icon(
-                            isArchivedItem ? Icons.unarchive_outlined : Icons.archive_outlined,
-                            size: 16,
-                            color: Colors.grey.shade400,
-                          ),
-                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                          padding: EdgeInsets.zero,
-                          onPressed: () => _toggleArchive(m),
-                        ),
-                        IconButton(
-                          tooltip: 'Delete Memory',
-                          icon: Icon(Icons.delete_outline_rounded, size: 16, color: Colors.redAccent.shade100),
-                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-                          padding: EdgeInsets.zero,
-                          onPressed: () => _deleteMemory(m),
-                        ),
-                      ],
+                    const SizedBox(height: 6),
+                    Text(
+                      m.content,
+                      style: const TextStyle(color: Colors.white, fontSize: 13.8, height: 1.45),
                     ),
                   ],
                 ),

@@ -123,8 +123,9 @@ class VoiceController extends ChangeNotifier {
   final Queue<Uint8List> _livePrerollChunks = Queue<Uint8List>();
   int _livePrerollBytes = 0;
   int _liveHangoverMs = 0;
-  double _liveNoiseFloor = 0.008;
+  double _liveNoiseFloor = 0.0025;
   int _liveHoldSpeakTicks = 0;
+  DateTime? _aiPlaybackEndAt;
 
   Future<void> Function(String transcript)? onTranscriptReady;
   void Function(String transcript)? onStreamTranscript;
@@ -307,8 +308,11 @@ class VoiceController extends ChangeNotifier {
       _livePrerollBytes = 0;
       _liveHangoverMs = 0;
       _liveHoldSpeakTicks = 0;
+      _liveNoiseFloor = 0.0025;
+      _aiPlaybackEndAt = null;
       _liveMicWatchdog?.cancel();
       _pcmPlayer.onTurnDrained = () {
+        _aiPlaybackEndAt = DateTime.now();
         if (!_isLiveSession) return;
         if (_state == VoiceSessionState.speaking) {
           _state = VoiceSessionState.listening;
@@ -425,55 +429,68 @@ class VoiceController extends ChangeNotifier {
     final rms = counted > 0 ? math.sqrt(sumSq / counted) : 0.0;
     final chunkMs = ((pcmChunk.length * 1000) ~/ 32000).clamp(20, 250);
 
-    // Maintain 1.0s rolling preroll ring buffer (32,000 bytes @ 16kHz PCM16)
-    _livePrerollChunks.add(pcmChunk);
-    _livePrerollBytes += pcmChunk.length;
-    while (_livePrerollBytes > 32000 && _livePrerollChunks.length > 1) {
-      final dropped = _livePrerollChunks.removeFirst();
-      _livePrerollBytes -= dropped.length;
+    final inEchoTail = _aiPlaybackEndAt != null &&
+        DateTime.now().difference(_aiPlaybackEndAt!).inMilliseconds < 450;
+    final isAiSpeaking = _state == VoiceSessionState.speaking || _pcmPlayer.hasPendingAudio || inEchoTail;
+
+    // Never retain AI speaker bleed inside the 1.0s preroll ring buffer
+    if (isAiSpeaking) {
+      _livePrerollChunks.clear();
+      _livePrerollBytes = 0;
+    } else {
+      // Maintain 1.0s rolling preroll ring buffer (32,000 bytes @ 16kHz PCM16)
+      _livePrerollChunks.add(pcmChunk);
+      _livePrerollBytes += pcmChunk.length;
+      while (_livePrerollBytes > 32000 && _livePrerollChunks.length > 1) {
+        final dropped = _livePrerollChunks.removeFirst();
+        _livePrerollBytes -= dropped.length;
+      }
     }
 
-    final isAiSpeaking = _state == VoiceSessionState.speaking || _pcmPlayer.hasPendingAudio;
     final speechThreshold = isAiSpeaking
-        ? math.max(0.042, _liveNoiseFloor * 3.8)
-        : math.max(0.016, _liveNoiseFloor * 2.1);
+        ? math.max(0.14, _liveNoiseFloor * 7.0)
+        : math.max(0.0035, _liveNoiseFloor * 1.45);
     final isVoiced = rms > speechThreshold;
 
     if (!isVoiced && !isAiSpeaking) {
-      _liveNoiseFloor = (_liveNoiseFloor * 0.94 + rms * 0.06).clamp(0.003, 0.025);
+      _liveNoiseFloor = (_liveNoiseFloor * 0.94 + rms * 0.06).clamp(0.001, 0.015);
     }
 
     bool statusChanged = false;
     bool gateOpen = false;
     if (!_settings.isMuted) {
-      if (isVoiced) {
-        if (isAiSpeaking) {
+      if (isAiSpeaking) {
+        // Stonic [hold] echo guard: ignore speaker bleed; only allow deliberate loud barge-in
+        if (_settings.bargeInEnabled && isVoiced) {
           _liveHoldSpeakTicks++;
-          // Stonic [hold] echo guard: require >=2 consecutive loud chunks before interrupting AI audio
-          if (_liveHoldSpeakTicks >= 2) {
+          if (_liveHoldSpeakTicks >= 5) {
             gateOpen = true;
-            _liveHangoverMs = 800;
+            _liveHangoverMs = 1000;
           }
         } else {
           _liveHoldSpeakTicks = 0;
-          gateOpen = true;
-          _liveHangoverMs = 800;
-          _liveSpeechActive = true;
-          _liveQuietMs = 0;
-          if (_liveUserBuf.isEmpty && _statusMessage != 'Live • Hearing you...') {
-            _statusMessage = 'Live • Hearing you...';
-            statusChanged = true;
-          }
+        }
+      } else if (isVoiced) {
+        _liveHoldSpeakTicks = 0;
+        gateOpen = true;
+        _liveHangoverMs = 1200;
+        _liveSpeechActive = true;
+        _liveQuietMs = 0;
+        if (_state == VoiceSessionState.listening &&
+            _liveUserBuf.isEmpty &&
+            _statusMessage != 'Live • Hearing you...') {
+          _statusMessage = 'Live • Hearing you...';
+          statusChanged = true;
         }
       } else {
         _liveHoldSpeakTicks = 0;
         if (_liveHangoverMs > 0) {
-          _liveHangoverMs = (_liveHangoverMs - chunkMs).clamp(0, 800);
+          _liveHangoverMs = (_liveHangoverMs - chunkMs).clamp(0, 1200);
           gateOpen = true;
         }
         if (_liveSpeechActive && _state == VoiceSessionState.listening) {
           _liveQuietMs += chunkMs;
-          if (_liveQuietMs >= 1100) {
+          if (_liveQuietMs >= 1800) {
             flushLiveTurn();
           }
         }
@@ -542,14 +559,14 @@ class VoiceController extends ChangeNotifier {
     if (_settings.isMuted) return;
     _pcmPlaybackBuf.add(pcmOut);
     if (_pcmPlayer.isSupported) {
-      // Stonic start_cushion_secs (~0.85s = 40,800B @ 24kHz PCM16) on first buffer,
-      // then feed 200ms (9,600B) slices continuously into Windows waveOut (0ms gap).
-      final threshold = _liveTurnAudioStarted ? 9600 : 40800;
+      // Stonic start_cushion_secs (~1.0s = 48,000B @ 24kHz PCM16) on first buffer,
+      // then feed 400ms (19,200B) slices continuously into Windows waveOut (0ms gap).
+      final threshold = _liveTurnAudioStarted ? 19200 : 48000;
       if (_pcmPlaybackBuf.length >= threshold) {
         _flushPcmBufferToQueue();
       }
     } else {
-      final threshold = _isDrainingLiveWav || _liveWavQueue.isNotEmpty ? 72000 : 40800;
+      final threshold = _isDrainingLiveWav || _liveWavQueue.isNotEmpty ? 72000 : 48000;
       if (_pcmPlaybackBuf.length >= threshold) {
         _flushPcmBufferToQueue();
       }
@@ -558,7 +575,18 @@ class VoiceController extends ChangeNotifier {
 
   void _flushPcmBufferToQueue({bool turnComplete = false}) {
     if (_pcmPlaybackBuf.isNotEmpty) {
-      final raw = _pcmPlaybackBuf.takeBytes();
+      final allBytes = _pcmPlaybackBuf.takeBytes();
+      final evenLen = allBytes.length & ~1;
+      if (evenLen < allBytes.length) {
+        _pcmPlaybackBuf.add(allBytes.sublist(evenLen));
+      }
+      if (evenLen == 0) {
+        if (turnComplete && _pcmPlayer.isSupported) {
+          _pcmPlayer.markTurnComplete();
+        }
+        return;
+      }
+      final raw = evenLen == allBytes.length ? allBytes : Uint8List.sublistView(allBytes, 0, evenLen);
       _liveTurnAudioStarted = true;
       if (_state != VoiceSessionState.speaking) {
         _state = VoiceSessionState.speaking;

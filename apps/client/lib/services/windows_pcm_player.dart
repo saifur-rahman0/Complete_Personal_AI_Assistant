@@ -193,19 +193,20 @@ class WindowsPcmPlayer {
 
   /// Enqueues raw little-endian PCM bytes into the continuous output FIFO.
   bool enqueuePcm(Uint8List pcmBytes) {
-    if (pcmBytes.isEmpty) return true;
+    final evenLen = pcmBytes.length & ~1;
+    if (evenLen <= 0) return true;
     if (!ensureOpen()) return false;
 
     _turnCompleteSignaled = false;
     _reapDoneBuffers();
 
-    final dataPtr = calloc<Uint8>(pcmBytes.length);
-    dataPtr.asTypedList(pcmBytes.length).setAll(0, pcmBytes);
+    final dataPtr = calloc<Uint8>(evenLen);
+    dataPtr.asTypedList(evenLen).setAll(0, evenLen == pcmBytes.length ? pcmBytes : Uint8List.sublistView(pcmBytes, 0, evenLen));
 
     final hdrPtr = calloc<_WaveHdr>();
     hdrPtr.ref
       ..lpData = dataPtr
-      ..dwBufferLength = pcmBytes.length
+      ..dwBufferLength = evenLen
       ..dwBytesRecorded = 0
       ..dwUser = 0
       ..dwFlags = 0

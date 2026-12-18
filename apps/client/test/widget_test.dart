@@ -175,8 +175,8 @@ void main() {
 
     await tester.tap(find.text('Memory & Knowledge'));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Cognitive AI Memory Architecture'), findsOneWidget);
-    expect(find.text('Teach or Store Memory'), findsOneWidget);
+    expect(find.text('Add Memory'), findsOneWidget);
+    expect(find.text('Search memories...'), findsOneWidget);
   });
 
   testWidgets('DeviceSyncDialog smoke test', (WidgetTester tester) async {
@@ -380,11 +380,11 @@ void main() {
       ),
     ));
 
-    expect(find.text('Cognitive AI Memory Architecture'), findsOneWidget);
     expect(find.text('Working (1)'), findsOneWidget);
     expect(find.text('Long-Term (1)'), findsOneWidget);
     expect(find.text('User prefers concise Bangla-English replies'), findsOneWidget);
-    expect(find.text('Consolidate AI'), findsOneWidget);
+    expect(find.text('Add Memory'), findsOneWidget);
+    expect(find.text('Search memories...'), findsOneWidget);
   });
 }
 

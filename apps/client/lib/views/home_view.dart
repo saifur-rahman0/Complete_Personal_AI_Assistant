@@ -528,7 +528,7 @@ class _HomeViewState extends State<HomeView> {
       case 2:
         return 'Workspaces, Tasks & Reminders';
       case 3:
-        return 'Memory & Knowledge (pgvector)';
+        return 'Memory & Knowledge';
       case 4:
         return 'System Integration & Telemetry';
       case 5:
