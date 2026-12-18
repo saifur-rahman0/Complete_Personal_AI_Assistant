@@ -369,8 +369,9 @@ def test_gemini_decision_2_multi_agent_supervisor_and_character_api(client, monk
     client.patch("/api/v1/router/character", json={"name": "Jarvis", "mood": "calm"})
 
 
-def test_bangla_time_reminder_and_copy_folder_routing(client):
+def test_bangla_time_reminder_and_copy_folder_routing(client, monkeypatch):
     from datetime import datetime
+    from unittest.mock import MagicMock, patch
     from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 
     # 1. System prompt injects exact PC local timezone & tool honesty rule
@@ -378,50 +379,120 @@ def test_bangla_time_reminder_and_copy_folder_routing(client):
     assert "Current Local Date & Time on User's PC:" in sys_prompt
     assert "UTC" in sys_prompt
 
-    # 2. Local clock query returns real PC local time with 0 tokens
+    # 2. Local clock query returns real PC local time with 0 tokens (mini fast-path)
     t_res = client.post("/api/v1/router/dispatch", json={"prompt": "এখন কয়টা বাজে?"})
     assert t_res.status_code == 200
     expected_hour = datetime.now().astimezone().strftime("%I").lstrip("0")
     assert expected_hour in t_res.json()["message"]
 
-    # 3. Bangla reminder ("আটটা ছয় মিনিটে ডাক দিও") routes cleanly with parsed local 8:06
-    r_res = client.post(
-        "/api/v1/router/classify",
-        json={"prompt": "আচ্ছা তুমি এবার আটটা ছয় মিনিটে ডাক দিও তো একটু।"},
-    )
-    assert r_res.status_code == 200
-    r_body = r_res.json()
-    assert r_body["intent"] == "reminder"
-    assert r_body["structured_action"] == "create_reminder"
-    assert r_body["structured_payload"]["parsed_time_explicit"] is True
-    local_dt = datetime.fromisoformat(r_body["structured_payload"]["trigger_at_local"])
-    assert local_dt.hour in (8, 20)
-    assert local_dt.minute == 6
+    # 3. Bangla natural reminder uses Gemini Native Tool Calling -> calls automation-service
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    rem_tool_resp = MagicMock()
+    rem_tool_resp.status_code = 200
+    rem_tool_resp.raise_for_status = MagicMock()
+    rem_tool_resp.json.return_value = {
+        "candidates": [{
+            "content": {
+                "parts": [{
+                    "functionCall": {
+                        "name": "create_reminder",
+                        "args": {"title": "ডাক দিতে হবে", "trigger_at_iso": "2026-12-18T20:06:00+06:00"},
+                    }
+                }]
+            }
+        }]
+    }
+    mock_http = MagicMock()
+    mock_http.post.return_value = rem_tool_resp
+    mock_http.__enter__.return_value = mock_http
+    mock_http.__exit__.return_value = None
 
-    # 4. Copy & create folder in English + Bangla resolve F:\Temporary and history paths
-    c1 = client.post(
-        "/api/v1/router/classify",
-        json={"prompt": "create Temporary folder in F drive"},
-    ).json()
-    assert c1["intent"] == "file_management"
-    assert c1["structured_action"] == "create_folder"
-    assert c1["structured_payload"]["directory_path"] == r"F:\Temporary"
+    rem_post_resp = MagicMock()
+    rem_post_resp.status_code = 201
+    rem_post_resp.raise_for_status = MagicMock()
+    rem_post_resp.json.return_value = {
+        "id": "rem-bn-1",
+        "title": "ডাক দিতে হবে",
+        "trigger_at": "2026-12-18T14:06:00+00:00",
+    }
+    mock_auto = MagicMock()
+    mock_auto.post.return_value = rem_post_resp
+    mock_auto.__enter__.return_value = mock_auto
+    mock_auto.__exit__.return_value = None
 
-    c2 = client.post(
-        "/api/v1/router/classify",
-        json={
-            "prompt": "এফ ড্রাইভের Temporary ফোল্ডারে এই ভিডিও ফাইলগুলো কপি করে দাও",
-            "history": [
-                {
-                    "role": "assistant",
-                    "text": "• [demo.mp4](file:///C:/Users/Saifu/Downloads/demo.mp4) — 3.5 MB",
-                }
-            ],
-        },
-    ).json()
-    assert c2["intent"] == "file_management"
-    assert c2["structured_action"] == "copy_file"
-    assert c2["structured_payload"]["destination_path"] == r"F:\Temporary"
+    with patch("decision_router.memory_coordinator.memory_coordinator.recall_for_prompt", return_value=""), \
+         patch("httpx.Client", side_effect=lambda *a, **kw: mock_auto if kw.get("base_url") else mock_http):
+        d_rem = client.post(
+            "/api/v1/router/dispatch",
+            json={"prompt": "আচ্ছা তুমি এবার আটটা ছয় মিনিটে ডাক দিও তো একটু।"},
+        )
+        assert d_rem.status_code == 200
+        body_rem = d_rem.json()
+        assert body_rem["decision"]["intent"] == "reminder"
+        assert "Scheduled reminder" in body_rem["message"]
+        reminder_calls = [c.kwargs["json"] for c in mock_auto.post.call_args_list if c.args and c.args[0] == "/api/v1/reminders"]
+        assert reminder_calls and reminder_calls[0]["trigger_at"].startswith("2026-12-18T14:06:00")
+
+    # 4. Bangla folder copy via Gemini Native Tool Calling dispatches copy_file task with F:\Temporary
+    copy_tool_resp = MagicMock()
+    copy_tool_resp.status_code = 200
+    copy_tool_resp.raise_for_status = MagicMock()
+    copy_tool_resp.json.return_value = {
+        "candidates": [{
+            "content": {
+                "parts": [{
+                    "functionCall": {
+                        "name": "copy_files",
+                        "args": {
+                            "destination_path": r"F:\Temporary",
+                            "source_paths": [r"C:\Users\Saifu\Downloads\demo.mp4"],
+                        },
+                    }
+                }]
+            }
+        }]
+    }
+    mock_http_copy = MagicMock()
+    mock_http_copy.post.return_value = copy_tool_resp
+    mock_http_copy.__enter__.return_value = mock_http_copy
+    mock_http_copy.__exit__.return_value = None
+
+    task_resp = MagicMock()
+    task_resp.status_code = 201
+    task_resp.raise_for_status = MagicMock()
+    task_resp.json.return_value = {
+        "id": "task-copy-99",
+        "title": "File Action: Copy File",
+        "status": "completed",
+        "priority": "normal",
+        "target_device": "windows",
+        "result_summary": "Copied 1 item into [Temporary](F:\\Temporary).",
+        "created_at": "2026-12-18T14:40:00Z",
+        "updated_at": "2026-12-18T14:40:01Z",
+    }
+    mock_task_cli = MagicMock()
+    mock_task_cli.post.return_value = task_resp
+    mock_task_cli.__enter__.return_value = mock_task_cli
+    mock_task_cli.__exit__.return_value = None
+
+    with patch("decision_router.memory_coordinator.memory_coordinator.recall_for_prompt", return_value=""), \
+         patch("httpx.Client", side_effect=lambda *a, **kw: mock_task_cli if kw.get("base_url") else mock_http_copy), \
+         patch("decision_router.api.routes.route._wait_for_task_completion", return_value=None):
+        d_copy = client.post(
+            "/api/v1/router/dispatch",
+            json={
+                "prompt": "এফ ড্রাইভের Temporary ফোল্ডারে এই ভিডিও ফাইলগুলো কপি করে দাও",
+                "history": [{"role": "assistant", "text": "• [demo.mp4](file:///C:/Users/Saifu/Downloads/demo.mp4) — 3.5 MB"}],
+            },
+        )
+        assert d_copy.status_code == 200
+        task_calls = [c.kwargs["json"] for c in mock_task_cli.post.call_args_list if c.args and c.args[0] == "/api/v1/tasks"]
+        assert task_calls
+        sent_task = task_calls[0]
+        assert sent_task["payload"]["action"] == "copy_file"
+        assert sent_task["payload"]["destination_path"] == r"F:\Temporary"
+        assert r"C:\Users\Saifu\Downloads\demo.mp4" in sent_task["payload"]["source_paths"]
+
 
 
 

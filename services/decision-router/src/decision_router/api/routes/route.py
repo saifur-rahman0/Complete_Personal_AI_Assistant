@@ -137,7 +137,18 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
             ]))
         )
     )
-    if is_file_candidate and (decision.requires_deep_reasoning or decision.confidence < settings.CONFIDENCE_THRESHOLD or decision.structured_action in ("copy_file", "move_file", "create_folder") and not (decision.structured_payload or {}).get("destination_path") and not (decision.structured_payload or {}).get("directory_path")):
+    if is_file_candidate and (
+        decision.intent == IntentType.FILE_MANAGEMENT
+        and (
+            decision.requires_deep_reasoning
+            or decision.confidence < settings.CONFIDENCE_THRESHOLD
+            or (
+                decision.structured_action in ("copy_file", "move_file", "create_folder")
+                and not (decision.structured_payload or {}).get("destination_path")
+                and not (decision.structured_payload or {}).get("directory_path")
+            )
+        )
+    ):
         # Prioritize zero-token Neural Laya decision classifier before LLM
         if active_use_neural and neural_laya_classifier.is_available():
             laya_decision = neural_laya_classifier.classify(req)
@@ -204,6 +215,7 @@ def _format_conversational_response(
     voice_mode: bool = False,
     emotional_intensity: float = 0.65,
     device_context: str = "windows",
+    memory_context: Optional[str] = None,
 ) -> str:
     lower = prompt.strip().lower()
 
@@ -243,11 +255,12 @@ def _format_conversational_response(
         return "I'm doing great, thank you for asking! Everything is running smoothly here. How are you doing today?"
 
     # 2. Recall Working/STM/LTM/Archival memory & working reasoning, then call LLM
-    memory_context = memory_coordinator.recall_for_prompt(
-        prompt,
-        history=history,
-        device_context=device_context,
-    )
+    if memory_context is None:
+        memory_context = memory_coordinator.recall_for_prompt(
+            prompt,
+            history=history,
+            device_context=device_context,
+        )
     llm_reply = llm_extractor.generate_chat_response(
         prompt,
         history=history,
@@ -320,6 +333,123 @@ def dispatch_prompt(req: RouteRequest) -> DispatchResponse:
     return _finalize_dispatch(req, result.decision, result)
 
 
+def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -> Optional[RouteDecision]:
+    """Maps a Gemini Native Function Call into a canonical RouteDecision for execution."""
+    name = str(call.get("name") or "").strip()
+    args = call.get("args") or {}
+    prio = base_decision.priority or "normal"
+
+    if name == "create_reminder":
+        title = str(args.get("title") or "Reminder").strip()
+        raw_iso = str(args.get("trigger_at_iso") or "").strip()
+        trigger_iso: Optional[str] = None
+        if raw_iso:
+            try:
+                dt = datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=datetime.now().astimezone().tzinfo)
+                trigger_iso = dt.astimezone(timezone.utc).isoformat()
+            except ValueError:
+                trigger_iso = None
+        if not trigger_iso:
+            trigger_iso = system_one_classifier._extract_reminder_payload(title)["trigger_at"]
+        return RouteDecision(
+            intent=IntentType.REMINDER,
+            confidence=0.96,
+            target_service="automation-service",
+            agent_role=AgentRole.SCHEDULER_AGENT.value,
+            priority=prio,
+            structured_action="create_reminder",
+            structured_payload={"title": title, "trigger_at": trigger_iso, "parsed_time_explicit": True},
+        )
+
+    if name == "copy_files":
+        payload = {k: v for k, v in args.items() if v is not None}
+        payload.setdefault("require_approval", False)
+        return RouteDecision(
+            intent=IntentType.FILE_MANAGEMENT,
+            confidence=0.96,
+            target_service="windows-agent",
+            agent_role=AgentRole.FILE_AGENT.value,
+            priority=prio,
+            structured_action="copy_file",
+            structured_payload=payload,
+        )
+
+    if name == "create_folder":
+        return RouteDecision(
+            intent=IntentType.FILE_MANAGEMENT,
+            confidence=0.96,
+            target_service="windows-agent",
+            agent_role=AgentRole.FILE_AGENT.value,
+            priority=prio,
+            structured_action="create_folder",
+            structured_payload={"directory_path": args.get("directory_path")},
+        )
+
+    if name == "search_or_list_files":
+        act = str(args.get("action") or "search_files")
+        if act not in ("search_files", "list_directory"):
+            act = "search_files"
+        return RouteDecision(
+            intent=IntentType.FILE_MANAGEMENT,
+            confidence=0.95,
+            target_service="windows-agent",
+            agent_role=AgentRole.FILE_AGENT.value,
+            priority=prio,
+            structured_action=act,
+            structured_payload={
+                "directory_path": args.get("directory_path") or str(Path.home() / "Downloads"),
+                "pattern": args.get("pattern") or "*",
+                "recursive": act == "search_files",
+            },
+        )
+
+    if name == "manage_file":
+        act = str(args.get("action") or "open_file")
+        payload = {k: v for k, v in args.items() if k != "action" and v is not None}
+        return RouteDecision(
+            intent=IntentType.FILE_MANAGEMENT,
+            confidence=0.95,
+            target_service="windows-agent",
+            agent_role=AgentRole.FILE_AGENT.value,
+            priority=prio,
+            structured_action=act,
+            structured_payload=payload,
+        )
+
+    if name == "desktop_action":
+        act = str(args.get("action") or "system_telemetry")
+        payload: Dict[str, Any] = {"action": act}
+        if args.get("app_name"):
+            if act == "app_close":
+                payload["target"] = args["app_name"]
+                payload["require_approval"] = True
+            else:
+                payload["app_name"] = args["app_name"]
+        return RouteDecision(
+            intent=IntentType.DESKTOP_AUTOMATION,
+            confidence=0.95,
+            target_service="windows-agent",
+            agent_role=AgentRole.DESKTOP_AGENT.value,
+            priority=prio,
+            structured_action=act,
+            structured_payload=payload,
+        )
+
+    if name == "web_research":
+        return RouteDecision(
+            intent=IntentType.WEB_RESEARCH,
+            confidence=0.95,
+            target_service="web-research",
+            agent_role=AgentRole.RESEARCH_AGENT.value,
+            priority=prio,
+            structured_action="search_web",
+            structured_payload={"query": str(args.get("query") or "")},
+        )
+    return None
+
+
 def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True) -> DispatchResponse:
     try:
         decision = classify_prompt(req)
@@ -340,6 +470,11 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
                 task=multi_out.get("primary_task"),
                 message=multi_out["combined_message"],
             )
+
+    return _execute_single_decision(req, decision)
+
+
+def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allow_tool_calling: bool = True) -> DispatchResponse:
 
     try:
         task_prio = TaskPriority(str(decision.priority or "normal").lower())
@@ -571,7 +706,9 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
                 message=f"Desktop action classified, but task-service is unreachable: {e}",
             )
 
-    if decision.intent == IntentType.GENERAL_QUERY:
+    if decision.intent == IntentType.GENERAL_QUERY or (
+        decision.intent == IntentType.FILE_MANAGEMENT and not decision.structured_action
+    ):
         if decision.structured_action == "local_time_query":
             now_local = datetime.now().astimezone()
             time_12 = now_local.strftime("%I:%M %p").lstrip("0")
@@ -594,6 +731,55 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
             action_taken=decision.structured_action,
             source="auto_learned",
         )
+
+        # Gemini Native Function Calling: handles Bangla/English/Banglish tools + conversation in one pass
+        recalled_memory: Optional[str] = None
+        is_exact_greeting = (decision.confidence >= 0.99 and decision.structured_action == "chat_completion")
+        if allow_tool_calling and not is_exact_greeting and settings.GEMINI_API_KEY and settings.ONLINE_LLM_PROVIDER != "none":
+            recalled_memory = memory_coordinator.recall_for_prompt(
+                req.prompt,
+                history=req.history,
+                device_context=req.device_context,
+            )
+            tool_res = llm_extractor.chat_with_tools(
+                req.prompt,
+                history=req.history,
+                language_mode=req.language_mode,
+                voice_mode=req.voice_mode,
+                emotional_intensity=req.emotional_intensity,
+                memory_context=recalled_memory,
+                character_profile=character_store.get(),
+            )
+            if tool_res is not None:
+                calls = tool_res.get("tool_calls") or []
+                if calls:
+                    tool_outputs: List[str] = []
+                    primary_task: Optional[TaskResponse] = None
+                    primary_decision: Optional[RouteDecision] = None
+                    for call in calls:
+                        mapped = _tool_call_to_decision(call, decision)
+                        if mapped is None:
+                            continue
+                        exec_res = _execute_single_decision(req, mapped, allow_tool_calling=False)
+                        if exec_res.message:
+                            tool_outputs.append(exec_res.message)
+                        if primary_task is None and exec_res.task is not None:
+                            primary_task = exec_res.task
+                        if primary_decision is None:
+                            primary_decision = exec_res.decision
+                    if tool_outputs:
+                        return DispatchResponse(
+                            decision=primary_decision or decision,
+                            task=primary_task,
+                            message="\n".join(tool_outputs),
+                        )
+                if tool_res.get("text"):
+                    return DispatchResponse(
+                        decision=decision,
+                        task=None,
+                        message=str(tool_res["text"]),
+                    )
+
         conversational_reply = _format_conversational_response(
             req.prompt,
             history=req.history,
@@ -601,6 +787,7 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
             voice_mode=req.voice_mode,
             emotional_intensity=req.emotional_intensity,
             device_context=req.device_context,
+            memory_context=recalled_memory,
         )
         return DispatchResponse(
             decision=decision,

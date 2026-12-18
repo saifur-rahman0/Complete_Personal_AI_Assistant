@@ -40,6 +40,121 @@ def format_local_datetime_context() -> str:
     return now_local.strftime(f"%A, %B %d, %Y at %I:%M %p (%H:%M:%S, {tz_name} UTC{offset})")
 
 
+GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
+    {
+        "functionDeclarations": [
+            {
+                "name": "create_reminder",
+                "description": (
+                    "Schedule a real reminder or alarm in the user's local timezone (English or Bangla, e.g. 'আটটা ছয় মিনিটে ডাক দিও'). "
+                    "Convert relative/clock times using Current Local Date & Time. Never claim a reminder is set without calling this."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": {"type": "STRING", "description": "Short reminder label or wake-up note."},
+                        "trigger_at_iso": {
+                            "type": "STRING",
+                            "description": "Local or offset-aware ISO-8601 timestamp (e.g. 2026-12-18T20:06:00+06:00).",
+                        },
+                    },
+                    "required": ["title", "trigger_at_iso"],
+                },
+            },
+            {
+                "name": "copy_files",
+                "description": (
+                    "Copy one or more files or folders to destination_path (auto-creates destination_path, supports drives like F:\\Temporary). "
+                    "Use source_paths from recent conversation file links OR directory_path + pattern (e.g. '*.mp4,*.mkv,*.mov')."
+                ),
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "destination_path": {"type": "STRING", "description": "Target directory path, e.g. F:\\Temporary."},
+                        "source_path": {"type": "STRING", "description": "Optional single source file or folder path."},
+                        "source_paths": {
+                            "type": "ARRAY",
+                            "items": {"type": "STRING"},
+                            "description": "Optional explicit list of file paths from recent conversation context.",
+                        },
+                        "directory_path": {"type": "STRING", "description": "Optional source folder when copying by pattern."},
+                        "pattern": {"type": "STRING", "description": "Optional glob/extension filter like '*.pdf' or '*.mp4,*.mkv,*.mov'."},
+                    },
+                    "required": ["destination_path"],
+                },
+            },
+            {
+                "name": "create_folder",
+                "description": "Create a new directory on allowed user folders or local drives (e.g. F:\\Temporary).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "directory_path": {"type": "STRING", "description": "Absolute folder path to create."},
+                    },
+                    "required": ["directory_path"],
+                },
+            },
+            {
+                "name": "search_or_list_files",
+                "description": "Search for files by keyword/extension or list directory contents on the user's PC.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "'search_files' or 'list_directory'"},
+                        "directory_path": {"type": "STRING", "description": "Directory path (defaults to Downloads)."},
+                        "pattern": {"type": "STRING", "description": "Search glob like '*.pdf', '*.mp4,*.mkv,*.mov', or '*'."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "manage_file",
+                "description": "Open, read preview, move, rename, delete, or organize files/folders.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {
+                            "type": "STRING",
+                            "description": "One of: open_file, read_file, move_file, rename_file, delete_file, organize_folder",
+                        },
+                        "file_path": {"type": "STRING"},
+                        "directory_path": {"type": "STRING"},
+                        "source_path": {"type": "STRING"},
+                        "destination_path": {"type": "STRING"},
+                        "new_name": {"type": "STRING"},
+                        "dry_run": {"type": "BOOLEAN"},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "desktop_action",
+                "description": "Inspect CPU/RAM/battery/open windows telemetry or launch/close Windows applications.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "action": {"type": "STRING", "description": "One of: system_telemetry, app_launch, app_close"},
+                        "app_name": {"type": "STRING", "description": "App name for launch/close (notepad, calculator, vscode, terminal, explorer, edge)."},
+                    },
+                    "required": ["action"],
+                },
+            },
+            {
+                "name": "web_research",
+                "description": "Search the web and summarize live online articles/facts.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "query": {"type": "STRING", "description": "Search query."},
+                    },
+                    "required": ["query"],
+                },
+            },
+        ]
+    }
+]
+
+
 CHAT_SYSTEM_PROMPT = """You are Jarvis, the user's warm, friendly, intelligent, and emotionally aware personal AI companion.
 
 Speaking Personality & Style:
@@ -336,6 +451,118 @@ class LLMToolExtractor:
             text = text[:max_chars].rstrip() + "..."
         return text
 
+    @staticmethod
+    def _extract_tool_calls(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Extracts structured functionCall entries from Gemini candidate parts."""
+        calls: List[Dict[str, Any]] = []
+        candidates = data.get("candidates", [])
+        if not candidates:
+            return calls
+        parts = candidates[0].get("content", {}).get("parts", [])
+        for part in parts:
+            if isinstance(part, dict) and isinstance(part.get("functionCall"), dict):
+                fc = part["functionCall"]
+                name = str(fc.get("name") or "").strip()
+                if name:
+                    calls.append({"name": name, "args": fc.get("args") or {}})
+        return calls
+
+    def _build_gemini_turns(
+        self,
+        prompt: str,
+        history: Optional[List[Dict[str, Any]]] = None,
+        *,
+        preserve_paths: bool = False,
+    ) -> List[Dict[str, Any]]:
+        formatted_turns: List[Dict[str, Any]] = []
+        last_role = None
+        if history:
+            for turn in history[-5:]:
+                role = "user" if turn.get("role") == "user" else "model"
+                raw_text = (turn.get("text") or "").strip()
+                if not raw_text:
+                    continue
+                if preserve_paths and ("file:///" in raw_text or ":\\" in raw_text):
+                    text = raw_text[:900]
+                else:
+                    text = self.prune_text(raw_text, max_chars=300)
+                if role == last_role and formatted_turns:
+                    formatted_turns[-1]["parts"][0]["text"] += f"\n{text}"
+                else:
+                    formatted_turns.append({"role": role, "parts": [{"text": text}]})
+                    last_role = role
+
+        if formatted_turns and formatted_turns[0]["role"] == "model":
+            formatted_turns.pop(0)
+
+        if formatted_turns and formatted_turns[-1]["role"] == "user":
+            formatted_turns[-1]["parts"][0]["text"] += f"\n{prompt}"
+        else:
+            formatted_turns.append({"role": "user", "parts": [{"text": prompt}]})
+        return formatted_turns
+
+    def chat_with_tools(
+        self,
+        prompt: str,
+        *,
+        history: Optional[List[Dict[str, Any]]] = None,
+        language_mode: str = "bangla_mixed",
+        voice_mode: bool = False,
+        emotional_intensity: float = 0.65,
+        memory_context: str = "",
+        character_profile: Optional[Any] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Single-pass Gemini Native Function Calling + conversational response.
+        Returns {'text': Optional[str], 'tool_calls': List[dict]} or None if Gemini is unavailable.
+        """
+        if not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none":
+            return None
+
+        system_prompt = build_chat_system_prompt(
+            language_mode=language_mode,
+            voice_mode=voice_mode,
+            emotional_intensity=emotional_intensity,
+            memory_context=memory_context,
+            character_profile=character_profile,
+        )
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": settings.GEMINI_API_KEY,
+        }
+        formatted_turns = self._build_gemini_turns(prompt, history=history, preserve_paths=True)
+
+        for model_name in self._get_gemini_models():
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            gen_cfg = self._build_generation_config(
+                model_name,
+                temperature=0.4,
+                max_output_tokens=600,
+            )
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": formatted_turns,
+                "tools": GEMINI_CHAT_TOOLS,
+                "generationConfig": gen_cfg,
+            }
+            try:
+                with httpx.Client(timeout=6.5, headers=headers) as client:
+                    resp = client.post(url, json=payload)
+                    if resp.status_code in (404, 500, 503, 429):
+                        self._mark_model_cooldown(model_name, resp.status_code)
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    tool_calls = self._extract_tool_calls(data)
+                    text = self._extract_candidate_text(data)
+                    if tool_calls or text:
+                        self._promote_model(model_name)
+                        return {"text": text or None, "tool_calls": tool_calls}
+            except Exception as e:
+                self._mark_model_cooldown(model_name)
+                logger.warning(f"Gemini chat_with_tools failed on {model_name}: {e}")
+        return None
+
     def _call_gemini_chat(
         self,
         prompt: str,
@@ -346,32 +573,7 @@ class LLMToolExtractor:
             "Content-Type": "application/json",
             "x-goog-api-key": settings.GEMINI_API_KEY,
         }
-
-        # Format alternating user and model turns for Gemini with pruned context
-        formatted_turns = []
-        last_role = None
-        if history:
-            for turn in history[-4:]:
-                role = "user" if turn.get("role") == "user" else "model"
-                raw_text = turn.get("text", "").strip()
-                if not raw_text:
-                    continue
-                text = self.prune_text(raw_text, max_chars=300)
-                if role == last_role and formatted_turns:
-                    formatted_turns[-1]["parts"][0]["text"] += f"\n{text}"
-                else:
-                    formatted_turns.append({"role": role, "parts": [{"text": text}]})
-                    last_role = role
-
-        # Ensure first turn is from user
-        if formatted_turns and formatted_turns[0]["role"] == "model":
-            formatted_turns.pop(0)
-
-        # Append current user prompt
-        if formatted_turns and formatted_turns[-1]["role"] == "user":
-            formatted_turns[-1]["parts"][0]["text"] += f"\n{prompt}"
-        else:
-            formatted_turns.append({"role": "user", "parts": [{"text": prompt}]})
+        formatted_turns = self._build_gemini_turns(prompt, history=history, preserve_paths=False)
 
         for model_name in self._get_gemini_models():
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
@@ -500,7 +702,7 @@ class LLMToolExtractor:
                 r = "User" if h.get("role") == "user" else "Assistant"
                 raw_t = h.get("text", "").strip()
                 if raw_t:
-                    t = self.prune_text(raw_t, max_chars=250)
+                    t = raw_t[:900] if ("file:///" in raw_t or ":\\" in raw_t) else self.prune_text(raw_t, max_chars=250)
                     history_lines.append(f"{r}: {t}")
             if history_lines:
                 history_context = "Conversation History:\n" + "\n".join(history_lines) + "\n\n"
