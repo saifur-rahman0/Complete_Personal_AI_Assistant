@@ -25,4 +25,6 @@ class ResearchReport(BaseModel):
     summary: str = Field(..., description="Synthesized summary of findings")
     key_findings: List[str] = Field(default_factory=list, description="Bullet points of key takeaways")
     sources: List[WebSourceResult] = Field(default_factory=list, description="Referenced web sources")
+    taint_level: str = Field(default="untrusted", description="External web outputs are always tainted untrusted")
+    injection_warnings: List[str] = Field(default_factory=list, description="Matched prompt-injection heuristic labels")
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

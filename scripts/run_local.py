@@ -150,7 +150,7 @@ SERVICES = [
         ],
         "cwd": ROOT_DIR / "services" / "web-research",
         "env": {
-            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'services' / 'web-research' / 'src'}",
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'services' / 'web-research' / 'src'}",
         },
     },
     {

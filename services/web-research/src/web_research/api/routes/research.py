@@ -2,6 +2,7 @@ from typing import Dict, Optional
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, HttpUrl
 from contracts.research.models import ResearchReport, ResearchRequest, WebSourceResult
+from core_security.taint import detect_prompt_injection, wrap_untrusted_content
 from web_research.crawler import safe_crawler
 from web_research.synthesizer import research_synthesizer
 
@@ -20,7 +21,10 @@ class ExtractUrlRequest(BaseModel):
     summary="Safely crawl and extract clean markdown from a single URL",
 )
 def extract_url(req: ExtractUrlRequest) -> WebSourceResult:
-    return safe_crawler.fetch_page(req.url)
+    res = safe_crawler.fetch_page(req.url)
+    if res.content_markdown:
+        res.content_markdown = wrap_untrusted_content(res.content_markdown, source=f"web:{req.url}")
+    return res
 
 
 @router.post(
@@ -35,6 +39,13 @@ def perform_research(req: ResearchRequest) -> ResearchReport:
         max_sources=req.max_sources,
     )
     report = research_synthesizer.synthesize_report(query=req.query, sources=sources)
+    warnings = []
+    warnings.extend(detect_prompt_injection(report.summary))
+    for s in report.sources:
+        warnings.extend(detect_prompt_injection(s.content_markdown))
+    report.taint_level = "untrusted"
+    report.injection_warnings = list(dict.fromkeys(warnings))
+    report.summary = wrap_untrusted_content(report.summary, source=f"web_research:{req.query}")
     _REPORTS_CACHE[report.id] = report
     return report
 

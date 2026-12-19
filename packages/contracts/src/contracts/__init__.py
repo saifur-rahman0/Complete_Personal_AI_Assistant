@@ -5,6 +5,7 @@ from contracts.engine import (
     ModelBudget,
 )
 from contracts.events import EventEnvelope
+from contracts.skills import PluginManifest, SkillActivation, SkillSummary
 from contracts.execution import (
     ConfirmTokenPayload,
     TaintLevel,
@@ -99,6 +100,9 @@ from contracts.gateway import (
 
 __all__ = [
     "EventEnvelope",
+    "SkillSummary",
+    "SkillActivation",
+    "PluginManifest",
     "ModelBudget",
     "EngineTelemetryRecord",
     "EngineStatusSnapshot",

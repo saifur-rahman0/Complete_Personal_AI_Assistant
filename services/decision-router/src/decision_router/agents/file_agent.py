@@ -11,6 +11,7 @@ from uuid import uuid4
 import httpx
 
 from contracts.files import FileHybridMatch, FileHybridSearchRequest, FileHybridSearchResponse
+from core_security.taint import detect_prompt_injection, wrap_untrusted_content
 from contracts.tasks.models import (
     AgentRole,
     TaskCreateRequest,
@@ -593,10 +594,15 @@ class AutonomousFileAgent:
                 return {"error": f"Could not read file {fp}"}, None
             if t.status != TaskStatus.COMPLETED:
                 return {"status": t.status.value, "error": t.error_message or "failed"}, t
+            raw_content = str((t.result_data or {}).get("content") or "")[:2000]
+            raw_summary = (t.result_summary or "")[:1200]
+            inj_warnings = detect_prompt_injection(raw_content)
             return {
                 "file_path": fp,
-                "summary": (t.result_summary or "")[:1200],
-                "content": str((t.result_data or {}).get("content") or "")[:2000],
+                "taint_level": "untrusted",
+                "injection_warnings": inj_warnings,
+                "summary": wrap_untrusted_content(raw_summary, source=f"file:{fp}"),
+                "content": wrap_untrusted_content(raw_content, source=f"file:{fp}"),
             }, t
 
         return {"error": f"Unknown file agent tool: {name}"}, None

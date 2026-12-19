@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from contracts.companion import CharacterMood, CharacterProfile, DeviceActivitySnapshot, ProactiveCheckInEvent
 from contracts.engine import EngineTelemetryRecord, EngineTelemetrySummary
+from contracts.skills import SkillActivation, SkillSummary
 from contracts.gateway.models import GatewayEventType
 from contracts.router.models import RouteRequest
 from contracts.tasks.models import TaskCreateRequest, TaskPriority, TaskTargetDevice
@@ -22,6 +23,7 @@ from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.config import settings
 from decision_router.engines import engine_telemetry
 from decision_router.memory_coordinator import memory_coordinator
+from decision_router.skills import skill_registry
 
 logger = logging.getLogger("decision_router.api.agents")
 router = APIRouter(prefix="/api/v1/router", tags=["agents"])
@@ -121,6 +123,32 @@ def get_engines_status(recent_limit: int = 25) -> EngineTelemetrySummary:
 )
 def get_engines_telemetry(limit: int = 50, engine_name: Optional[str] = None) -> List[EngineTelemetryRecord]:
     return engine_telemetry.recent(limit=limit, engine_name=engine_name)
+
+
+@router.get(
+    "/skills",
+    response_model=List[SkillSummary],
+    summary="List discovered agentskills.io skills (lightweight frontmatter metadata only)",
+)
+def list_skills() -> List[SkillSummary]:
+    return skill_registry.list_skills()
+
+
+@router.get(
+    "/skills/{skill_name}",
+    response_model=SkillActivation,
+    summary="Activate and load full SKILL.md instructions for a skill on demand",
+)
+def activate_skill_endpoint(skill_name: str) -> SkillActivation:
+    from fastapi import HTTPException, status
+
+    activated = skill_registry.activate(skill_name)
+    if activated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Skill '{skill_name}' not found.",
+        )
+    return activated
 
 
 @router.get("/character", response_model=CharacterProfile, summary="Get the in-PC companion character profile")
