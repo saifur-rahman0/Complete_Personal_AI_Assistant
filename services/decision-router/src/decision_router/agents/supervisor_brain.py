@@ -342,12 +342,30 @@ class SystemAccessHub:
         activity = self._safe_get(self._gateway_url, "/api/v1/activity/latest")
         devices = self._safe_get(self._gateway_url, "/api/v1/devices/paired")
         profile = character_store.get()
+        eng_summary = llm_extractor._router.get_status_summary(recent_limit=5).model_dump(mode="json")
         return {
             "local_time": format_local_datetime_context(),
             "companion_bond": {
                 "bond_level": profile.bond_level,
                 "interaction_count": profile.interaction_count,
                 "adapted_traits": profile.adapted_traits,
+            },
+            "engines": {
+                "total_calls": eng_summary["total_calls"],
+                "avg_latency_ms": eng_summary["avg_latency_ms"],
+                "total_prompt_tokens": eng_summary["total_prompt_tokens"],
+                "total_completion_tokens": eng_summary["total_completion_tokens"],
+                "voice_live_ladder": eng_summary["voice_live_ladder"],
+                "providers": [
+                    {
+                        "name": e["name"],
+                        "healthy": e["healthy"],
+                        "in_cooldown": e["in_cooldown"],
+                        "avg_latency_ms": e["avg_latency_ms"],
+                        "success_rate": e["success_rate"],
+                    }
+                    for e in eng_summary["engines"]
+                ],
             },
             "swarm_workers": [
                 {

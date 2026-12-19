@@ -5,6 +5,14 @@ import time
 from typing import Any, Dict, List, Optional
 import httpx
 from decision_router.config import settings
+from decision_router.engines import (
+    EngineRegistry,
+    GeminiEngine,
+    HybridModelRouter,
+    OllamaEngine,
+    OpenAICompatibleEngine,
+    engine_telemetry,
+)
 
 logger = logging.getLogger("decision_router.llm")
 
@@ -272,6 +280,46 @@ class LLMToolExtractor:
         self._promoted_model: Optional[str] = None
         self._promoted_until: float = 0.0
 
+        def _client_factory(**kw: Any) -> httpx.Client:
+            return httpx.Client(**kw)
+
+        local_registry = EngineRegistry(health_ttl_s=1.0)
+        local_registry.register(
+            GeminiEngine(
+                client_factory=_client_factory,
+                models_provider=self._get_gemini_models,
+                cooldowns=self._model_cooldowns,
+            )
+        )
+        local_registry.register(
+            OpenAICompatibleEngine(
+                name="groq",
+                kind="groq",
+                base_url_fn=lambda: "https://api.groq.com/openai/v1",
+                api_key_fn=lambda: settings.GROQ_API_KEY,
+                model_fn=lambda: settings.GROQ_MODEL,
+                client_factory=_client_factory,
+            )
+        )
+        local_registry.register(
+            OpenAICompatibleEngine(
+                name="openai",
+                kind="openai",
+                base_url_fn=lambda: settings.OPENAI_BASE_URL,
+                api_key_fn=lambda: settings.OPENAI_API_KEY,
+                model_fn=lambda: settings.OPENAI_MODEL,
+                client_factory=_client_factory,
+            )
+        )
+        local_registry.register(
+            OllamaEngine(
+                base_url=self.base_url,
+                model=self.model,
+                client_factory=_client_factory,
+            )
+        )
+        self._router = HybridModelRouter(local_registry, engine_telemetry)
+
     def generate_chat_response(
         self,
         prompt: str,
@@ -281,14 +329,16 @@ class LLMToolExtractor:
         emotional_intensity: float = 0.65,
         memory_context: str = "",
         character_profile: Optional[Any] = None,
+        privacy_sensitive: bool = False,
+        complexity: str = "normal",
     ) -> Optional[str]:
         """
-        Generates conversational response using configured provider with multi-turn context
-        and recalled cognitive memory:
+        Generates conversational response through the HybridModelRouter fallback ladder
+        while emitting latency, token, and success metrics into `engine_telemetry`:
         1. Google Gemini (gemini-flash-lite-latest primary, Flash/Hydrogen fallbacks)
         2. Groq (Llama-3.3-70B)
         3. OpenAI / compatible
-        4. Local Ollama (fallback)
+        4. Local Ollama (privacy-first fallback; forced when `privacy_sensitive=True`)
         """
         system_prompt = build_chat_system_prompt(
             language_mode=language_mode,
@@ -297,41 +347,20 @@ class LLMToolExtractor:
             memory_context=memory_context,
             character_profile=character_profile,
         )
-
-        # 1. Google Gemini Cloud API
-        if settings.GEMINI_API_KEY:
-            resp = self._call_gemini_chat(prompt, history=history, system_prompt=system_prompt)
-            if resp:
-                return resp
-
-        # 2. Groq Cloud API (Llama 3.3 70B)
-        if settings.GROQ_API_KEY:
-            resp = self._call_openai_compatible_chat(
-                base_url="https://api.groq.com/openai/v1",
-                api_key=settings.GROQ_API_KEY,
-                model=settings.GROQ_MODEL,
-                prompt=prompt,
-                history=history,
-                system_prompt=system_prompt,
-            )
-            if resp:
-                return resp
-
-        # 3. OpenAI Cloud API
-        if settings.OPENAI_API_KEY:
-            resp = self._call_openai_compatible_chat(
-                base_url=settings.OPENAI_BASE_URL,
-                api_key=settings.OPENAI_API_KEY,
-                model=settings.OPENAI_MODEL,
-                prompt=prompt,
-                history=history,
-                system_prompt=system_prompt,
-            )
-            if resp:
-                return resp
-
-        # 4. Local Ollama instance (fallback)
-        return self._call_ollama_chat(prompt, history=history, system_prompt=system_prompt)
+        turns = self._build_gemini_turns(prompt, history=history, preserve_paths=False)
+        res = self._router.run_with_fallback(
+            system_prompt=system_prompt,
+            contents=turns,
+            tools=None,
+            temperature=0.7,
+            max_output_tokens=600,
+            timeout=6.0,
+            privacy_sensitive=privacy_sensitive,
+            complexity=complexity,
+        )
+        if res and res.text:
+            return res.text
+        return None
 
     def transcribe_audio_with_gemini(
         self,
@@ -607,55 +636,26 @@ class LLMToolExtractor:
         temperature: float = 0.2,
         max_output_tokens: int = 700,
         timeout: float = 10.0,
+        privacy_sensitive: bool = False,
+        complexity: str = "normal",
     ) -> Optional[Dict[str, Any]]:
         """
-        Executes a single multi-turn Gemini Function Calling (ReAct) step while preserving
-        the raw model `content` dict (including any `thoughtSignature` metadata).
-        Returns {'content': dict, 'text': str, 'tool_calls': List[dict]} or None if unavailable.
+        Executes a single multi-turn Function Calling (ReAct) step through HybridModelRouter,
+        enforcing per-engine ModelBudget tool limits and emitting latency/token telemetry.
+        Preserves Gemini raw `content` (including `thoughtSignature` metadata) when available.
         """
-        if not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none":
-            return None
-
-        headers = {
-            "Content-Type": "application/json",
-            "x-goog-api-key": settings.GEMINI_API_KEY,
-        }
-        for model_name in self._get_gemini_models():
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-            gen_cfg = self._build_generation_config(
-                model_name,
-                temperature=temperature,
-                max_output_tokens=max_output_tokens,
-            )
-            payload = {
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "contents": contents,
-                "tools": tools,
-                "generationConfig": gen_cfg,
-            }
-            try:
-                with httpx.Client(timeout=timeout, headers=headers) as client:
-                    resp = client.post(url, json=payload)
-                    if resp.status_code in (404, 500, 503, 429):
-                        self._mark_model_cooldown(model_name, resp.status_code)
-                        continue
-                    resp.raise_for_status()
-                    data = resp.json()
-                    cands = data.get("candidates") or []
-                    model_content = (cands[0].get("content") if cands else None) or {"role": "model", "parts": []}
-                    tool_calls = self._extract_tool_calls(data)
-                    text = self._extract_candidate_text(data)
-                    if tool_calls or text:
-                        self._promote_model(model_name)
-                        return {
-                            "content": model_content,
-                            "text": text or "",
-                            "tool_calls": tool_calls,
-                            "model": model_name,
-                        }
-            except Exception as e:
-                self._mark_model_cooldown(model_name)
-                logger.warning(f"Gemini run_tool_step failed on {model_name}: {e}")
+        res = self._router.run_with_fallback(
+            system_prompt=system_prompt,
+            contents=contents,
+            tools=tools,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            timeout=timeout,
+            privacy_sensitive=privacy_sensitive,
+            complexity=complexity,
+        )
+        if res is not None:
+            return res.as_step_dict()
         return None
 
     def _call_gemini_chat(

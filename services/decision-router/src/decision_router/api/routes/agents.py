@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from contracts.companion import CharacterMood, CharacterProfile, DeviceActivitySnapshot, ProactiveCheckInEvent
+from contracts.engine import EngineTelemetryRecord, EngineTelemetrySummary
 from contracts.gateway.models import GatewayEventType
 from contracts.router.models import RouteRequest
 from contracts.tasks.models import TaskCreateRequest, TaskPriority, TaskTargetDevice
@@ -19,6 +20,7 @@ from decision_router.api.routes.route import dispatch_prompt
 from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.config import settings
+from decision_router.engines import engine_telemetry
 from decision_router.memory_coordinator import memory_coordinator
 
 logger = logging.getLogger("decision_router.api.agents")
@@ -101,6 +103,24 @@ def report_worker_status(req: WorkerReportRequest) -> Dict[str, Any]:
 @router.get("/supervisor/overview", summary="Unified Main Agent read-only snapshot across all system databases")
 def get_supervisor_overview() -> Dict[str, Any]:
     return supervisor_brain.hub.get_system_overview()
+
+
+@router.get(
+    "/engines/status",
+    response_model=EngineTelemetrySummary,
+    summary="Live HybridModelRouter engine health, cooldowns, fallback ladder, and telemetry summary",
+)
+def get_engines_status(recent_limit: int = 25) -> EngineTelemetrySummary:
+    return llm_extractor._router.get_status_summary(recent_limit=recent_limit)
+
+
+@router.get(
+    "/engines/telemetry",
+    response_model=List[EngineTelemetryRecord],
+    summary="Recent model routing latency, token usage, and success/error records",
+)
+def get_engines_telemetry(limit: int = 50, engine_name: Optional[str] = None) -> List[EngineTelemetryRecord]:
+    return engine_telemetry.recent(limit=limit, engine_name=engine_name)
 
 
 @router.get("/character", response_model=CharacterProfile, summary="Get the in-PC companion character profile")

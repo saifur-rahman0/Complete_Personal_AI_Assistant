@@ -1,3 +1,9 @@
+from contracts.engine import (
+    EngineStatusSnapshot,
+    EngineTelemetryRecord,
+    EngineTelemetrySummary,
+    ModelBudget,
+)
 from contracts.events import EventEnvelope
 from contracts.execution import (
     ConfirmTokenPayload,
@@ -93,6 +99,10 @@ from contracts.gateway import (
 
 __all__ = [
     "EventEnvelope",
+    "ModelBudget",
+    "EngineTelemetryRecord",
+    "EngineStatusSnapshot",
+    "EngineTelemetrySummary",
     "VerificationStatus",
     "TaintLevel",
     "VerifiedActionResult",
