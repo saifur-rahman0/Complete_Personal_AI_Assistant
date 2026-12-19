@@ -1,4 +1,11 @@
 from contracts.events import EventEnvelope
+from contracts.execution import (
+    ConfirmTokenPayload,
+    TaintLevel,
+    UndoRecord,
+    VerificationStatus,
+    VerifiedActionResult,
+)
 from contracts.companion import (
     AgentWorkerStatus,
     CharacterMood,
@@ -86,6 +93,11 @@ from contracts.gateway import (
 
 __all__ = [
     "EventEnvelope",
+    "VerificationStatus",
+    "TaintLevel",
+    "VerifiedActionResult",
+    "UndoRecord",
+    "ConfirmTokenPayload",
     "AgentWorkerStatus",
     "CharacterMood",
     "CharacterProfile",

@@ -15,6 +15,7 @@ class FileActionType(str, Enum):
     RENAME_FILE = "rename_file"
     DELETE_FILE = "delete_file"
     ORGANIZE_FOLDER = "organize_folder"
+    UNDO_LAST = "undo_last"
 
 
 class FileInfo(BaseModel):

@@ -14,6 +14,7 @@ from contracts.approvals.models import (
     ApprovalResponse,
     ApprovalStatus,
 )
+from core_security.confirm_tokens import confirm_token_manager
 from task_service.config import settings
 from task_service.notifier import task_notifier
 from task_service.repositories.task_repository import task_repository
@@ -103,6 +104,24 @@ class TaskService:
     def resolve_approval(self, approval_id: str, req: ApprovalResolveRequest) -> Optional[ApprovalResponse]:
         approval = task_repository.resolve_approval(approval_id, req.approved, req.reason)
         if approval:
+            # Mint single-use HMAC confirmation token bound to action_type + canonical details
+            if req.approved:
+                tok, args_hash, expires_at = confirm_token_manager.mint(
+                    approval_id=approval.id,
+                    action_type=approval.action_type,
+                    details=approval.details,
+                )
+                approval = approval.model_copy(
+                    update={
+                        "resolved_by": req.resolved_by or "ui_user",
+                        "confirm_token": tok,
+                        "confirm_token_expires_at": expires_at,
+                        "args_hash": args_hash,
+                    }
+                )
+                # Persist updated token metadata on in-memory store if present
+                if hasattr(task_repository, "_approvals") and approval.id in task_repository._approvals:
+                    task_repository._approvals[approval.id] = approval
             # If approved, move task back to RUNNING or PENDING
             new_status = TaskStatus.RUNNING if req.approved else TaskStatus.FAILED
             task_repository.update_task(

@@ -22,8 +22,12 @@ class ApprovalResponse(BaseModel):
     resolved_at: Optional[datetime] = None
     resolved_by: Optional[str] = None
     rejection_reason: Optional[str] = None
+    confirm_token: Optional[str] = Field(default=None, description="Single-use HMAC confirmation token minted on approval")
+    confirm_token_expires_at: Optional[datetime] = Field(default=None, description="UTC expiration time of confirm_token")
+    args_hash: Optional[str] = Field(default=None, description="SHA-256 hash of action_type + canonical details")
 
 
 class ApprovalResolveRequest(BaseModel):
     approved: bool = Field(..., description="True if human approved, False if rejected")
     reason: Optional[str] = Field(default=None, description="Optional explanation for approval or rejection")
+    resolved_by: Optional[str] = Field(default=None, description="Identifier of approving user/client UI")

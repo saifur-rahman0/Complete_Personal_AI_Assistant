@@ -41,7 +41,8 @@ def test_launch_app_success_mocked():
         assert result.action == DesktopActionType.APP_LAUNCH
         assert result.status == "success"
         assert result.data["pid"] == 9999
-        assert "launched successfully" in result.message
+        assert "launched" in result.message.lower()
+        assert result.data["verification_status"] in ("done", "unverified")
 
 
 def test_close_app_unapproved_raises():
@@ -61,4 +62,5 @@ def test_close_app_success_mocked():
         result = tools.close_app("notepad", force=True)
         assert result.action == DesktopActionType.APP_CLOSE
         assert result.status == "success"
-        assert "closed successfully" in result.message
+        assert "closed" in result.message.lower()
+        assert result.data["verification_status"] == "done"

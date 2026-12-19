@@ -85,7 +85,7 @@ SERVICES = [
         ],
         "cwd": ROOT_DIR / "services" / "task-service",
         "env": {
-            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'services' / 'task-service' / 'src'}",
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'services' / 'task-service' / 'src'}",
             "GATEWAY_URL": "http://127.0.0.1:8000",
         },
     },
@@ -105,7 +105,7 @@ SERVICES = [
         ],
         "cwd": ROOT_DIR / "services" / "decision-router",
         "env": {
-            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'services' / 'decision-router' / 'src'}",
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'services' / 'decision-router' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
             "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
             "WEB_RESEARCH_SERVICE_URL": "http://127.0.0.1:8004",
@@ -162,7 +162,7 @@ SERVICES = [
         ],
         "cwd": ROOT_DIR / "agents" / "windows-agent",
         "env": {
-            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'agents' / 'windows-agent' / 'src'}",
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'agents' / 'windows-agent' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
             "ROUTER_SERVICE_URL": "http://127.0.0.1:8002",
             "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
@@ -194,10 +194,14 @@ def main():
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
+    import secrets
+    shared_confirm_secret = os.environ.get("CONFIRM_TOKEN_SECRET") or os.environ.get("GATEWAY_AUTH_SECRET") or secrets.token_hex(32)
+
     for svc in SERVICES:
         name = svc["name"]
         env = os.environ.copy()
         env.update(svc["env"])
+        env.setdefault("CONFIRM_TOKEN_SECRET", shared_confirm_secret)
         print(f"--> Starting {name}...")
 
         proc = subprocess.Popen(

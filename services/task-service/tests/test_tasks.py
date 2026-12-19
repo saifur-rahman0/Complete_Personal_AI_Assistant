@@ -92,7 +92,12 @@ def test_approval_lifecycle(client):
         json={"approved": True, "reason": "Looks good, proceed with cleanup"},
     )
     assert resolve_res.status_code == 200
-    assert resolve_res.json()["status"] == "approved"
+    resolved_json = resolve_res.json()
+    assert resolved_json["status"] == "approved"
+    assert resolved_json["confirm_token"]
+    assert resolved_json["args_hash"]
+    assert resolved_json["confirm_token_expires_at"]
+    assert resolved_json["resolved_by"] == "ui_user"
 
     # Task status resumes
     task_final = client.get(f"/api/v1/tasks/{task_id}").json()

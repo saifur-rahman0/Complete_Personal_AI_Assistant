@@ -1,17 +1,22 @@
 import logging
-from typing import Any, Dict
-from contracts.approvals.models import ApprovalStatus
+from pathlib import Path
+from typing import Any, Dict, Optional
+from contracts.approvals.models import ApprovalResponse, ApprovalStatus
 from contracts.desktop.models import (
     AllowlistedCommandType,
     DesktopActionType,
 )
+from contracts.execution import VerificationStatus
 from contracts.files.models import FileActionType
 from contracts.tasks.models import TaskResponse, TaskStatus
+from core_security.confirm_tokens import ConfirmTokenManager, confirm_token_manager
 from windows_agent.client import TaskServiceClient, task_client
 from windows_agent.tools.app_tools import AppTools, app_tools
 from windows_agent.tools.file_tools import FileTools, file_tools
 from windows_agent.tools.script_tools import ScriptTools, script_tools
 from windows_agent.tools.telemetry_tools import TelemetryTools, telemetry_tools
+from windows_agent.verification.undo_stack import UndoStack, undo_stack
+from windows_agent.verification.verifier import ActionVerifier, action_verifier
 
 logger = logging.getLogger("windows_agent.executor")
 
@@ -24,12 +29,39 @@ class TaskExecutor:
         telemetry: TelemetryTools = telemetry_tools,
         apps: AppTools = app_tools,
         scripts: ScriptTools = script_tools,
+        verifier: ActionVerifier = action_verifier,
+        undo: UndoStack = undo_stack,
+        tokens: ConfirmTokenManager = confirm_token_manager,
     ) -> None:
         self.client = client
         self.tools = tools
         self.telemetry = telemetry
         self.apps = apps
         self.scripts = scripts
+        self.verifier = verifier
+        self.undo = undo
+        self.tokens = tokens
+
+    def _verify_approval_token(
+        self,
+        resolved: ApprovalResponse,
+        action_type: str,
+        details: Dict[str, Any],
+    ) -> Optional[str]:
+        """
+        Verifies single-use HMAC confirmation token if issued by task-service.
+        Returns None on success, or an error message string if token verification fails.
+        """
+        tok = getattr(resolved, "confirm_token", None)
+        if not tok:
+            return None
+        ok, reason = self.tokens.verify_and_consume(
+            tok,
+            approval_id=resolved.id,
+            action_type=action_type,
+            details=details,
+        )
+        return None if ok else reason
 
 
     def execute(self, task: TaskResponse) -> None:
@@ -76,6 +108,8 @@ class TaskExecutor:
                     self._handle_delete(task, payload)
                 elif action == FileActionType.ORGANIZE_FOLDER:
                     self._handle_organize(task, payload)
+                elif action == FileActionType.UNDO_LAST:
+                    self._handle_undo_last(task, payload)
                 else:
                     raise NotImplementedError(f"File action '{action}' is not implemented.")
 
@@ -240,12 +274,13 @@ class TaskExecutor:
             if not sources:
                 raise FileNotFoundError("No matching files found to move.")
             desc = f"Move {len(sources)} item(s) to '{dest}'"
+            details_batch = {"sources": [str(s) for s in sources[:20]], "destination": dest, "overwrite": overwrite}
             if require_approval:
                 approval = self.client.request_approval(
                     task_id=task.id,
                     action_type="file_move",
                     description=desc,
-                    details={"sources": [str(s) for s in sources[:20]], "destination": dest, "overwrite": overwrite},
+                    details=details_batch,
                 )
                 resolved = self.client.poll_approval(approval.id, timeout_seconds=300.0)
                 if resolved.status != ApprovalStatus.APPROVED:
@@ -256,26 +291,39 @@ class TaskExecutor:
                         error_message=f"Move operation rejected: {reason}",
                     )
                     return
-            moved_count = 0
+                tok_err = self._verify_approval_token(resolved, "file_move", details_batch)
+                if tok_err:
+                    self.client.update_task(task.id, status=TaskStatus.FAILED, error_message=f"Move token rejected: {tok_err}")
+                    return
+            moved_pairs = []
             for s in sources:
-                self.tools.move_file(s, dest, overwrite=overwrite)
-                moved_count += 1
+                res_m = self.tools.move_file(s, dest, overwrite=overwrite)
+                dst_actual = (res_m.details or {}).get("destination") or str(Path(dest) / Path(s).name)
+                moved_pairs.append({"src": str(s), "dst": str(dst_actual)})
+            undo_id = self.undo.record_batch_move(moved_pairs, description=desc) if moved_pairs else None
             self.client.update_task(
                 task.id,
                 status=TaskStatus.COMPLETED,
-                result_summary=f"Moved {moved_count} item(s) to '{dest}'.",
+                result_summary=f"Moved {len(moved_pairs)} item(s) to '{dest}'.",
+                result_data={
+                    "type": "move_result",
+                    "verification_status": VerificationStatus.DONE.value,
+                    "undo_id": undo_id,
+                    "count": len(moved_pairs),
+                },
             )
             return
 
         if not src:
             raise ValueError("Missing required 'source_path' parameter.")
 
+        details_single = {"source": src, "destination": dest, "overwrite": overwrite}
         if require_approval:
             approval = self.client.request_approval(
                 task_id=task.id,
                 action_type="file_move",
                 description=f"Move '{src}' to '{dest}'",
-                details={"source": src, "destination": dest, "overwrite": overwrite},
+                details=details_single,
             )
             resolved = self.client.poll_approval(approval.id, timeout_seconds=300.0)
             if resolved.status != ApprovalStatus.APPROVED:
@@ -286,12 +334,25 @@ class TaskExecutor:
                     error_message=f"Move operation rejected: {reason}",
                 )
                 return
+            tok_err = self._verify_approval_token(resolved, "file_move", details_single)
+            if tok_err:
+                self.client.update_task(task.id, status=TaskStatus.FAILED, error_message=f"Move token rejected: {tok_err}")
+                return
 
         result = self.tools.move_file(src, dest, overwrite=overwrite)
+        dst_actual = (result.details or {}).get("destination") or str(Path(dest) / Path(src).name)
+        verified = self.verifier.verify_move(src, dst_actual, message=result.message)
+        undo_id = self.undo.record_file_move(src, dst_actual) if verified.status == VerificationStatus.DONE else None
         self.client.update_task(
             task.id,
-            status=TaskStatus.COMPLETED,
-            result_summary=result.message,
+            status=TaskStatus.COMPLETED if verified.status != VerificationStatus.FAILED else TaskStatus.FAILED,
+            result_summary=verified.message,
+            result_data={
+                "type": "move_result",
+                "verification_status": verified.status.value,
+                "undo_id": undo_id,
+                **result.model_dump(),
+            },
         )
 
     def _handle_copy(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
@@ -363,12 +424,18 @@ class TaskExecutor:
         result = self.tools.create_folder(folder)
         folder_path = (result.details or {}).get("path", str(folder))
         folder_name = (result.details or {}).get("name", str(folder))
+        verified = self.verifier.verify_exists(
+            "create_folder", folder_path, expect_dir=True, message=result.message
+        )
+        undo_id = self.undo.record_folder_create(folder_path) if verified.status == VerificationStatus.DONE else None
         self.client.update_task(
             task.id,
-            status=TaskStatus.COMPLETED,
-            result_summary=result.message,
+            status=TaskStatus.COMPLETED if verified.status != VerificationStatus.FAILED else TaskStatus.FAILED,
+            result_summary=verified.message,
             result_data={
                 "type": "create_folder",
+                "verification_status": verified.status.value,
+                "undo_id": undo_id,
                 "folder": folder_path,
                 "count": 1,
                 "files": [
@@ -445,49 +512,78 @@ class TaskExecutor:
             raise ValueError("Missing required 'file_path' or 'new_name' parameter.")
 
         result = self.tools.rename_file(file_path, new_name)
+        new_path = (result.details or {}).get("new_path") or str(Path(file_path).with_name(new_name))
+        verified = self.verifier.verify_move(file_path, new_path, message=result.message)
+        verified.action = "rename_file"
+        undo_id = self.undo.record_file_rename(file_path, new_path) if verified.status == VerificationStatus.DONE else None
         self.client.update_task(
             task.id,
-            status=TaskStatus.COMPLETED,
-            result_summary=result.message,
-            result_data={"type": "rename_file", **result.model_dump()},
+            status=TaskStatus.COMPLETED if verified.status != VerificationStatus.FAILED else TaskStatus.FAILED,
+            result_summary=verified.message,
+            result_data={
+                "type": "rename_file",
+                "verification_status": verified.status.value,
+                "undo_id": undo_id,
+                **result.model_dump(),
+            },
         )
 
     def _handle_delete(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
         file_path = payload.get("file_path") or payload.get("path")
         if not file_path:
             raise ValueError("Missing required 'file_path' parameter.")
-        permanent = payload.get("permanent", False)
-        require_approval = payload.get("require_approval", False)
+        permanent = bool(payload.get("permanent", False))
+        # Irreversible/destructive: ALWAYS require human approval by default (Mark-LVIII & AGENTS.md)
+        require_approval = bool(payload.get("require_approval", True))
+        details = {"file_path": str(file_path), "permanent": permanent}
 
         if require_approval:
             approval = self.client.request_approval(
                 task_id=task.id,
                 action_type="file_delete",
-                title=f"Approval needed: Delete '{file_path}'",
-                description=f"Request to delete file: {file_path} (permanent={permanent})",
-                metadata={"file_path": file_path, "permanent": permanent},
+                description=f"Delete file '{file_path}' (permanent={permanent})",
+                details=details,
             )
-            if approval.status == ApprovalStatus.PENDING:
-                self.client.update_task(
-                    task.id,
-                    status=TaskStatus.AWAITING_APPROVAL,
-                    result_summary=f"Waiting for approval to delete '{file_path}'",
-                )
-                return
-            elif approval.status == ApprovalStatus.REJECTED:
+            resolved = self.client.poll_approval(approval.id, timeout_seconds=300.0)
+            if resolved.status != ApprovalStatus.APPROVED:
+                reason = resolved.rejection_reason or "File deletion rejected by user."
                 self.client.update_task(
                     task.id,
                     status=TaskStatus.FAILED,
-                    error_message=f"File deletion was rejected: {approval.reason or 'User denied'}",
+                    error_message=f"File deletion was rejected: {reason}",
+                )
+                return
+            tok_err = self._verify_approval_token(resolved, "file_delete", details)
+            if tok_err:
+                self.client.update_task(
+                    task.id,
+                    status=TaskStatus.FAILED,
+                    error_message=f"Delete confirmation token rejected: {tok_err}",
                 )
                 return
 
         result = self.tools.delete_file(file_path, permanent=permanent)
+        verified = self.verifier.verify_absent("delete_file", file_path, message=result.message)
         self.client.update_task(
             task.id,
-            status=TaskStatus.COMPLETED,
-            result_summary=result.message,
-            result_data={"type": "delete_file", **result.model_dump()},
+            status=TaskStatus.COMPLETED if verified.status != VerificationStatus.FAILED else TaskStatus.FAILED,
+            result_summary=verified.message,
+            result_data={
+                "type": "delete_file",
+                "verification_status": verified.status.value,
+                **result.model_dump(),
+            },
+        )
+
+    def _handle_undo_last(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
+        undo_id = payload.get("undo_id")
+        res = self.undo.undo_last(undo_id=undo_id)
+        self.client.update_task(
+            task.id,
+            status=TaskStatus.COMPLETED if res.status == VerificationStatus.DONE else TaskStatus.FAILED,
+            result_summary=res.message,
+            error_message=None if res.status == VerificationStatus.DONE else res.message,
+            result_data={"type": "undo_result", "verification_status": res.status.value, **res.model_dump()},
         )
 
     # --- Desktop Action Handlers ---
@@ -529,12 +625,13 @@ class TaskExecutor:
         if not target:
             raise ValueError("Missing required 'target' parameter for app_close.")
 
+        details_close = {"target": target, "force": force}
         if require_approval:
             approval = self.client.request_approval(
                 task_id=task.id,
                 action_type="app_close",
                 description=f"Terminate desktop application '{target}'",
-                details={"target": target, "force": force},
+                details=details_close,
             )
             resolved = self.client.poll_approval(approval.id, timeout_seconds=300.0)
             if resolved.status != ApprovalStatus.APPROVED:
@@ -545,6 +642,14 @@ class TaskExecutor:
                     error_message=f"Termination rejected: {reason}",
                 )
                 return
+            tok_err = self._verify_approval_token(resolved, "app_close", details_close)
+            if tok_err:
+                self.client.update_task(
+                    task.id,
+                    status=TaskStatus.FAILED,
+                    error_message=f"App close token rejected: {tok_err}",
+                )
+                return
 
         res = self.apps.close_app(target, force=force)
         status = TaskStatus.COMPLETED if res.status == "success" else TaskStatus.FAILED
@@ -552,17 +657,23 @@ class TaskExecutor:
             task.id,
             status=status,
             result_summary=res.message,
+            result_data=res.data or {},
         )
 
     def _handle_list_windows(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
-        windows = self.telemetry.get_open_windows()
-        titles = [w.title for w in windows]
+        raw_windows = self.telemetry.get_open_windows()
+        safe_windows = self.apps.filter_controllable_windows([w.model_dump() for w in raw_windows])
+        titles = [str(w.get("title") or "") for w in safe_windows if w.get("title")]
         summary = f"Active Windows ({len(titles)}): {', '.join(titles[:5])}" if titles else "No active desktop windows found."
         self.client.update_task(
             task.id,
             status=TaskStatus.COMPLETED,
             result_summary=summary,
-            result_data={"type": "system_telemetry", **snapshot.model_dump(mode="json")},
+            result_data={
+                "type": "window_list",
+                "verification_status": VerificationStatus.DONE.value,
+                "windows": safe_windows,
+            },
         )
 
     def _handle_allowlisted_command(self, task: TaskResponse, payload: Dict[str, Any]) -> None:

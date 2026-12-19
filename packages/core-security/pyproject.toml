@@ -1,0 +1,12 @@
+[project]
+name = "core-security"
+version = "0.1.0"
+description = "Shared security primitives: single-use confirmation tokens, prompt-injection taint guards, and OS keyring storage."
+requires-python = ">=3.11"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
