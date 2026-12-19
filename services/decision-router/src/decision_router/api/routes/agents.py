@@ -15,6 +15,7 @@ from contracts.skills import SkillActivation, SkillSummary
 from contracts.gateway.models import GatewayEventType
 from contracts.router.models import RouteRequest
 from contracts.tasks.models import TaskCreateRequest, TaskPriority, TaskTargetDevice
+from decision_router.agents.monitor_operative import MonitorOperativeStatus, monitor_operative
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.agents.supervisor_brain import supervisor_brain
 from decision_router.api.routes.route import dispatch_prompt
@@ -105,6 +106,24 @@ def report_worker_status(req: WorkerReportRequest) -> Dict[str, Any]:
 @router.get("/supervisor/overview", summary="Unified Main Agent read-only snapshot across all system databases")
 def get_supervisor_overview() -> Dict[str, Any]:
     return supervisor_brain.hub.get_system_overview()
+
+
+@router.get(
+    "/monitor/status",
+    response_model=MonitorOperativeStatus,
+    summary="Get continuous monitor operative state and rolling compressed observations",
+)
+def get_monitor_status() -> MonitorOperativeStatus:
+    return monitor_operative.get_status()
+
+
+@router.post(
+    "/monitor/tick",
+    response_model=MonitorOperativeStatus,
+    summary="Pull a live awareness observation (CPU, battery, active focus, pending cloud embeddings)",
+)
+def tick_monitor_operative() -> MonitorOperativeStatus:
+    return monitor_operative.tick_from_hub(supervisor_brain.hub)
 
 
 @router.get(

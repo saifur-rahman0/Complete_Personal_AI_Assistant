@@ -4,10 +4,11 @@ from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from automation_service.api.routes import file_index_router, memory_router, reminders_router
+from automation_service.api.routes import file_index_router, jobs_router, memory_router, reminders_router
 from automation_service.config import settings
 from automation_service.domain.memory_store import contextual_memory_store
 from automation_service.domain.scheduler import reminder_scheduler
+from automation_service.repository.sqlite_jobs import job_runner
 from contracts.memory.models import MemoryConsolidateRequest
 
 logging.basicConfig(
@@ -31,6 +32,8 @@ async def reminder_monitor_loop():
                 logger.info(f"[MONITOR] {len(newly_reported)} reminder(s) newly due (total due: {len(due)}).")
             seen_due_ids = current_due_ids
             ticks += 1
+            if ticks % 60 == 0:
+                job_runner.tick()
             if ticks >= 1800:
                 ticks = 0
                 contextual_memory_store.consolidate(MemoryConsolidateRequest())
@@ -72,6 +75,7 @@ app.add_middleware(
 app.include_router(reminders_router)
 app.include_router(memory_router)
 app.include_router(file_index_router)
+app.include_router(jobs_router)
 
 
 @app.get("/health", tags=["system"])

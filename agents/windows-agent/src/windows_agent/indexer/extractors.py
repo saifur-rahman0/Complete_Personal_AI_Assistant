@@ -1,9 +1,10 @@
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import logging
 from pathlib import Path
 import re
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -103,7 +104,68 @@ def chunk_text_words(
     return chunks
 
 
-def _extract_pdf_text(file_path: Path, max_pages: int = 40) -> str:
+_BIJOY_MARKERS = (
+    "cix¶", "wbqš¿", "†iRv", "u¨vey", "‡evW", "evsjv", "eivei",
+    "cÖwZ", "wk¶v", "mvaviY", "MYcÖRvZš¿x", "evsjv‡`k", "Z_¨",
+)
+_BIJOY_MOJIBAKE_CHARS = set("¶š¿†‡¨©ª«¬ƒ„…Š‹ŒŽ‘’“”•–—˜™›œŸ¡¢£¤¥¦§")
+
+
+def detect_bijoy_ansi_garbled(text: str) -> bool:
+    """
+    Detects SutonnyMJ/Bijoy ANSI-encoded Bengali PDFs extracted as Latin-1 mojibake
+    (e.g. 'eivei cix¶v wbqš¿K †iRvë'). Prevents garbled strings from wasting cloud
+    embedding quota or polluting semantic vector search silently.
+    """
+    sample = (text or "")[:4000]
+    if len(sample) < 30:
+        return False
+    low = sample.lower()
+    marker_hits = sum(1 for m in _BIJOY_MARKERS if m.lower() in low)
+    if marker_hits >= 2:
+        return True
+    non_space = [ch for ch in sample if not ch.isspace()]
+    if not non_space:
+        return False
+    # If real Unicode Bengali characters already dominate, it's properly encoded.
+    bangla_unicode = sum(1 for ch in non_space if "\u0980" <= ch <= "\u09ff")
+    if bangla_unicode / len(non_space) > 0.15:
+        return False
+    mojibake_hits = sum(1 for ch in non_space if ch in _BIJOY_MOJIBAKE_CHARS)
+    if mojibake_hits >= 6 and (mojibake_hits / len(non_space)) >= 0.015:
+        return True
+    return False
+
+
+def _try_ocr_pdf(file_path: Path, max_pages: int = 8) -> Tuple[str, bool]:
+    """
+    Optional zero-bloat OCR fallback for scanned image-only PDFs.
+    Runs only if both `pytesseract` and `pdf2image` are already installed.
+    Returns (extracted_text, ocr_available).
+    """
+    if importlib.util.find_spec("pytesseract") is None or importlib.util.find_spec("pdf2image") is None:
+        return "", False
+    try:
+        import pytesseract
+        from pdf2image import convert_from_path
+
+        images = convert_from_path(str(file_path), first_page=1, last_page=max_pages, dpi=150)
+        pages_out: List[str] = []
+        for idx, img in enumerate(images, start=1):
+            try:
+                txt = (pytesseract.image_to_string(img, lang="ben+eng") or "").strip()
+            except Exception:
+                txt = (pytesseract.image_to_string(img) or "").strip()
+            if txt:
+                pages_out.append(f"[Page {idx} OCR] {txt}")
+        return "\n".join(pages_out), True
+    except Exception as e:
+        logger.debug("Optional PDF OCR skipped on '%s': %s", file_path.name, e)
+        return "", True
+
+
+def _extract_pdf_text_with_meta(file_path: Path, max_pages: int = 40) -> Tuple[str, Dict[str, str]]:
+    meta: Dict[str, str] = {}
     try:
         from pypdf import PdfReader
 
@@ -113,10 +175,24 @@ def _extract_pdf_text(file_path: Path, max_pages: int = 40) -> str:
             txt = (page.extract_text() or "").strip()
             if txt:
                 pages_out.append(f"[Page {i + 1}] {txt}")
-        return "\n".join(pages_out)
+        combined = "\n".join(pages_out).strip()
+        if not combined and len(reader.pages) > 0:
+            ocr_text, ocr_available = _try_ocr_pdf(file_path)
+            if ocr_text:
+                meta["ocr"] = "applied"
+                combined = ocr_text
+            else:
+                meta["pdf_status"] = "scanned_image_no_text" if not ocr_available else "ocr_empty"
+        return combined, meta
     except Exception as e:
         logger.debug("PDF extraction skipped on '%s': %s", file_path.name, e)
-        return ""
+        meta["pdf_status"] = "extract_error"
+        return "", meta
+
+
+def _extract_pdf_text(file_path: Path, max_pages: int = 40) -> str:
+    txt, _ = _extract_pdf_text_with_meta(file_path, max_pages=max_pages)
+    return txt
 
 
 def _extract_openxml_text(file_path: Path) -> str:
@@ -162,8 +238,9 @@ def extract_file_chunks(
         return [], False
 
     raw_text = ""
+    pdf_meta: Dict[str, str] = {}
     if ext == ".pdf":
-        raw_text = _extract_pdf_text(file_path)
+        raw_text, pdf_meta = _extract_pdf_text_with_meta(file_path)
     elif ext in OPENXML_EXTS:
         raw_text = _extract_openxml_text(file_path)
     elif ext in PLAIN_TEXT_EXTS:
@@ -175,7 +252,21 @@ def extract_file_chunks(
 
     raw_text = raw_text.strip()
     if not raw_text:
+        if pdf_meta.get("pdf_status") == "scanned_image_no_text":
+            return [f"{header}\n[PDF: scanned_image_no_text — metadata indexed; OCR not installed]"], False
         return [], False
+
+    if detect_bijoy_ansi_garbled(raw_text):
+        snippet = " ".join(raw_text.split())[:220]
+        flagged = (
+            f"{header}\n"
+            f"[ENCODING: suspected_bijoy_ansi — non-Unicode Bengali font detected; skipped cloud embedding]\n"
+            f"{snippet}"
+        )
+        return [flagged], False
+
+    if pdf_meta.get("ocr") == "applied":
+        header = f"{header} [OCR]"
 
     chunks = chunk_text_words(raw_text, header_prefix=header, target_words=520, overlap_words=60)
     return chunks, bool(chunks)

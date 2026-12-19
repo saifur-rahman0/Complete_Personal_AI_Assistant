@@ -1,5 +1,6 @@
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from contracts.memory.models import (
     MemoryCategory,
     MemoryConsolidateRequest,
@@ -18,6 +19,44 @@ from contracts.memory.models import (
 from automation_service.domain.memory_store import contextual_memory_store
 
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
+
+
+class SessionCloseRequest(BaseModel):
+    turns: List[Dict[str, Any]] = Field(default_factory=list, description="Recent conversation turns {role, text}")
+    summary_override: Optional[str] = Field(default=None, description="Optional pre-generated summary string")
+    session_label: Optional[str] = Field(default=None, description="Optional session identifier")
+
+
+class CoreBlockResponse(BaseModel):
+    block: str
+    char_count: int
+    max_chars: int
+
+
+@router.get(
+    "/core-block",
+    response_model=CoreBlockResponse,
+    summary="Get strictly budgeted Core Memory block for system-prompt injection",
+)
+def get_core_memory_block(max_chars: int = Query(default=1200, ge=100, le=6000)) -> CoreBlockResponse:
+    block = contextual_memory_store.get_core_memory_block(max_chars=max_chars)
+    return CoreBlockResponse(block=block, char_count=len(block), max_chars=max_chars)
+
+
+@router.post(
+    "/session-close",
+    summary="Persist a concise episodic summary on graceful shutdown for next-launch recall",
+)
+def close_session_memory(req: SessionCloseRequest) -> Dict[str, Any]:
+    saved = contextual_memory_store.close_session(
+        turns=req.turns,
+        summary_override=req.summary_override,
+        session_label=req.session_label,
+    )
+    return {
+        "saved": saved is not None,
+        "entry": saved.model_dump(mode="json") if saved else None,
+    }
 
 
 @router.post(

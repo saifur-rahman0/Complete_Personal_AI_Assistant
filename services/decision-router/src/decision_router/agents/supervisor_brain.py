@@ -15,6 +15,7 @@ from core_security.taint import (
     filter_tools_for_taint,
     wrap_untrusted_content,
 )
+from decision_router.agents.monitor_operative import monitor_operative
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.classifiers.llm_extractor import format_local_datetime_context, llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
@@ -406,6 +407,7 @@ class SystemAccessHub:
             "reminders_count": rem.get("total", len(rem.get("items", [])) if isinstance(rem.get("items"), list) else 0),
             "tasks_and_approvals": tq,
             "latest_activity": activity,
+            "monitor_operative": monitor_operative.get_status().model_dump(mode="json"),
             "paired_devices": devices if isinstance(devices, list) else (devices.get("items", []) if isinstance(devices, dict) else []),
         }
 

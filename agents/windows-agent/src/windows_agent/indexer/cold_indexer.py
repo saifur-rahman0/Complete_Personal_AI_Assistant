@@ -39,6 +39,19 @@ _SKIP_DIR_NAMES = {
     "windows", "program files", "program files (x86)", "programdata",
 }
 
+_LOW_PRIORITY_MEDIA_DIR_NAMES = {
+    "photos", "pictures", "dcim", "camera roll", "screenshots", "wallpapers",
+    "videos", "movies", "music", "anime", "series", "gallery", "thumbnails",
+    "captures", "saved pictures",
+}
+
+
+def _is_low_priority_media_dir(name: str) -> bool:
+    low = (name or "").strip().lower()
+    return low in _LOW_PRIORITY_MEDIA_DIR_NAMES or any(
+        tok in low for tok in ("photo", "picture", "dcim", "wallpaper", "screenshot", "camera")
+    )
+
 
 class QuotaSafeCloudEmbedder:
     """
@@ -53,9 +66,36 @@ class QuotaSafeCloudEmbedder:
         self._cooldown_until: float = 0.0
         self._day_key: str = ""
         self._daily_calls: int = 0
+        self.last_status: Dict[str, Any] = {
+            "state": "idle",
+            "reason": "not_run_yet",
+            "model": None,
+            "http_status": None,
+            "embedded_total": 0,
+            "last_error": None,
+        }
+
+    def get_status(self) -> Dict[str, Any]:
+        with self._lock:
+            now = time.monotonic()
+            rem = max(0.0, self._cooldown_until - now)
+            return {
+                **self.last_status,
+                "cooldown_remaining_s": round(rem, 1),
+                "daily_calls": self._daily_calls,
+                "daily_cap": max(1, int(settings.EMBED_MAX_RPD)),
+                "api_key_configured": bool(settings.GEMINI_API_KEY),
+                "online_enabled": bool(settings.ONLINE_FILE_EMBEDDING),
+            }
 
     def can_embed_now(self) -> bool:
-        if not settings.ONLINE_FILE_EMBEDDING or not settings.GEMINI_API_KEY:
+        if not settings.ONLINE_FILE_EMBEDDING:
+            with self._lock:
+                self.last_status.update({"state": "disabled", "reason": "online_embedding_disabled"})
+            return False
+        if not settings.GEMINI_API_KEY:
+            with self._lock:
+                self.last_status.update({"state": "disabled", "reason": "gemini_api_key_missing"})
             return False
         now = time.monotonic()
         with self._lock:
@@ -65,7 +105,10 @@ class QuotaSafeCloudEmbedder:
             if self._day_key != today:
                 self._day_key = today
                 self._daily_calls = 0
-            return self._daily_calls < max(1, int(settings.EMBED_MAX_RPD))
+            if self._daily_calls >= max(1, int(settings.EMBED_MAX_RPD)):
+                self.last_status.update({"state": "paused", "reason": "daily_rpd_cap_reached"})
+                return False
+            return True
 
     def embed_batch(self, items: List[FilePendingChunkItem]) -> List[FileChunkEmbeddingPatch]:
         if not items or not self.can_embed_now():
@@ -105,12 +148,40 @@ class QuotaSafeCloudEmbedder:
                 with httpx.Client(timeout=15.0, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (429, 503, 500):
+                        backoff_s = 180.0 if resp.status_code == 429 else 45.0
                         with self._lock:
-                            self._cooldown_until = time.monotonic() + (180.0 if resp.status_code == 429 else 45.0)
-                        logger.info("Gemini batchEmbedContents %s -> backing off safely.", resp.status_code)
+                            self._cooldown_until = time.monotonic() + backoff_s
+                            self.last_status.update({
+                                "state": "backoff",
+                                "reason": f"http_{resp.status_code}",
+                                "model": model_name,
+                                "http_status": resp.status_code,
+                                "last_error": resp.text[:220],
+                            })
+                        logger.warning(
+                            "Gemini batchEmbedContents HTTP %s on '%s' -> backing off %.0fs (%s)",
+                            resp.status_code, model_name, backoff_s, resp.text[:160],
+                        )
                         return []
                     if resp.status_code == 404:
+                        logger.info("Embedding model '%s' returned 404; trying next candidate.", model_name)
                         continue
+                    if resp.status_code in (400, 401, 403):
+                        backoff_s = 300.0
+                        with self._lock:
+                            self._cooldown_until = time.monotonic() + backoff_s
+                            self.last_status.update({
+                                "state": "error",
+                                "reason": f"http_{resp.status_code}",
+                                "model": model_name,
+                                "http_status": resp.status_code,
+                                "last_error": resp.text[:220],
+                            })
+                        logger.warning(
+                            "Gemini batchEmbedContents rejected HTTP %s on '%s': %s",
+                            resp.status_code, model_name, resp.text[:220],
+                        )
+                        return []
                     resp.raise_for_status()
                     embeddings = resp.json().get("embeddings") or []
                     patches: List[FileChunkEmbeddingPatch] = []
@@ -124,12 +195,38 @@ class QuotaSafeCloudEmbedder:
                                     embedding_provider="gemini",
                                 )
                             )
+                    with self._lock:
+                        self.last_status.update({
+                            "state": "ok",
+                            "reason": "embedded",
+                            "model": model_name,
+                            "http_status": 200,
+                            "embedded_total": int(self.last_status.get("embedded_total", 0)) + len(patches),
+                            "last_error": None,
+                        })
+                    logger.info(
+                        "Gemini batchEmbedContents '%s' embedded %d/%d chunk(s) (768d).",
+                        model_name, len(patches), len(items),
+                    )
                     return patches
             except Exception as e:
-                logger.debug("batchEmbedContents failed on %s: %s", model_name, e)
+                logger.warning("batchEmbedContents failed on '%s': %s", model_name, e)
                 with self._lock:
                     self._cooldown_until = time.monotonic() + 30.0
+                    self.last_status.update({
+                        "state": "error",
+                        "reason": "exception",
+                        "model": model_name,
+                        "http_status": None,
+                        "last_error": str(e)[:220],
+                    })
                 return []
+        with self._lock:
+            self.last_status.update({
+                "state": "error",
+                "reason": "no_embedding_model_available",
+                "last_error": f"Tried models: {', '.join(models)}",
+            })
         return []
 
 
@@ -142,8 +239,12 @@ class ColdFileIndexer:
     def __init__(self) -> None:
         self.running = False
         self._thread: Optional[threading.Thread] = None
+        self._embed_thread: Optional[threading.Thread] = None
         self._cloud_embedder = QuotaSafeCloudEmbedder()
         self._last_report_mono: float = 0.0
+
+    def get_embedder_status(self) -> Dict[str, Any]:
+        return self._cloud_embedder.get_status()
 
     def _report_worker_activity(
         self,
@@ -219,6 +320,11 @@ class ColdFileIndexer:
     def get_scan_roots(self, cfg: Dict[str, Any]) -> Tuple[List[Path], List[Path]]:
         roots: List[Path] = []
         seen: set[str] = set()
+        drive_counts = {
+            str(k).rstrip("\\/:").upper(): int(v)
+            for k, v in (cfg.get("drives") or {}).items()
+            if isinstance(v, (int, float))
+        }
 
         def _add(p: Path) -> None:
             try:
@@ -230,10 +336,16 @@ class ColdFileIndexer:
             except OSError:
                 pass
 
+        # 1. Explicit include_paths first (user-configured drives/folders like E:\)
+        for raw_inc in cfg.get("include_paths", []):
+            _add(Path(raw_inc))
+
+        # 2. User document/code dirs ahead of photo/video/music folders
         user_home = Path.home()
-        for sub in ("Downloads", "Documents", "Desktop", "Videos", "Pictures", "Music"):
+        for sub in ("Documents", "Desktop", "Downloads", "Videos", "Pictures", "Music"):
             _add(user_home / sub)
 
+        # 3. Remaining non-system local drives
         if sys.platform == "win32":
             sys_drive = os.environ.get("SystemDrive", "C:").rstrip("\\/").upper()
             for letter in string.ascii_uppercase:
@@ -241,8 +353,15 @@ class ColdFileIndexer:
                     continue
                 _add(Path(f"{letter}:\\"))
 
-        for raw_inc in cfg.get("include_paths", []):
-            _add(Path(raw_inc))
+        # Sort so under-indexed drives (e.g. E:\ with 0 files) and non-media dirs run first
+        def _root_priority(p: Path) -> Tuple[int, int, str]:
+            name_low = p.name.lower()
+            is_media = 1 if _is_low_priority_media_dir(name_low) else 0
+            drive = (p.drive or "").rstrip("\\/:").upper()
+            count_bucket = 0 if drive_counts.get(drive, 0) == 0 else (1 if drive_counts.get(drive, 0) < 500 else 2)
+            return (is_media, count_bucket, str(p).lower())
+
+        roots.sort(key=_root_priority)
 
         excludes: List[Path] = []
         for raw_exc in cfg.get("exclude_paths", []):
@@ -395,6 +514,105 @@ class ColdFileIndexer:
                 break
         return committed
 
+    def _iter_root_files_prioritized(
+        self,
+        roots: List[Path],
+        excludes: List[Path],
+        *,
+        max_files_per_pass: int,
+    ) -> List[Tuple[Path, os.stat_result]]:
+        """
+        Two-phase prioritized walk:
+          - Phase A: Under-indexed drives & non-media dirs, prioritizing extractable docs/code first.
+          - Phase B: Large photo/media directories only after Phase A finishes if budget remains.
+        Ensures huge folders like D:\\Photos never starve E:\\ or documents.
+        """
+        phase_a_docs: List[Tuple[Path, os.stat_result]] = []
+        phase_a_other: List[Tuple[Path, os.stat_result]] = []
+        deferred_dirs: List[Path] = []
+
+        per_root_doc_cap = max(200, max_files_per_pass // max(1, len(roots)))
+        seen_paths: set[str] = set()
+
+        def _walk_dir(start: Path, *, allow_media_dirs: bool, doc_budget: int, total_budget: int) -> None:
+            taken_here = 0
+            for dirpath, dirnames, filenames in os.walk(str(start)):
+                if not self.running or (len(phase_a_docs) + len(phase_a_other)) >= total_budget:
+                    break
+                cur_dir = Path(dirpath)
+                if self._is_excluded(cur_dir, excludes):
+                    dirnames[:] = []
+                    continue
+
+                filtered: List[str] = []
+                for d in dirnames:
+                    dl = d.lower()
+                    if dl in _SKIP_DIR_NAMES or d.startswith("$") or d.startswith("."):
+                        continue
+                    sub = cur_dir / d
+                    if self._is_excluded(sub, excludes):
+                        continue
+                    if not allow_media_dirs and _is_low_priority_media_dir(dl):
+                        deferred_dirs.append(sub)
+                        continue
+                    filtered.append(d)
+                # Walk non-media subdirectories first, alphabetically for determinism
+                filtered.sort(key=lambda dn: (1 if _is_low_priority_media_dir(dn) else 0, dn.lower()))
+                dirnames[:] = filtered
+
+                # Put extractable documents/code ahead of media files in the same folder
+                ordered_files = sorted(
+                    filenames,
+                    key=lambda fn: (0 if Path(fn).suffix.lower() in CONTENT_EXTRACTABLE_EXTS else 1, fn.lower()),
+                )
+                for fn in ordered_files:
+                    if not self.running or (len(phase_a_docs) + len(phase_a_other)) >= total_budget:
+                        break
+                    if not allow_media_dirs and taken_here >= doc_budget:
+                        break
+                    fpath = (cur_dir / fn).resolve()
+                    key = str(fpath).lower()
+                    if key in seen_paths:
+                        continue
+                    try:
+                        st = fpath.stat()
+                    except OSError:
+                        continue
+                    seen_paths.add(key)
+                    taken_here += 1
+                    if fpath.suffix.lower() in CONTENT_EXTRACTABLE_EXTS:
+                        phase_a_docs.append((fpath, st))
+                    else:
+                        phase_a_other.append((fpath, st))
+
+        # Phase A: Every root gets a guaranteed slice before media folders take over
+        for root in roots:
+            if not self.running:
+                break
+            is_root_media = _is_low_priority_media_dir(root.name)
+            if is_root_media:
+                deferred_dirs.append(root)
+                continue
+            _walk_dir(
+                root,
+                allow_media_dirs=False,
+                doc_budget=per_root_doc_cap,
+                total_budget=max_files_per_pass,
+            )
+
+        # Phase B: Fill any remaining budget from deferred photo/media directories
+        for mdir in deferred_dirs:
+            if not self.running or (len(phase_a_docs) + len(phase_a_other)) >= max_files_per_pass:
+                break
+            _walk_dir(
+                mdir,
+                allow_media_dirs=True,
+                doc_budget=max_files_per_pass,
+                total_budget=max_files_per_pass,
+            )
+
+        return (phase_a_docs + phase_a_other)[:max_files_per_pass]
+
     def run_single_pass(self, *, max_files_per_pass: int = 1200) -> int:
         cfg = self._fetch_remote_config()
         if cfg.get("paused"):
@@ -405,6 +623,12 @@ class ColdFileIndexer:
                     client.post("/api/v1/files/index/ack-rescan")
             except Exception:
                 pass
+
+        # Drain pending 768d cloud embeddings FIRST so large photo walks never starve them
+        committed_early = self.process_pending_cloud_embeddings(
+            online_enabled=bool(cfg.get("online_embedding_enabled", True)),
+            max_batches=3,
+        )
 
         roots, excludes = self.get_scan_roots(cfg)
         indexed_total = 0
@@ -436,69 +660,69 @@ class ColdFileIndexer:
 
         self._report_worker_activity(
             "working",
-            task_title="Scanning local drives...",
-            summary=f"Cold Indexer checking {len(roots)} root(s)",
+            task_title="Scanning prioritized drives...",
+            summary=f"Cold Indexer checking {len(roots)} root(s) (docs & new drives first)",
             force=True,
         )
-        for root in roots:
-            if not self.running:
+        candidates = self._iter_root_files_prioritized(
+            roots,
+            excludes,
+            max_files_per_pass=max_files_per_pass,
+        )
+        for fpath, st in candidates:
+            if not self.running or indexed_total >= max_files_per_pass:
                 break
-            self._report_worker_activity(
-                "working",
-                task_title=f"Scanning {root}",
-                summary=f"Indexed {indexed_total} new/changed file(s) so far",
-            )
-            for dirpath, dirnames, filenames in os.walk(str(root)):
-                if not self.running or indexed_total >= max_files_per_pass:
-                    break
-                cur_dir = Path(dirpath)
-                if self._is_excluded(cur_dir, excludes):
-                    dirnames[:] = []
-                    continue
-                dirnames[:] = [
-                    d for d in dirnames
-                    if d.lower() not in _SKIP_DIR_NAMES
-                    and not d.startswith("$")
-                    and not d.startswith(".")
-                    and not self._is_excluded(cur_dir / d, excludes)
-                ]
-                for fn in filenames:
-                    if not self.running or indexed_total >= max_files_per_pass:
-                        break
-                    fpath = (cur_dir / fn).resolve()
-                    try:
-                        st = fpath.stat()
-                    except OSError:
-                        continue
-                    pending_check.append((fpath, st))
-                    if len(pending_check) >= 120:
-                        while self.running and self._is_resource_constrained():
-                            time.sleep(3.0)
-                        _flush_check()
-                        time.sleep(0.02)
+            pending_check.append((fpath, st))
+            if len(pending_check) >= 120:
+                while self.running and self._is_resource_constrained():
+                    time.sleep(3.0)
+                _flush_check()
+                time.sleep(0.02)
 
         _flush_check()
         if upsert_buf:
             self._upload_batch(upsert_buf)
 
-        # Stage 2: Drain up to 3 rate-limited Gemini batchEmbedContents calls per pass
-        if bool(cfg.get("online_embedding_enabled", True)):
-            self._report_worker_activity(
-                "working",
-                task_title="Embedding pending chunks...",
-                summary="Quota-safe Gemini 768d vector enrichment",
-                force=True,
-            )
-        committed = self.process_pending_cloud_embeddings(
+        # Follow-up drain for newly extracted document chunks
+        committed_late = self.process_pending_cloud_embeddings(
             online_enabled=bool(cfg.get("online_embedding_enabled", True)),
-            max_batches=3,
+            max_batches=2,
         )
+        committed_total = committed_early + committed_late
+        emb_status = self._cloud_embedder.get_status()
+        status_note = f" • embed={emb_status.get('state')}"
+        if emb_status.get("reason") not in (None, "embedded", "not_run_yet"):
+            status_note += f"({emb_status.get('reason')})"
         self._report_worker_activity(
             "idle",
-            summary=f"Cold Indexer idle • +{indexed_total} files, +{committed} vectors",
+            summary=f"Cold Indexer idle • +{indexed_total} files, +{committed_total} vectors{status_note}",
             force=True,
         )
         return indexed_total
+
+    def _embed_drain_loop(self) -> None:
+        """
+        Dedicated lightweight I/O loop draining `pending_cloud` 768d embeddings
+        independently of disk walks (so large photo folders or moderate CPU never stall it).
+        """
+        self._lower_thread_priority()
+        time.sleep(8.0)
+        while self.running:
+            try:
+                cfg = self._fetch_remote_config()
+                if not cfg.get("paused") and bool(cfg.get("online_embedding_enabled", True)):
+                    committed = self.process_pending_cloud_embeddings(
+                        online_enabled=True,
+                        max_batches=2,
+                    )
+                    if committed > 0:
+                        logger.info("Independent embedding drain committed %d 768d vector(s).", committed)
+            except Exception as e:
+                logger.debug("Embedding drain tick skipped: %s", e)
+            for _ in range(5):
+                if not self.running:
+                    break
+                time.sleep(5.0)
 
     def _loop(self) -> None:
         self._lower_thread_priority()
@@ -526,7 +750,11 @@ class ColdFileIndexer:
         self.running = True
         self._thread = threading.Thread(target=self._loop, daemon=True, name="cold-file-indexer")
         self._thread.start()
-        logger.info("Background Cold File Indexer started (quota-safe online embeddings).")
+        self._embed_thread = threading.Thread(
+            target=self._embed_drain_loop, daemon=True, name="cold-file-embedder"
+        )
+        self._embed_thread.start()
+        logger.info("Background Cold File Indexer + independent 768d embedder started.")
 
     def stop(self) -> None:
         self.running = False

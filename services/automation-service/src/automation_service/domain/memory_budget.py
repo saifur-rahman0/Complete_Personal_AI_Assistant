@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import re
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from contracts.memory.models import MemoryCategory, MemoryEntryResponse, MemoryTier
+
+_TRIVIAL_EXACT = {
+    "hi", "hello", "hey", "yo", "ok", "okay", "k", "kk", "thanks", "thank you",
+    "thx", "cool", "nice", "good", "great", "awesome", "yes", "yeah", "yep",
+    "no", "nope", "bye", "goodbye", "good night", "good morning", "hmm", "uh",
+    "আচ্ছা", "হুম", "হ্যাঁ", "না", "ধন্যবাদ", "হ্যালো", "হাই", "ওকে", "ঠিক আছে",
+}
+
+_TRANSIENT_PREFIXES = (
+    "action failed:",
+    "http ",
+    "traceback",
+    "error:",
+    "timeout",
+    "recent task (",
+    "completed tool",
+    "cpu usage",
+    "ram usage",
+    "battery is",
+    "current time is",
+    "it is currently",
+)
+
+_QUESTION_STARTERS = (
+    "what ", "when ", "where ", "who ", "why ", "how ", "can you ", "could you ",
+    "would you ", "do you ", "is there ", "are there ", "did you ", "will you ",
+    "কি ", "কী ", "কেন ", "কোথায় ", "কখন ", "কিভাবে ",
+)
+
+_EXPLICIT_SOURCES = {"manual", "user", "explicit", "consolidated", "session_summary"}
+
+
+def is_durable_fact(
+    content: str,
+    *,
+    category: MemoryCategory = MemoryCategory.FACT,
+    source: str = "auto_learned",
+    tags: Optional[Iterable[str]] = None,
+) -> Tuple[bool, str]:
+    """
+    Strict fact gate preventing conversational noise, greetings, questions,
+    and transient tool outputs from polluting Long-Term Memory.
+    Manual/explicit user-saved memories always pass (unless empty).
+    """
+    cleaned = " ".join((content or "").split()).strip()
+    if not cleaned:
+        return False, "empty"
+
+    src = (source or "").strip().lower()
+    if src in _EXPLICIT_SOURCES or category == MemoryCategory.SUMMARY:
+        return True, "explicit_source"
+
+    low = cleaned.lower().strip(" .!?,।")
+    if low in _TRIVIAL_EXACT:
+        return False, "trivial_greeting_or_ack"
+
+    if len(cleaned) < 12 or len(cleaned.split()) < 3:
+        return False, "too_short"
+
+    if cleaned.endswith("?") or cleaned.endswith("？"):
+        return False, "question_not_fact"
+    if any(low.startswith(p) for p in _QUESTION_STARTERS) and "?" in cleaned:
+        return False, "question_not_fact"
+
+    if any(low.startswith(p) for p in _TRANSIENT_PREFIXES):
+        return False, "transient_tool_output"
+
+    if re.search(r"\b(?:127\.0\.0\.1:\d+|localhost:\d+|status_code=\d{3}|http/1\.\d)\b", low):
+        return False, "transient_system_log"
+
+    tag_set = {t.lower() for t in (tags or [])}
+    if "ephemeral" in tag_set or "transient" in tag_set:
+        return False, "ephemeral_tag"
+
+    # Generic timestamp-only or CPU-percentage telemetry strings are transient
+    if re.fullmatch(r"[\d:%\s\.\-/a-z]*(?:cpu|ram|battery)[\d:%\s\.\-/a-z]*", low):
+        return False, "transient_telemetry"
+
+    return True, "durable"
+
+
+def _core_priority_key(entry: MemoryEntryResponse) -> Tuple[int, float, int, float]:
+    tag_set = {t.lower() for t in (entry.tags or [])}
+    is_core = 1 if (
+        "core" in tag_set
+        or "pinned" in tag_set
+        or entry.category in (MemoryCategory.PREFERENCE, MemoryCategory.PROCEDURAL)
+    ) else 0
+    ts = entry.updated_at.timestamp() if entry.updated_at else 0.0
+    return (is_core, float(entry.importance), int(entry.recall_count), ts)
+
+
+def build_core_memory_block(
+    memories: Sequence[MemoryEntryResponse],
+    *,
+    max_chars: int = 1200,
+) -> str:
+    """
+    Packs the highest-value Core / Long-Term facts, preferences, and procedures
+    into a strictly budgeted system-prompt block (`max_chars`, default 1200).
+    """
+    if max_chars <= 0 or not memories:
+        return ""
+
+    eligible = [
+        m for m in memories
+        if not m.archived and m.tier in (MemoryTier.LONG_TERM, MemoryTier.WORKING)
+    ]
+    if not eligible:
+        return ""
+
+    ranked = sorted(eligible, key=_core_priority_key, reverse=True)
+    header = "[Core Memory — Budgeted Profile & Preferences]"
+    lines: List[str] = [header]
+    used = len(header)
+
+    for entry in ranked:
+        snippet = " ".join((entry.content or "").split())
+        if len(snippet) > 190:
+            snippet = snippet[:187].rstrip() + "..."
+        line = f"- [{entry.category.value}] {snippet}"
+        extra = len(line) + 1  # newline
+        if used + extra > max_chars:
+            if len(lines) == 1:
+                allow = max(20, max_chars - used - 4)
+                lines.append(line[:allow].rstrip() + "...")
+            break
+        lines.append(line)
+        used += extra
+
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def summarize_session_turns(
+    turns: Sequence[Dict[str, Any]],
+    *,
+    max_bullets: int = 3,
+    session_label: Optional[str] = None,
+) -> str:
+    """
+    Deterministic, zero-LLM-dependency episodic session summary generator
+    used on graceful shutdown (`POST /api/v1/memory/session-close`) so the
+    next launch can immediately recall "last time we worked on...".
+    """
+    meaningful_user: List[str] = []
+    meaningful_actions: List[str] = []
+
+    for turn in turns:
+        role = str(turn.get("role") or "").strip().lower()
+        text = " ".join(str(turn.get("text") or turn.get("content") or "").split()).strip()
+        if not text:
+            continue
+        low = text.lower().strip(" .!?,।")
+        if low in _TRIVIAL_EXACT or len(text) < 6:
+            continue
+        if role == "user":
+            meaningful_user.append(text[:140])
+        elif role in ("assistant", "system", "tool"):
+            if any(k in low for k in ("created", "updated", "fixed", "reminder", "indexed", "moved", "copied", "summary")):
+                meaningful_actions.append(text[:140])
+
+    if not meaningful_user and not meaningful_actions:
+        return ""
+
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    label = f" ({session_label})" if session_label else ""
+    bullets: List[str] = []
+
+    # Deduplicate keeping most recent distinct items
+    seen: set[str] = set()
+    for item in reversed(meaningful_user):
+        sig = item.lower()[:48]
+        if sig not in seen:
+            seen.add(sig)
+            bullets.append(item)
+        if len(bullets) >= max_bullets:
+            break
+    bullets.reverse()
+
+    parts = [f"Last session{label} [{stamp}]:"]
+    if bullets:
+        parts.append("Topics: " + " | ".join(bullets))
+    if meaningful_actions:
+        parts.append("Outcomes: " + " | ".join(meaningful_actions[-2:]))
+    return " ".join(parts)[:600]

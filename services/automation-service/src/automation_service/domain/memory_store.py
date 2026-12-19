@@ -20,6 +20,11 @@ from contracts.memory.models import (
     MemoryTier,
 )
 from automation_service.config import settings
+from automation_service.domain.memory_budget import (
+    build_core_memory_block,
+    is_durable_fact,
+    summarize_session_turns,
+)
 from automation_service.repository.in_memory import memory_repo
 from automation_service.repository.memory_scoring import (
     cosine_similarity,
@@ -56,6 +61,22 @@ class ContextualMemoryStore:
         repo = self._get_repo()
         now = datetime.now(timezone.utc)
         target_tier = infer_tier(req.category, req.tier)
+
+        # 0. Strict fact gate for auto-learned Long-Term Memory entries
+        if target_tier == MemoryTier.LONG_TERM and (req.source or "").lower() not in {"manual", "user", "explicit", "consolidated", "session_summary"}:
+            durable, gate_reason = is_durable_fact(
+                req.content,
+                category=req.category,
+                source=req.source,
+                tags=req.tags,
+            )
+            if not durable:
+                repo.log_event(
+                    "fact_gate_rejected_ltm",
+                    f"Demoted/skipped non-durable LTM candidate ({gate_reason}): {req.content[:65]}",
+                )
+                target_tier = MemoryTier.SHORT_TERM
+
         vector = self._get_embedding(req.content)
 
         # 1. Check slot supersession (e.g., user changed an explicit preference/fact slot)
@@ -285,6 +306,15 @@ class ContextualMemoryStore:
             long_term=long_term,
             archival=archival,
         )
+        # Ensure budgeted Core Memory facts/preferences are present when recall is sparse
+        if len(formatted_context) < 1000:
+            core_candidates = repo.list(tier=MemoryTier.LONG_TERM, include_archived=False)
+            core_block = build_core_memory_block(
+                core_candidates,
+                max_chars=max(240, 1200 - len(formatted_context)),
+            )
+            if core_block and not formatted_context:
+                formatted_context = core_block
         return MemoryRecallResponse(
             working=working,
             short_term=short_term,
@@ -292,6 +322,38 @@ class ContextualMemoryStore:
             archival=archival,
             formatted_context=formatted_context,
             reasoning_trace=trace,
+        )
+
+    def get_core_memory_block(self, *, max_chars: int = 1200) -> str:
+        repo = self._get_repo()
+        candidates = repo.list(include_archived=False)
+        return build_core_memory_block(candidates, max_chars=max_chars)
+
+    def close_session(
+        self,
+        *,
+        turns: List[dict],
+        summary_override: Optional[str] = None,
+        session_label: Optional[str] = None,
+    ) -> Optional[MemoryEntryResponse]:
+        text = (summary_override or "").strip() or summarize_session_turns(
+            turns,
+            max_bullets=3,
+            session_label=session_label,
+        )
+        if not text:
+            return None
+        return self.store_memory(
+            MemoryEntryCreate(
+                content=text,
+                category=MemoryCategory.SUMMARY,
+                tier=MemoryTier.SHORT_TERM,
+                importance=0.76,
+                confidence=0.9,
+                source="session_summary",
+                tags=["session_summary", "last_session"],
+                metadata={"session_label": session_label or "default"},
+            )
         )
 
     def consolidate(self, req: MemoryConsolidateRequest) -> MemoryConsolidateResponse:
