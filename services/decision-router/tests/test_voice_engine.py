@@ -104,6 +104,75 @@ def test_live_relay_setup_payload_and_voice_mapping():
     assert "dispatch_assistant_action" in str(setup["tools"])
 
 
+def test_self_echo_guard_gating_barge_in_and_transcript_suppression():
+    import struct
+    from decision_router.voice.echo_guard import SelfEchoGuard, compute_pcm16_rms
+
+    quiet_pcm = struct.pack("<64h", *([200] * 64))     # RMS ~ 0.006
+    loud_pcm = struct.pack("<64h", *([12000] * 64))    # RMS ~ 0.366
+    assert compute_pcm16_rms(quiet_pcm) < 0.02
+    assert compute_pcm16_rms(loud_pcm) > 0.25
+
+    guard = SelfEchoGuard(
+        tail_guard_ms=450,
+        barge_in_threshold=0.14,
+        barge_in_confirm_frames=3,
+        transcript_window_ms=2500,
+    )
+
+    # 1. Idle -> frames pass immediately
+    assert guard.should_drop_mic_frame(quiet_pcm, now_ms=1000.0) == (False, False)
+
+    # 2. While AI speaks -> quiet bleed dropped; 1-2 loud pops dropped; 3rd loud triggers barge-in
+    guard.mark_ai_speaking()
+    guard.mark_ai_transcript("I have checked your Downloads folder and found three PDF files.")
+    assert guard.should_drop_mic_frame(quiet_pcm, now_ms=1100.0) == (True, False)
+    assert guard.should_drop_mic_frame(loud_pcm, now_ms=1120.0) == (True, False)
+    assert guard.should_drop_mic_frame(loud_pcm, now_ms=1140.0) == (True, False)
+    assert guard.should_drop_mic_frame(loud_pcm, now_ms=1160.0) == (False, True)
+    assert guard.barge_ins == 1
+    assert guard.ai_speaking is False
+
+    # 3. Tail guard suppresses room echo right after AI stops
+    guard.mark_ai_speaking()
+    guard.mark_ai_stopped(now_ms=2000.0)
+    assert guard.should_drop_mic_frame(quiet_pcm, now_ms=2200.0) == (True, False)
+    assert guard.should_drop_mic_frame(quiet_pcm, now_ms=2600.0) == (False, False)
+
+    # 4. Transcript echo guard blocks speaker bleed during tail window, allows genuine user reply
+    assert guard.is_echo_transcript("checked your downloads folder and found three pdf", now_ms=2400.0) is True
+    assert guard.is_echo_transcript("please open the second file now", now_ms=2400.0) is False
+    # After transcript_window_ms expires, even repeating AI text is allowed
+    assert guard.is_echo_transcript("checked your downloads folder and found three pdf", now_ms=5000.0) is False
+
+    snap = guard.snapshot()
+    assert snap["dropped_frames"] >= 4
+    assert snap["dropped_transcripts"] == 1
+
+
+def test_fallback_audio_pipeline_and_capabilities_endpoint(client):
+    from decision_router.voice.fallback_audio import FallbackAudioPipeline, pcm16k_to_wav_bytes
+
+    wav = pcm16k_to_wav_bytes(b"\x00\x00" * 160)
+    assert wav[:4] == b"RIFF"
+    assert wav[8:12] == b"WAVE"
+    assert len(wav) == 44 + 320
+
+    pipe = FallbackAudioPipeline()
+    caps = pipe.probe_capabilities()
+    assert "stt_ladder" in caps
+    assert "tts_ladder" in caps
+    assert "voice_live_ladder" in caps
+    assert isinstance(caps["voice_live_ladder"], list)
+
+    res = client.get("/api/v1/router/voice/capabilities")
+    assert res.status_code == 200
+    body = res.json()
+    assert "stt_ladder" in body
+    assert "tts_ladder" in body
+    assert "local:stt+ollama+tts" in body["voice_live_ladder"]
+
+
 def test_live_relay_ws_bidirectional_and_tool_call(client):
     import base64
     import json
@@ -197,7 +266,12 @@ def test_live_relay_ws_bidirectional_and_tool_call(client):
         with patch("decision_router.api.routes.voice.dispatch_prompt", return_value=mock_dispatch_res):
             with client.websocket_connect("/api/v1/router/voice/ws/live?voice_id=bd_mix_female") as ws:
                 ready = ws.receive_json()
-                assert ready == {"type": "ready", "model": "gemini-4-live", "voice_name": "Aoede"}
+                assert ready == {
+                    "type": "ready",
+                    "model": "gemini-4-live",
+                    "voice_name": "Aoede",
+                    "echo_guard": True,
+                }
 
                 ws.send_bytes(b"\x10\x20\x30\x40")
 

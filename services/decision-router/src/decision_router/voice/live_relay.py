@@ -18,7 +18,9 @@ from decision_router.agents.orchestrator import character_store
 from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
+from decision_router.voice.echo_guard import SelfEchoGuard
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
+from decision_router.voice.fallback_audio import fallback_audio_pipeline
 from decision_router.voice.pcm_dsp import adjust_pcm24k_pauses, apply_pcm24k_prosody
 
 logger = logging.getLogger("decision_router.voice.live_relay")
@@ -366,6 +368,7 @@ async def relay_live_voice_session(
     session_history: List[Dict[str, str]] = []
     dsp_pcm_buf = bytearray()
     needs_dsp = abs(speed - 1.0) >= 0.02 or pitch != 0 or not (0.55 <= expressiveness <= 0.80)
+    echo_guard = SelfEchoGuard()
 
     async with aiohttp.ClientSession() as session:
         try:
@@ -383,6 +386,12 @@ async def relay_live_voice_session(
             )
         except Exception as e:
             logger.warning("Gemini Live session start failed: %s", e)
+            await client_ws.send_json({
+                "type": "fallback",
+                "mode": "stt_llm_tts",
+                "detail": str(e),
+                "capabilities": fallback_audio_pipeline.probe_capabilities(),
+            })
             await client_ws.send_json({"type": "error", "detail": str(e)})
             await client_ws.close(code=1011)
             return
@@ -391,6 +400,7 @@ async def relay_live_voice_session(
             "type": "ready",
             "model": active_model,
             "voice_name": resolve_live_voice_name(voice_id),
+            "echo_guard": True,
         })
 
         async def _client_to_gemini() -> None:
@@ -400,6 +410,11 @@ async def relay_live_voice_session(
                     break
                 pcm_bytes = msg.get("bytes")
                 if pcm_bytes:
+                    drop, barged_in = echo_guard.should_drop_mic_frame(pcm_bytes)
+                    if barged_in:
+                        await client_ws.send_json({"type": "barge_in"})
+                    if drop:
+                        continue
                     b64_pcm = base64.b64encode(pcm_bytes).decode("ascii")
                     await gemini_ws.send_str(json.dumps({
                         "realtimeInput": {
@@ -451,11 +466,16 @@ async def relay_live_voice_session(
                 if sc:
                     in_tx = (sc.get("inputTranscription") or {}).get("text")
                     if in_tx:
-                        turn_user_buf.append(in_tx)
-                        await client_ws.send_json({"type": "input_transcript", "text": in_tx})
+                        if echo_guard.is_echo_transcript(in_tx):
+                            logger.debug("SelfEchoGuard suppressed echo transcript: %s", in_tx[:80])
+                        else:
+                            turn_user_buf.append(in_tx)
+                            await client_ws.send_json({"type": "input_transcript", "text": in_tx})
 
                     out_tx = (sc.get("outputTranscription") or {}).get("text")
                     if out_tx:
+                        echo_guard.mark_ai_speaking()
+                        echo_guard.mark_ai_transcript(out_tx)
                         turn_assistant_buf.append(out_tx)
                         await client_ws.send_json({"type": "output_transcript", "text": out_tx})
 
@@ -464,6 +484,7 @@ async def relay_live_voice_session(
                         if inline and inline.get("data"):
                             pcm_out = base64.b64decode(inline["data"])
                             if pcm_out:
+                                echo_guard.mark_ai_speaking()
                                 if needs_dsp:
                                     dsp_pcm_buf.extend(pcm_out)
                                     if len(dsp_pcm_buf) >= 14400:
@@ -480,9 +501,11 @@ async def relay_live_voice_session(
                                     await client_ws.send_bytes(pcm_out)
 
                     if sc.get("interrupted"):
+                        echo_guard.mark_ai_stopped()
                         dsp_pcm_buf.clear()
                         await client_ws.send_json({"type": "interrupted"})
                     if sc.get("turnComplete"):
+                        echo_guard.mark_ai_stopped()
                         if needs_dsp and dsp_pcm_buf:
                             mod = apply_pcm24k_prosody(
                                 bytes(dsp_pcm_buf),
@@ -509,7 +532,7 @@ async def relay_live_voice_session(
                                 assistant_reply=a_txt,
                                 source="voice_live",
                             )
-                        await client_ws.send_json({"type": "turn_complete"})
+                        await client_ws.send_json({"type": "turn_complete", "echo_guard": echo_guard.snapshot()})
 
                 # 2. Workstation + cognitive memory tool calls from Gemini Live
                 tool_call = data.get("toolCall")

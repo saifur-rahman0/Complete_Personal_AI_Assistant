@@ -143,6 +143,55 @@ class VoiceController extends ChangeNotifier {
   double _liveNoiseFloor = 0.0025;
   int _liveHoldSpeakTicks = 0;
   DateTime? _aiPlaybackEndAt;
+  final Queue<String> _recentAiPhrases = Queue<String>();
+
+  /// Normalizes a phrase for self-echo comparison (lowercase, strips punctuation).
+  static String normalizeEchoPhrase(String text) {
+    return text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\w\u0980-\u09FF\s]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  void _rememberAiPhrase(String text) {
+    final norm = normalizeEchoPhrase(text);
+    if (norm.length < 6) return;
+    _recentAiPhrases.add(norm);
+    while (_recentAiPhrases.length > 8) {
+      _recentAiPhrases.removeFirst();
+    }
+  }
+
+  /// Returns true if `userText` strongly matches recent AI output during speech or the 2.5s tail window.
+  @visibleForTesting
+  bool isLikelySelfEcho(String userText, {bool forceCheck = false}) {
+    final inWindow = _state == VoiceSessionState.speaking ||
+        _pcmPlayer.hasPendingAudio ||
+        (_aiPlaybackEndAt != null &&
+            DateTime.now().difference(_aiPlaybackEndAt!).inMilliseconds < 2500);
+    if (!forceCheck && !inWindow) return false;
+    final norm = normalizeEchoPhrase(userText);
+    if (norm.length < 4) return false;
+    for (final phrase in _recentAiPhrases) {
+      if (norm.length >= 8 && (phrase.contains(norm) || norm.contains(phrase))) {
+        return true;
+      }
+      final wordsA = norm.split(' ').toSet();
+      final wordsB = phrase.split(' ').toSet();
+      if (wordsA.isNotEmpty && wordsB.isNotEmpty) {
+        final overlap = wordsA.intersection(wordsB).length;
+        final union = wordsA.union(wordsB).length;
+        if (union > 0 && (overlap / union) >= 0.72) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  @visibleForTesting
+  void recordAiPhraseForEchoTest(String text) => _rememberAiPhrase(text);
 
   Future<void> Function(String transcript)? onTranscriptReady;
   void Function(String transcript)? onStreamTranscript;
@@ -405,6 +454,10 @@ class VoiceController extends ChangeNotifier {
                 if (!readyCompleter.isCompleted) readyCompleter.complete(true);
                 _state = VoiceSessionState.listening;
                 _statusMessage = 'Live (${data['model'] ?? 'gemini-4-live'}) • Speak naturally';
+                notifyListeners();
+              } else if (type == 'fallback') {
+                if (!readyCompleter.isCompleted) readyCompleter.complete(false);
+                _statusMessage = 'Live unavailable — switching to STT/TTS fallback...';
                 notifyListeners();
               } else if (type == 'error') {
                 if (!readyCompleter.isCompleted) readyCompleter.complete(false);
@@ -733,6 +786,7 @@ class VoiceController extends ChangeNotifier {
     if (replyText.isNotEmpty) {
       _liveAssistantBuf.clear();
       _lastSpokenText = replyText;
+      _rememberAiPhrase(replyText);
       if (onLiveAssistantText != null) {
         onLiveAssistantText!(replyText, true);
       } else {
@@ -763,6 +817,9 @@ class VoiceController extends ChangeNotifier {
     } else if (type == 'input_transcript') {
       final t = (data['text'] as String?) ?? '';
       if (t.isNotEmpty) {
+        if (isLikelySelfEcho(t)) {
+          return;
+        }
         _liveUserBuf.write(t);
         final current = _liveUserBuf.toString().trim();
         _statusMessage = 'You: $current';
@@ -775,6 +832,7 @@ class VoiceController extends ChangeNotifier {
       _flushLiveUserTranscript();
       final t = (data['text'] as String?) ?? '';
       if (t.isNotEmpty) {
+        _rememberAiPhrase(t);
         _liveAssistantBuf.write(t);
         final current = _liveAssistantBuf.toString().trim();
         _currentSpokenSentence = current;
@@ -788,6 +846,7 @@ class VoiceController extends ChangeNotifier {
       final text = (data['text'] as String? ?? '').trim();
       if (text.isNotEmpty) {
         _lastSpokenText = text;
+        _rememberAiPhrase(text);
         _liveAssistantBuf.clear();
         if (onLiveAssistantText != null) {
           onLiveAssistantText!(text, true);
@@ -798,9 +857,10 @@ class VoiceController extends ChangeNotifier {
       if (onStreamCompleted != null) {
         unawaited(onStreamCompleted!());
       }
-    } else if (type == 'interrupted') {
+    } else if (type == 'barge_in' || type == 'interrupted') {
       _liveGeneration++;
       _liveTurnAudioStarted = false;
+      _aiPlaybackEndAt = null;
       _pcmPlaybackBuf.clear();
       _liveWavQueue.clear();
       _speakWaveTimer?.cancel();
@@ -842,6 +902,8 @@ class VoiceController extends ChangeNotifier {
     _livePrerollBytes = 0;
     _liveHangoverMs = 0;
     _liveHoldSpeakTicks = 0;
+    _recentAiPhrases.clear();
+    _aiPlaybackEndAt = null;
     _pcmPlaybackBuf.clear();
     _liveWavQueue.clear();
     _pcmPlayer.stop();

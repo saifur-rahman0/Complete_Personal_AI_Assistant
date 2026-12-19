@@ -16,6 +16,7 @@ from decision_router.voice.engine import (
     VoiceSynthesisResponse,
     voice_engine,
 )
+from decision_router.voice.fallback_audio import fallback_audio_pipeline
 from decision_router.voice.live_relay import relay_live_voice_session, synthesize_live_tts_stream
 
 logger = logging.getLogger("decision_router.api.voice")
@@ -79,13 +80,18 @@ async def _stream_tts_with_fallback(req: VoiceSynthesisRequest):
         except Exception as e:
             logger.warning(f"Gemini Live TTS fallback to Edge TTS: {e}")
 
-    async for item in voice_engine.synthesize_stream(req):
+    async for item in fallback_audio_pipeline.synthesize_tts_fallback_stream(req):
         yield item
 
 
 @router.get("/voices", response_model=List[VoiceProfile], summary="List available AI personality voices")
 def list_voices() -> List[VoiceProfile]:
     return list(VOICE_PROFILES.values())
+
+
+@router.get("/capabilities", summary="Inspect voice pipeline capabilities and STT/TTS fallback ladders")
+def get_voice_capabilities() -> Dict[str, Any]:
+    return fallback_audio_pipeline.probe_capabilities()
 
 
 @router.post("/synthesize", response_model=VoiceSynthesisResponse, summary="Synthesize emotion-aware spoken segments")

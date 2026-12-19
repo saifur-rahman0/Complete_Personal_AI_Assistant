@@ -578,6 +578,13 @@ void main() {
     expect(find.text('THOUGHT & TOOL TIMELINE'), findsOneWidget);
     expect(find.text('INTER-AGENT MESSAGES'), findsOneWidget);
   });
+
+  test('VoiceController self-echo transcript guard filters speaker bleed', () {
+    final vc = VoiceController();
+    vc.recordAiPhraseForEchoTest('I have checked your Downloads folder and found three PDF files.');
+    expect(vc.isLikelySelfEcho('checked your downloads folder and found three pdf', forceCheck: true), isTrue);
+    expect(vc.isLikelySelfEcho('open the second resume file please', forceCheck: true), isFalse);
+  });
 }
 
 Future<void> _noop() async {}

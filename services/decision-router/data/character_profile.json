@@ -12,8 +12,8 @@
   "low_battery_threshold": 20,
   "mood": "caring",
   "custom_persona": "",
-  "bond_level": 0.84,
-  "interaction_count": 45,
+  "bond_level": 0.88,
+  "interaction_count": 53,
   "user_style_notes": "Uses casual Banglish; mirror natural Banglish warmly. Comfortable in natural Bangla + English code-switching. Prefers crisp, direct answers without filler. Asks why/how—explain reasoning transparently.",
   "adapted_traits": [
     "direct-concise",
