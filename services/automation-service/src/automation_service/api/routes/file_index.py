@@ -65,3 +65,26 @@ def patch_index_config(patch: FileIndexConfigPatch) -> FileIndexStatsResponse:
 @router.post("/index/ack-rescan", response_model=FileIndexStatsResponse, summary="Clear pending rescan flag after worker starts scan")
 def ack_rescan() -> FileIndexStatsResponse:
     return sqlite_file_index.patch_config(FileIndexConfigPatch(), clear_rescan=True)
+
+
+@router.get("/index/browse", summary="Browse indexed files with optional drive, media kind, and query filters")
+def browse_indexed_files(
+    drive_letter: str = "",
+    media_kind: str = "all",
+    query: str = "",
+    limit: int = 80,
+    offset: int = 0,
+) -> dict:
+    return sqlite_file_index.browse_files(
+        drive_letter=drive_letter or None,
+        media_kind=media_kind or None,
+        query=query or None,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/index/chunks/{file_id}", summary="Inspect extracted text chunks & embedding status for an indexed file")
+def get_indexed_file_chunks(file_id: str) -> dict:
+    chunks = sqlite_file_index.get_file_chunks(file_id)
+    return {"file_id": file_id, "chunks": chunks, "total": len(chunks)}

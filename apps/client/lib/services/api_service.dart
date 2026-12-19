@@ -1148,6 +1148,174 @@ class ApiService {
       }
     }
   }
+
+  Future<Map<String, dynamic>> browseFileIndex({
+    String driveLetter = '',
+    String mediaKind = 'all',
+    String query = '',
+    int limit = 80,
+    int offset = 0,
+  }) async {
+    final qs = Uri(queryParameters: {
+      'drive_letter': driveLetter,
+      'media_kind': mediaKind,
+      'query': query,
+      'limit': '$limit',
+      'offset': '$offset',
+    }).query;
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/files/index/browse?$qs');
+      return data as Map<String, dynamic>;
+    } catch (_) {
+      final data = await _httpGet('$automationServiceBaseUrl/api/v1/files/index/browse?$qs');
+      return data as Map<String, dynamic>;
+    }
+  }
+
+  Future<Map<String, dynamic>> searchFileIndexHybrid(String query, {int limit = 25}) async {
+    final body = {'query': query, 'limit': limit};
+    try {
+      return await _httpPost('$gatewayBaseUrl/api/v1/files/search', body);
+    } catch (_) {
+      return await _httpPost('$automationServiceBaseUrl/api/v1/files/search', body);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getFileChunks(String fileId) async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/files/index/chunks/$fileId');
+      final chunks = (data['chunks'] as List<dynamic>?) ?? [];
+      return chunks.cast<Map<String, dynamic>>();
+    } catch (_) {
+      final data = await _httpGet('$automationServiceBaseUrl/api/v1/files/index/chunks/$fileId');
+      final chunks = (data['chunks'] as List<dynamic>?) ?? [];
+      return chunks.cast<Map<String, dynamic>>();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listSkills() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/skills');
+      return (data as List<dynamic>).cast<Map<String, dynamic>>();
+    } catch (_) {
+      try {
+        final data = await _httpGet('$routerServiceBaseUrl/api/v1/router/skills');
+        return (data as List<dynamic>).cast<Map<String, dynamic>>();
+      } catch (_) {
+        return [];
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>?> getSkillDetail(String name) async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/skills/$name');
+      return data as Map<String, dynamic>;
+    } catch (_) {
+      try {
+        final data = await _httpGet('$routerServiceBaseUrl/api/v1/router/skills/$name');
+        return data as Map<String, dynamic>;
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listPlugins() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/plugins');
+      final items = (data['items'] as List<dynamic>?) ?? [];
+      return items.cast<Map<String, dynamic>>();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<Map<String, dynamic>?> getEnginesStatus() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/engines/status');
+      return data as Map<String, dynamic>;
+    } catch (_) {
+      try {
+        final data = await _httpGet('$routerServiceBaseUrl/api/v1/router/engines/status');
+        return data as Map<String, dynamic>;
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>?> getMonitorStatus() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/monitor/status');
+      return data as Map<String, dynamic>;
+    } catch (_) {
+      try {
+        final data = await _httpGet('$routerServiceBaseUrl/api/v1/router/monitor/status');
+        return data as Map<String, dynamic>;
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listCronJobs() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/jobs');
+      return (data as List<dynamic>).cast<Map<String, dynamic>>();
+    } catch (_) {
+      try {
+        final data = await _httpGet('$automationServiceBaseUrl/api/v1/jobs');
+        return (data as List<dynamic>).cast<Map<String, dynamic>>();
+      } catch (_) {
+        return [];
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>?> createCronJob(Map<String, dynamic> payload) async {
+    try {
+      return await _httpPost('$gatewayBaseUrl/api/v1/jobs', payload);
+    } catch (_) {
+      try {
+        return await _httpPost('$automationServiceBaseUrl/api/v1/jobs', payload);
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  Future<bool> deleteCronJob(String jobId) async {
+    try {
+      await _httpRequest('DELETE', '$gatewayBaseUrl/api/v1/jobs/$jobId');
+      return true;
+    } catch (_) {
+      try {
+        await _httpRequest('DELETE', '$automationServiceBaseUrl/api/v1/jobs/$jobId');
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getUndoHistory() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/undo/history');
+      final items = (data['items'] as List<dynamic>?) ?? [];
+      return items.cast<Map<String, dynamic>>();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<Map<String, dynamic>?> triggerUndoLast() async {
+    try {
+      return await _httpPost('$gatewayBaseUrl/api/v1/undo/last', {});
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 final apiService = ApiService();

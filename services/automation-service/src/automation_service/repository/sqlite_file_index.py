@@ -652,5 +652,93 @@ class SqliteFileIndexRepository:
                 conn.commit()
         return self.get_stats()
 
+    def browse_files(
+        self,
+        *,
+        drive_letter: Optional[str] = None,
+        media_kind: Optional[str] = None,
+        query: Optional[str] = None,
+        limit: int = 80,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """Fast paginated browse of indexed files for the Flutter FileIndexExplorer."""
+        clauses: List[str] = []
+        params: List[Any] = []
+        if drive_letter and drive_letter.strip():
+            clauses.append("UPPER(drive_letter) = ?")
+            params.append(drive_letter.strip().upper()[:1])
+        if media_kind and media_kind.strip() and media_kind.strip().lower() != "all":
+            clauses.append("LOWER(media_kind) = ?")
+            params.append(media_kind.strip().lower())
+        if query and query.strip():
+            like_q = f"%{query.strip().lower()}%"
+            clauses.append("(LOWER(file_name) LIKE ? OR LOWER(parent_dir) LIKE ? OR LOWER(normalized_tokens) LIKE ?)")
+            params.extend([like_q, like_q, like_q])
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        lim = max(1, min(limit, 200))
+        off = max(0, offset)
+
+        with self._lock:
+            with self._connect() as conn:
+                total = int(conn.execute(f"SELECT COUNT(*) AS c FROM files {where_sql}", params).fetchone()["c"] or 0)
+                rows = conn.execute(
+                    f"""
+                    SELECT f.*,
+                           (SELECT COUNT(*) FROM file_chunks c WHERE c.file_id = f.id) AS chunk_count,
+                           (SELECT COUNT(*) FROM file_chunks c WHERE c.file_id = f.id AND c.embedding_status = 'ready') AS vector_count
+                    FROM files f
+                    {where_sql}
+                    ORDER BY f.mtime_utc DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    [*params, lim, off],
+                ).fetchall()
+
+        items = [
+            {
+                "id": r["id"],
+                "file_name": r["file_name"],
+                "file_path": r["file_path"],
+                "parent_dir": r["parent_dir"],
+                "drive_letter": r["drive_letter"],
+                "file_type": r["file_type"],
+                "media_kind": r["media_kind"],
+                "size_bytes": int(r["size_bytes"] or 0),
+                "mtime_utc": r["mtime_utc"],
+                "index_status": r["index_status"],
+                "chunk_count": int(r["chunk_count"] or 0),
+                "vector_count": int(r["vector_count"] or 0),
+            }
+            for r in rows
+        ]
+        return {"total": total, "limit": lim, "offset": off, "items": items}
+
+    def get_file_chunks(self, file_id: str) -> List[Dict[str, Any]]:
+        """Returns extracted text chunks & embedding statuses for a single indexed file."""
+        with self._lock:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT id, file_id, chunk_index, chunk_text, embedding_provider, embedding_status
+                    FROM file_chunks
+                    WHERE file_id = ?
+                    ORDER BY chunk_index ASC
+                    LIMIT 60
+                    """,
+                    (file_id,),
+                ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "file_id": r["file_id"],
+                "chunk_index": int(r["chunk_index"] or 0),
+                "chunk_text": r["chunk_text"] or "",
+                "embedding_provider": r["embedding_provider"] or "local",
+                "embedding_status": r["embedding_status"] or "local_only",
+            }
+            for r in rows
+        ]
+
 
 sqlite_file_index = SqliteFileIndexRepository()

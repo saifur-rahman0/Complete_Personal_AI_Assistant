@@ -9,12 +9,15 @@ import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
+import 'package:personal_ai_assistant_apps/views/file_index_explorer_view.dart';
+import 'package:personal_ai_assistant_apps/views/skills_plugins_view.dart';
 import 'package:personal_ai_assistant_apps/views/workspace_views.dart';
 import 'package:personal_ai_assistant_apps/widgets/ai_orb.dart';
 import 'package:personal_ai_assistant_apps/widgets/app_sidebar.dart';
 import 'package:personal_ai_assistant_apps/widgets/command_input.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
+import 'package:personal_ai_assistant_apps/widgets/mini_hud_overlay.dart';
 import 'package:personal_ai_assistant_apps/widgets/right_context_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_bar_widget.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_controls_sheet.dart';
@@ -65,6 +68,7 @@ class _HomeViewState extends State<HomeView> {
   bool _queuedSilent = true;
   bool _isQuietMode = false;
   bool _isSleepMode = false;
+  bool _isMiniHudMode = false;
 
   int _selectedTab = 0;
 
@@ -796,6 +800,10 @@ class _HomeViewState extends State<HomeView> {
         return 'Market & Quick Tools';
       case 6:
         return 'Settings';
+      case 7:
+        return 'Cold File Index Explorer';
+      case 8:
+        return 'Skills, Plugins & Undo Stack';
       default:
         return 'Jarvis AI';
     }
@@ -807,6 +815,22 @@ class _HomeViewState extends State<HomeView> {
       builder: (context, constraints) {
         final isWideDesktop = constraints.maxWidth >= 1080;
         final isMedium = constraints.maxWidth >= 750;
+
+        if (_isMiniHudMode) {
+          return Scaffold(
+            backgroundColor: const Color(0xFF0E111A),
+            body: MiniHudOverlay(
+              characterName: _character.name,
+              mood: _character.mood,
+              activeAgents: _agentWorkers.where((w) => w.isWorking).length,
+              cpuPercent: _cpuPercent,
+              ramPercent: _ramPercent,
+              isOnline: _isBackendOnline,
+              onExpand: () => setState(() => _isMiniHudMode = false),
+              onSubmitCommand: (cmd) => _handleCommand(cmd, switchToChat: false),
+            ),
+          );
+        }
 
         return Scaffold(
           backgroundColor: const Color(0xFF0E111A),
@@ -999,6 +1023,13 @@ class _HomeViewState extends State<HomeView> {
                     },
                   ),
                   const SizedBox(width: 6),
+                  _StatusBadgePill(
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    dotColor: const Color(0xFF22D3EE),
+                    label: 'Mini-HUD',
+                    onTap: () => setState(() => _isMiniHudMode = true),
+                  ),
+                  const SizedBox(width: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
@@ -1116,6 +1147,14 @@ class _HomeViewState extends State<HomeView> {
               setState(() => _character = updated);
             }
           },
+        );
+      case 7:
+        return FileIndexExplorerView(
+          onDispatchCommand: (cmd) => _handleCommand(cmd),
+        );
+      case 8:
+        return SkillsPluginsView(
+          onRefreshAll: () => _refreshData(forceMemories: true),
         );
       default:
         return _buildHomeOrbHub();

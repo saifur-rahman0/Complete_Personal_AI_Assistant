@@ -160,3 +160,174 @@ async def search_file_index(req: Request):
     body = await req.json()
     return await _proxy_automation("POST", "/api/v1/files/search", json_body=body)
 
+
+@router.get("/files/index/browse", summary="Browse indexed files by drive, media kind, or search query")
+async def browse_file_index(
+    drive_letter: str = "",
+    media_kind: str = "all",
+    query: str = "",
+    limit: int = 80,
+    offset: int = 0,
+):
+    from urllib.parse import urlencode
+
+    qs = urlencode({
+        "drive_letter": drive_letter,
+        "media_kind": media_kind,
+        "query": query,
+        "limit": limit,
+        "offset": offset,
+    })
+    return await _proxy_automation("GET", f"/api/v1/files/index/browse?{qs}")
+
+
+@router.get("/files/index/chunks/{file_id}", summary="Fetch extracted text chunks for an indexed file")
+async def get_file_index_chunks(file_id: str):
+    return await _proxy_automation("GET", f"/api/v1/files/index/chunks/{file_id}")
+
+
+async def _proxy_router_get(path: str) -> Any:
+    try:
+        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=6.0) as client:
+            resp = await client.get(path)
+            resp.raise_for_status()
+            return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.get("/skills", summary="List discovered agentskills.io skills via decision-router")
+async def list_skills_proxy():
+    return await _proxy_router_get("/api/v1/router/skills")
+
+
+@router.get("/skills/{skill_name}", summary="Load full SKILL.md instructions for a skill on demand")
+async def get_skill_detail_proxy(skill_name: str):
+    return await _proxy_router_get(f"/api/v1/router/skills/{skill_name}")
+
+
+@router.get("/engines/status", summary="HybridModelRouter health & telemetry summary")
+async def get_engines_status_proxy():
+    return await _proxy_router_get("/api/v1/router/engines/status")
+
+
+@router.get("/monitor/status", summary="Continuous monitor operative status and rolling summary")
+async def get_monitor_status_proxy():
+    return await _proxy_router_get("/api/v1/router/monitor/status")
+
+
+@router.get("/jobs", summary="List persistent cron jobs from automation-service")
+async def list_cron_jobs_proxy():
+    return await _proxy_automation("GET", "/api/v1/jobs")
+
+
+@router.post("/jobs", summary="Create a persistent cron job in automation-service")
+async def create_cron_job_proxy(req: Request):
+    body = await req.json()
+    return await _proxy_automation("POST", "/api/v1/jobs", json_body=body)
+
+
+@router.delete("/jobs/{job_id}", summary="Delete a cron job in automation-service")
+async def delete_cron_job_proxy(job_id: str):
+    try:
+        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
+            resp = await client.delete(f"/api/v1/jobs/{job_id}")
+            resp.raise_for_status()
+            return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.get("/plugins", summary="Discover installed sandboxed plugin manifests (metadata only)")
+async def list_plugin_manifests():
+    """
+    Reads safe metadata manifests from `agents/windows-agent/plugins/` (if present)
+    without importing arbitrary plugin code inside the Gateway process.
+    """
+    from pathlib import Path
+    import json
+
+    repo_root = Path(__file__).resolve().parents[6]
+    plugins_dir = repo_root / "agents" / "windows-agent" / "plugins"
+    items: list[dict[str, Any]] = []
+    if plugins_dir.is_dir():
+        for entry in sorted(plugins_dir.iterdir()):
+            if entry.is_dir():
+                manifest = entry / "plugin.json"
+                if manifest.is_file():
+                    try:
+                        data = json.loads(manifest.read_text(encoding="utf-8"))
+                        if isinstance(data, dict):
+                            items.append({
+                                "name": str(data.get("name") or entry.name),
+                                "version": str(data.get("version") or "0.1.0"),
+                                "description": str(data.get("description") or ""),
+                                "permissions": data.get("permissions") or [],
+                                "timeout_s": data.get("timeout_s", 5.0),
+                                "source": entry.name,
+                            })
+                    except Exception:
+                        items.append({
+                            "name": entry.name,
+                            "version": "unknown",
+                            "description": "Invalid plugin.json manifest",
+                            "permissions": [],
+                            "source": entry.name,
+                        })
+            elif entry.suffix == ".py" and not entry.name.startswith("_"):
+                items.append({
+                    "name": entry.stem,
+                    "version": "script",
+                    "description": "Single-file sandboxed plugin",
+                    "permissions": [],
+                    "source": entry.name,
+                })
+    return {"items": items, "total": len(items)}
+
+
+@router.get("/undo/history", summary="List recent reversible file actions from task-service")
+async def get_undo_history():
+    """API-only view over task-service reversible file tasks (never reads agent SQLite directly)."""
+    reversible = {"move_file", "rename_file", "organize_folder", "create_folder", "undo_last"}
+    try:
+        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=6.0) as client:
+            resp = await client.get("/api/v1/tasks")
+            resp.raise_for_status()
+            data = resp.json()
+            tasks = data.get("items", data) if isinstance(data, dict) else data
+            items = [
+                {
+                    "id": t.get("id"),
+                    "title": t.get("title"),
+                    "action": (t.get("payload") or {}).get("action"),
+                    "status": t.get("status"),
+                    "result_summary": t.get("result_summary"),
+                    "created_at": t.get("created_at"),
+                }
+                for t in (tasks if isinstance(tasks, list) else [])
+                if (t.get("payload") or {}).get("action") in reversible
+            ]
+            return {"items": items[:25], "total": len(items)}
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+
+
+@router.post("/undo/last", summary="Dispatch an undo_last task to the Windows Agent via task-service")
+async def trigger_undo_last():
+    try:
+        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=6.0) as client:
+            resp = await client.post(
+                "/api/v1/tasks",
+                json={
+                    "title": "Undo last reversible action",
+                    "description": "Triggered from Undo UI",
+                    "target_device": "windows",
+                    "priority": "high",
+                    "payload": {"action": "undo_last"},
+                },
+            )
+            resp.raise_for_status()
+            return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+

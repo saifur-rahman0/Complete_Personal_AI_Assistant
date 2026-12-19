@@ -54,8 +54,10 @@ class AppSidebar extends StatelessWidget {
         badgeCount: pendingApprovalsCount > 0 ? pendingApprovalsCount : activeTasksCount,
       ),
       const SidebarNavItem(index: 3, icon: Icons.psychology_outlined, label: 'Memory & Knowledge'),
+      const SidebarNavItem(index: 7, icon: Icons.manage_search_rounded, label: 'File Index'),
       const SidebarNavItem(index: 4, icon: Icons.hub_outlined, label: 'System Integration'),
       const SidebarNavItem(index: 5, icon: Icons.auto_awesome_mosaic_outlined, label: 'Market & Tools'),
+      const SidebarNavItem(index: 8, icon: Icons.extension_outlined, label: 'Skills & Undo'),
       const SidebarNavItem(index: 6, icon: Icons.settings_outlined, label: 'Settings'),
     ];
 
