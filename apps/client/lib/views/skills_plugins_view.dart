@@ -66,7 +66,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
           height: 380,
           child: SingleChildScrollView(
             child: SelectableText(
-              (detail['instructions'] ?? detail['description'] ?? '').toString(),
+              (detail['instructions_markdown'] ?? detail['instructions'] ?? detail['description'] ?? '').toString(),
               style: TextStyle(color: Colors.grey.shade200, fontSize: 12.5, height: 1.45),
             ),
           ),

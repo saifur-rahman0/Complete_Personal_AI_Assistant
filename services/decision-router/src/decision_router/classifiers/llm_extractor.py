@@ -238,9 +238,8 @@ def build_chat_system_prompt(
             )
         if custom:
             extra.append(f"Character trait instructions: {custom}")
-    if language_mode == "english":
-        extra.append("Respond in clear, warm, natural English.")
-    elif language_mode == "bangla_mixed":
+
+    if language_mode == "bangla_mixed":
         extra.append("Support natural Bangla and English mixing whenever it fits the user's phrasing or feels natural.")
     if voice_mode:
         extra.append(
@@ -261,6 +260,14 @@ def build_chat_system_prompt(
     )
     extra = [local_time_note, tool_honesty_note, *extra]
     base += "\n\nCurrent Session Guidance:\n- " + "\n- ".join(extra)
+    try:
+        from decision_router.skills import skill_registry
+
+        skills_block = skill_registry.build_discovery_prompt_block()
+        if skills_block:
+            base += f"\n\n{skills_block}"
+    except Exception:
+        pass
     if memory_context.strip():
         base += (
             "\n\nRecalled AI Cognitive Memory (Working, Short-Term, Long-Term & Archival):\n"

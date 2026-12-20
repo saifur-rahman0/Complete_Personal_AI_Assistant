@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 class CharacterMood(str, Enum):
     CALM = "calm"
+    WARM = "warm"
     HAPPY = "happy"
     CARING = "caring"
     PLAYFUL = "playful"

@@ -267,7 +267,9 @@ def evaluate_proactive(req: ProactiveEvaluateRequest) -> ProactiveEvaluateRespon
         chosen_mood = CharacterMood(gate.get("mood", "caring"))
     except ValueError:
         chosen_mood = CharacterMood.CARING
-    character_store.set_mood(chosen_mood)
+    # Use transient mood only for this proactive check-in so CPU/battery alerts
+    # never permanently lock character_profile.mood to 'concerned'.
+    transient_profile = profile.model_copy(update={"mood": chosen_mood})
 
     prompt_for_friend = (
         f"[Proactive check-in ({chosen_mood.value}) as close in-PC companion '{profile.name}'] "
@@ -281,7 +283,7 @@ def evaluate_proactive(req: ProactiveEvaluateRequest) -> ProactiveEvaluateRespon
         voice_mode=True,
         emotional_intensity=profile.warmth,
         memory_context=mem_ctx,
-        character_profile=profile,
+        character_profile=transient_profile,
     )
     if not friendly_text:
         if snap.battery_percent is not None and not snap.is_charging and snap.battery_percent <= profile.low_battery_threshold:
@@ -357,14 +359,14 @@ def notify_reminder_due(req: ReminderDueRequest) -> Dict[str, Any]:
         f"{lang_hint} "
         f"Speak directly in 1-2 short natural caring sentences like a close friend reminding them right now—NEVER start with 'Reminder:' or robotic labels."
     )
-    character_store.set_mood(CharacterMood.CARING)
+    transient_profile = profile.model_copy(update={"mood": CharacterMood.CARING})
     friendly = llm_extractor.generate_chat_response(
         prompt,
         history=[{"role": m.get("role", "user"), "text": m.get("text", "")} for m in recent_msgs[-4:]],
         language_mode="bangla_mixed" if (is_bangla_context or is_banglish) else "english",
         voice_mode=True,
         emotional_intensity=profile.warmth,
-        character_profile=profile,
+        character_profile=transient_profile,
     )
     if not friendly:
         friendly = (

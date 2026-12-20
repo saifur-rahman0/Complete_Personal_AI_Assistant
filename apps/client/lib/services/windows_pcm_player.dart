@@ -83,19 +83,28 @@ typedef _WaveOutHandleDart = int Function(int hwo);
 typedef _WaveOutSetVolumeNative = Uint32 Function(IntPtr hwo, Uint32 dwVolume);
 typedef _WaveOutSetVolumeDart = int Function(int hwo, int dwVolume);
 
-class _QueuedWaveBuffer {
+class _PooledWaveBuffer {
   final Pointer<_WaveHdr> hdr;
-  final Pointer<Uint8> data;
+  Pointer<Uint8> data;
+  int capacity;
+  bool inUse = false;
 
-  _QueuedWaveBuffer(this.hdr, this.data);
+  _PooledWaveBuffer({
+    required this.hdr,
+    required this.data,
+    required this.capacity,
+  });
 }
 
 /// Zero-gap Windows PCM audio sink backed by `winmm.dll` (`waveOut`).
 ///
 /// Queues consecutive 24 kHz 16-bit mono PCM buffers directly into the Windows
-/// kernel mixer FIFO so spoken turns play continuously without MediaFoundation
-/// teardown/restart clicks between chunks.
+/// kernel mixer FIFO using a small pre-allocated reusable buffer pool to avoid
+/// per-chunk native allocation jitter on the Dart UI thread.
 class WindowsPcmPlayer {
+  static const int _initialPoolSize = 10;
+  static const int _defaultSlotBytes = 32768;
+
   final int sampleRate;
   final int channels;
   final int bitsPerSample;
@@ -120,7 +129,9 @@ class WindowsPcmPlayer {
   bool _turnCompleteSignaled = false;
   double _volume = 1.0;
   Timer? _reapTimer;
-  final List<_QueuedWaveBuffer> _pending = [];
+  final List<_PooledWaveBuffer> _pool = [];
+  final List<_PooledWaveBuffer> _pending = [];
+  int _nextPoolIdx = 0;
 
   WindowsPcmPlayer({
     this.sampleRate = 24000,
@@ -183,12 +194,55 @@ class WindowsPcmPlayer {
         return false;
       }
       _hWaveOut = phwo.value;
+      _ensurePoolAllocated();
       setVolume(_volume);
       return true;
     } finally {
       calloc.free(phwo);
       calloc.free(fmt);
     }
+  }
+
+  void _ensurePoolAllocated() {
+    if (_pool.isNotEmpty) return;
+    for (int i = 0; i < _initialPoolSize; i++) {
+      _pool.add(
+        _PooledWaveBuffer(
+          hdr: calloc<_WaveHdr>(),
+          data: calloc<Uint8>(_defaultSlotBytes),
+          capacity: _defaultSlotBytes,
+        ),
+      );
+    }
+  }
+
+  _PooledWaveBuffer _acquireSlot(int neededBytes) {
+    _ensurePoolAllocated();
+    final len = _pool.length;
+    for (int i = 0; i < len; i++) {
+      final idx = (_nextPoolIdx + i) % len;
+      final slot = _pool[idx];
+      if (!slot.inUse) {
+        _nextPoolIdx = (idx + 1) % len;
+        if (slot.capacity < neededBytes) {
+          calloc.free(slot.data);
+          slot.data = calloc<Uint8>(neededBytes);
+          slot.capacity = neededBytes;
+        }
+        slot.inUse = true;
+        return slot;
+      }
+    }
+
+    // All pool slots are currently queued in winmm; grow pool with one reusable slot.
+    final cap = neededBytes > _defaultSlotBytes ? neededBytes : _defaultSlotBytes;
+    final extra = _PooledWaveBuffer(
+      hdr: calloc<_WaveHdr>(),
+      data: calloc<Uint8>(cap),
+      capacity: cap,
+    )..inUse = true;
+    _pool.add(extra);
+    return extra;
   }
 
   /// Enqueues raw little-endian PCM bytes into the continuous output FIFO.
@@ -200,12 +254,15 @@ class WindowsPcmPlayer {
     _turnCompleteSignaled = false;
     _reapDoneBuffers();
 
-    final dataPtr = calloc<Uint8>(evenLen);
-    dataPtr.asTypedList(evenLen).setAll(0, evenLen == pcmBytes.length ? pcmBytes : Uint8List.sublistView(pcmBytes, 0, evenLen));
+    final slot = _acquireSlot(evenLen);
+    slot.data.asTypedList(evenLen).setAll(
+          0,
+          evenLen == pcmBytes.length ? pcmBytes : Uint8List.sublistView(pcmBytes, 0, evenLen),
+        );
 
-    final hdrPtr = calloc<_WaveHdr>();
+    final hdrPtr = slot.hdr;
     hdrPtr.ref
-      ..lpData = dataPtr
+      ..lpData = slot.data
       ..dwBufferLength = evenLen
       ..dwBytesRecorded = 0
       ..dwUser = 0
@@ -216,19 +273,17 @@ class WindowsPcmPlayer {
 
     final hdrSize = sizeOf<_WaveHdr>();
     if (_waveOutPrepareHeader!(_hWaveOut, hdrPtr, hdrSize) != _mmsyserrNoError) {
-      calloc.free(dataPtr);
-      calloc.free(hdrPtr);
+      slot.inUse = false;
       return false;
     }
 
     if (_waveOutWrite!(_hWaveOut, hdrPtr, hdrSize) != _mmsyserrNoError) {
       _waveOutUnprepareHeader!(_hWaveOut, hdrPtr, hdrSize);
-      calloc.free(dataPtr);
-      calloc.free(hdrPtr);
+      slot.inUse = false;
       return false;
     }
 
-    _pending.add(_QueuedWaveBuffer(hdrPtr, dataPtr));
+    _pending.add(slot);
     _ensureReapTimer();
     return true;
   }
@@ -288,6 +343,7 @@ class WindowsPcmPlayer {
       _waveOutClose!(_hWaveOut);
       _hWaveOut = 0;
     }
+    _freePool();
   }
 
   void _ensureReapTimer() {
@@ -314,8 +370,7 @@ class WindowsPcmPlayer {
         return false;
       }
       _waveOutUnprepareHeader?.call(_hWaveOut, buf.hdr, hdrSize);
-      calloc.free(buf.data);
-      calloc.free(buf.hdr);
+      buf.inUse = false;
       return true;
     });
 
@@ -336,9 +391,17 @@ class WindowsPcmPlayer {
       if (_hWaveOut != 0) {
         _waveOutUnprepareHeader?.call(_hWaveOut, buf.hdr, hdrSize);
       }
+      buf.inUse = false;
+    }
+    _pending.clear();
+  }
+
+  void _freePool() {
+    for (final buf in _pool) {
       calloc.free(buf.data);
       calloc.free(buf.hdr);
     }
-    _pending.clear();
+    _pool.clear();
+    _nextPoolIdx = 0;
   }
 }

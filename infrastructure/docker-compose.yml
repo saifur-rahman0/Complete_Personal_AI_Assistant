@@ -114,7 +114,7 @@ services:
       WEB_RESEARCH_SERVICE_URL: http://web-research:8004
       USE_NEURAL_LAYA: ${DOCKER_USE_NEURAL_LAYA:-false}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
       ONLINE_LLM_PROVIDER: ${ONLINE_LLM_PROVIDER:-gemini}
     ports:
       - "8002:8002"

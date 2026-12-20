@@ -350,23 +350,33 @@ def test_gemini_decision_2_multi_agent_supervisor_and_character_api(client, monk
         assert "file_agent" in body["multi_agent_roles"]
         assert "desktop_agent" in body["multi_agent_roles"]
 
-    # Character profile & agent dashboard status endpoints
-    char_res = client.patch(
-        "/api/v1/router/character",
-        json={"name": "Ayla", "mood": "happy", "awareness_enabled": True, "camera_awareness_enabled": False},
-    )
-    assert char_res.status_code == 200
-    assert char_res.json()["name"] == "Ayla"
-    assert char_res.json()["mood"] == "happy"
+    # Character profile & agent dashboard status endpoints (preserve original profile state)
+    orig_char = client.get("/api/v1/router/character").json()
+    try:
+        char_res = client.patch(
+            "/api/v1/router/character",
+            json={"name": "Ayla", "mood": "happy", "awareness_enabled": True, "camera_awareness_enabled": False},
+        )
+        assert char_res.status_code == 200
+        assert char_res.json()["name"] == "Ayla"
+        assert char_res.json()["mood"] == "happy"
 
-    status_res = client.get("/api/v1/router/agents/status")
-    assert status_res.status_code == 200
-    st = status_res.json()
-    roles = {w["role"] for w in st["workers"]}
-    assert {"supervisor", "file_agent", "desktop_agent", "research_agent", "scheduler_agent", "awareness_agent"}.issubset(roles)
-    assert st["character"]["name"] == "Ayla"
-    # Restore default name for clean test isolation
-    client.patch("/api/v1/router/character", json={"name": "Jarvis", "mood": "calm"})
+        status_res = client.get("/api/v1/router/agents/status")
+        assert status_res.status_code == 200
+        st = status_res.json()
+        roles = {w["role"] for w in st["workers"]}
+        assert {"supervisor", "file_agent", "desktop_agent", "research_agent", "scheduler_agent", "awareness_agent"}.issubset(roles)
+        assert st["character"]["name"] == "Ayla"
+    finally:
+        client.patch(
+            "/api/v1/router/character",
+            json={
+                "name": orig_char["name"],
+                "mood": orig_char["mood"],
+                "awareness_enabled": orig_char["awareness_enabled"],
+                "camera_awareness_enabled": orig_char["camera_awareness_enabled"],
+            },
+        )
 
 
 def test_bangla_time_reminder_and_copy_folder_routing(client, monkeypatch):

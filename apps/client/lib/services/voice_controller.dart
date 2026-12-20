@@ -608,7 +608,7 @@ class VoiceController extends ChangeNotifier {
         }
         if (_liveSpeechActive && _state == VoiceSessionState.listening) {
           _liveQuietMs += chunkMs;
-          if (_liveQuietMs >= 1800) {
+          if (_liveQuietMs >= 1000) {
             flushLiveTurn();
           }
         }
@@ -677,9 +677,9 @@ class VoiceController extends ChangeNotifier {
     if (_settings.isMuted) return;
     _pcmPlaybackBuf.add(pcmOut);
     if (_pcmPlayer.isSupported) {
-      // Stonic start_cushion_secs (~1.0s = 48,000B @ 24kHz PCM16) before starting playback,
-      // then feed every 50ms+ (2,400B) chunk immediately into Windows waveOut so the FIFO never starves.
-      final threshold = _liveTurnAudioStarted ? 2400 : 48000;
+      // 500ms (24,000B @ 24kHz PCM16) start cushion for fast first-word latency,
+      // then feed 200ms+ (9,600B) chunks into Windows waveOut so winmm.dll doesn't starve under high CPU load.
+      final threshold = _liveTurnAudioStarted ? 9600 : 24000;
       if (_pcmPlaybackBuf.length >= threshold) {
         _flushPcmBufferToQueue();
       }

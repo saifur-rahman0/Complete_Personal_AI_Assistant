@@ -520,3 +520,197 @@ def test_candidate_live_models_includes_live_1_alongside_4_live():
     assert "gemini-live-1" in prefer_4_live
 
 
+def test_live_expressive_voice_skills_tools_and_character_profile():
+    from pathlib import Path
+    import json
+    from contracts.companion import CharacterMood, CharacterProfile
+    from decision_router.classifiers.llm_extractor import build_chat_system_prompt
+    from decision_router.voice.live_relay import (
+        _live_temperature,
+        build_live_setup_payload,
+        resolve_live_voice_name,
+    )
+
+    assert resolve_live_voice_name("bd_mix_female") == "Aoede"
+    assert resolve_live_voice_name("en_bd_female") == "Leda"
+    assert 0.95 <= _live_temperature(0.9, 0.8) <= 1.10
+    assert 0.95 <= _live_temperature(1.0, 1.0) <= 1.10
+
+    payload = build_live_setup_payload(
+        model_name="gemini-4-live",
+        voice_id="bd_mix_female",
+        language_mode="bangla_mixed",
+        emotional_intensity=0.85,
+        expressiveness=0.9,
+    )
+    setup = payload["setup"]
+    assert 0.95 <= setup["generationConfig"]["temperature"] <= 1.10
+    sys_text = setup["systemInstruction"]["parts"][0]["text"]
+    assert "তুমি/তোমার" in sys_text
+    assert "Capabilities & Honesty Playbook" in sys_text
+    assert "Available Skills" in sys_text
+    assert "daily_digest" in sys_text
+    assert "find_media_episode" in sys_text
+    assert "organize_downloads" in sys_text
+
+    tool_names = {
+        fn["name"]
+        for t in setup["tools"]
+        for fn in t.get("functionDeclarations", [])
+    }
+    assert {"activate_skill", "copy_files", "create_folder", "search_indexed_files", "check_task_status", "dispatch_assistant_action"}.issubset(tool_names)
+
+    chat_prompt = build_chat_system_prompt(language_mode="bangla_mixed")
+    assert "Available Skills" in chat_prompt
+
+    profile_path = Path(__file__).resolve().parents[1] / "data" / "character_profile.json"
+    profile = CharacterProfile(**json.loads(profile_path.read_text(encoding="utf-8")))
+    assert profile.mood == CharacterMood.WARM
+    assert profile.warmth == 0.92
+    assert profile.playfulness == 0.78
+    assert "Bangla/Banglish" in profile.custom_persona
+
+
+def test_live_relay_bypasses_dsp_and_handles_new_tools(client):
+    import base64
+    import json
+    import aiohttp
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from contracts.router.models import IntentType, RouteDecision
+    from contracts.tasks.models import TaskPriority, TaskResponse, TaskStatus, TaskTargetDevice
+    from decision_router.api.routes.route import DispatchResponse
+
+    pcm_sample = b"\x01\x02" * 4000
+
+    class _FakeGeminiWs:
+        def __init__(self):
+            self.closed = False
+            self.sent = []
+            self._msgs = [
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
+                        "serverContent": {
+                            "modelTurn": {
+                                "parts": [
+                                    {
+                                        "inlineData": {
+                                            "mimeType": "audio/pcm;rate=24000",
+                                            "data": base64.b64encode(pcm_sample).decode("ascii"),
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({
+                        "toolCall": {
+                            "functionCalls": [
+                                {"id": "sk-1", "name": "activate_skill", "args": {"name": "daily_digest"}},
+                                {"id": "cf-1", "name": "create_folder", "args": {"directory_path": "F:\\Saifur"}},
+                                {"id": "cp-1", "name": "copy_files", "args": {"directory_path": "C:\\Users\\Test\\Downloads", "pattern": "*.mp4", "destination_path": "F:\\Saifur"}},
+                            ]
+                        }
+                    }),
+                ),
+                SimpleNamespace(
+                    type=aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({"serverContent": {"turnComplete": True}}),
+                ),
+            ]
+
+        async def send_str(self, payload: str):
+            self.sent.append(json.loads(payload))
+
+        async def close(self):
+            self.closed = True
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self._msgs:
+                raise StopAsyncIteration
+            return self._msgs.pop(0)
+
+    fake_ws = _FakeGeminiWs()
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    fake_task = TaskResponse(
+        id="t-copy-1",
+        title="File Action: Copy File",
+        description="Copy videos",
+        target_device=TaskTargetDevice.WINDOWS,
+        priority=TaskPriority.NORMAL,
+        status=TaskStatus.COMPLETED,
+        payload={"action": "copy_file"},
+        result_summary="Copied 2 file(s) to F:\\Saifur",
+        created_at=now,
+        updated_at=now,
+    )
+    fake_dispatch = DispatchResponse(
+        decision=RouteDecision(intent=IntentType.FILE_MANAGEMENT, confidence=0.98, target_service="windows-agent"),
+        task=fake_task,
+        message="Copied 2 file(s) to F:\\Saifur",
+    )
+
+    with (
+        patch("decision_router.voice.live_relay._connect_gemini_live", new=AsyncMock(return_value=(fake_ws, "gemini-4-live"))),
+        patch("decision_router.voice.live_relay.apply_pcm24k_prosody", side_effect=AssertionError("DSP must not run in Live session")),
+        patch("decision_router.api.routes.route._execute_single_decision", return_value=fake_dispatch) as mock_exec,
+    ):
+        with client.websocket_connect("/api/v1/router/voice/ws/live?speed=1.3&pitch=8&expressiveness=1.0") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+            audio_out = ws.receive_bytes()
+            assert audio_out == pcm_sample
+            act1 = ws.receive_json()
+            assert act1["type"] == "action_result"
+            act2 = ws.receive_json()
+            assert act2["type"] == "action_result"
+            done = ws.receive_json()
+            assert done["type"] == "turn_complete"
+
+    assert mock_exec.call_count == 2
+    tool_res_frames = [f for f in fake_ws.sent if "toolResponse" in f]
+    assert len(tool_res_frames) == 1
+    fn_res = {r["name"]: r["response"] for r in tool_res_frames[0]["toolResponse"]["functionResponses"]}
+    assert fn_res["activate_skill"]["found"] is True
+    assert fn_res["create_folder"]["status"] == "completed"
+    assert fn_res["copy_files"]["status"] == "completed"
+
+
+def test_proactive_alert_does_not_persist_concerned_mood(client):
+    from contracts.companion import CharacterMood, DeviceActivitySnapshot
+    from decision_router.agents.orchestrator import character_store
+
+    character_store.set_mood(CharacterMood.WARM)
+    snap = DeviceActivitySnapshot(
+        device_id="windows-test",
+        cpu_percent=99.0,
+        ram_percent=80.0,
+        battery_percent=10,
+        is_charging=False,
+        continuous_active_minutes=10.0,
+    )
+    with (
+        patch("decision_router.api.routes.agents.gemini_decision_supervisor.evaluate_proactive_checkin", return_value={"should_speak": True, "mood": "concerned", "urgency": "high"}),
+        patch("decision_router.api.routes.agents.llm_extractor.generate_chat_response", return_value="CPU একটু বেশি চলছে, খেয়াল রেখো!"),
+        patch("decision_router.api.routes.agents.agent_orchestrator.push_gateway_event"),
+    ):
+        res = client.post(
+            "/api/v1/router/proactive/evaluate",
+            json={"snapshot": snap.model_dump(mode="json"), "recent_checkin_minutes_ago": 999},
+        )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["triggered"] is True
+    assert body["mood"] == "concerned"
+    # Persistent character profile mood must stay warm, never locked to concerned.
+    assert character_store.get().mood == CharacterMood.WARM
+
+

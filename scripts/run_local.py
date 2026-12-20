@@ -234,7 +234,7 @@ def main():
     print("   - Automation Service:     http://127.0.0.1:8003")
     print("   - Web Research:           http://127.0.0.1:8004")
     print("   - Windows Agent:          Active (polling port 8001)")
-    gemini_model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+    gemini_model_name = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
     llm_provider = (
         f"Google Gemini ({gemini_model_name}) (Online, Instant)"
         if os.environ.get("GEMINI_API_KEY")

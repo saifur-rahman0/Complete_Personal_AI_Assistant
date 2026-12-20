@@ -18,6 +18,7 @@ from decision_router.agents.orchestrator import character_store
 from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
+from decision_router.skills import skill_registry
 from decision_router.voice.echo_guard import SelfEchoGuard
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
 from decision_router.voice.fallback_audio import fallback_audio_pipeline
@@ -96,8 +97,28 @@ def _build_prosody_guidance(
 
 
 def _live_temperature(expressiveness: float, emotional_intensity: float) -> float:
-    temp = 0.45 + 0.55 * max(0.0, min(1.0, expressiveness)) + 0.20 * max(0.0, min(1.0, emotional_intensity))
-    return round(max(0.45, min(1.25, temp)), 2)
+    exp = max(0.0, min(1.0, expressiveness))
+    emo = max(0.0, min(1.0, emotional_intensity))
+    temp = 0.55 + 0.35 * exp + 0.20 * emo
+    return round(max(0.55, min(1.10, temp)), 2)
+
+
+def _process_offline_pcm24k(
+    pcm_bytes: bytes,
+    *,
+    speed: float,
+    pitch: int,
+    expressiveness: float,
+    pause_ms: int,
+) -> bytes:
+    """Offline/non-Live DSP wrapper intended to run inside `asyncio.to_thread`."""
+    processed = apply_pcm24k_prosody(
+        pcm_bytes,
+        speed=speed,
+        pitch=pitch,
+        expressiveness=expressiveness,
+    )
+    return adjust_pcm24k_pauses(processed, pause_ms=pause_ms)
 
 
 def build_live_setup_payload(
@@ -128,17 +149,26 @@ def build_live_setup_payload(
         expressiveness=expressiveness,
         emotional_intensity=emotional_intensity,
     )
+    skills_block = skill_registry.build_discovery_prompt_block()
+    skills_section = f"\n\n{skills_block}" if skills_block else ""
     live_instruction = (
         f"{base_instruction}\n\n"
-        f"Real-Time Spoken Companion Rules:\n"
+        f"Real-Time Spoken Companion Rules (Warm & Natural Bangla/Banglish):\n"
         f"- {prosody_line}\n"
-        "- Speak expressively with natural human warmth, cadence, subtle sighs/pauses, and authentic emotion matching the user.\n"
-        "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n"
-        "- For finding files by document content, dates ('গত মাসে', 'last month'), cross-drive lookups ('ডি ড্রাইভ', 'D:\\\\'), fuzzy folder names, or specific video/episode names ('One Punch Man Season 1 Episode 9'), call `search_indexed_files` first. For other files, folders (list, open, copy, move, rename, delete, create folder), apps, CPU/battery telemetry, Bangla/English reminders, or web research on the user's PC, ALWAYS call `dispatch_assistant_action` first—never claim you scheduled a reminder or copied/created files unless the tool returned success.\n"
-        "- If creating a folder AND copying/moving files into it, pass ONE clear copy command like 'Copy all video files (*.mp4,*.mkv,*.mov) from Downloads to F:\\Saifur' (`copy_files` automatically creates the target folder!).\n"
-        "- Report ONLY facts explicitly present in the returned tool JSON. NEVER invent progress or claim files are still copying unless a task status is actually 'pending' or 'running'.\n"
+        "- Speak in SHORT, natural turns (1–2 sentences) during casual chat—never formal customer-support paragraphs.\n"
+        "- Use colloquial spoken Bangla/Banglish (তুমি/তোমার, warm everyday Dhaka phrasing, natural fillers like \"হুমম…\", \"আচ্ছা…\", \"জানো…\", \"তাই না বলো?\") unless the user explicitly asks for formal আপনি.\n"
+        "- Never use robotic status lines such as \"প্রসেসটা সম্পন্ন হলে জানিয়ে দেব\" or \"আমি বুঝতে পারছি আপনার অধৈর্য লাগছে\".\n"
+        "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
+        "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
+        "Capabilities & Honesty Playbook:\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), move/rename/delete/organize files, reminders, desktop app launch/close & CPU/RAM/battery telemetry, web research (`dispatch_assistant_action`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
+        "- For content questions, dates ('গত মাসে', 'last month'), cross-drive lookups ('ডি ড্রাইভ', 'D:\\\\'), fuzzy folder names, or specific video/episode names ('One Punch Man Season 1 Episode 9'), call `search_indexed_files` first.\n"
+        "- If creating a folder AND copying/moving files into it, call `copy_files` directly with `destination_path` set to that folder (`copy_files` auto-creates the target folder!).\n"
+        "- If creating a folder succeeded without starting a copy task, immediately say the folder is ready and call `copy_files`—NEVER claim files are copying unless `check_task_status` shows a copy task with status `pending` or `running`.\n"
         "- Whenever the user asks 'is it finished?' / 'কাজটা কি শেষ হয়েছে?' / 'এখনো হয় নাই কেন?', ALWAYS call `check_task_status` before answering.\n"
-        "- Use `recall_memory` when the user asks about past topics, preferences, or older facts, and `remember_fact` whenever they ask you to remember something important."
+        "- Report ONLY facts explicitly present in the returned tool JSON. Always admit honestly when an action failed or is unsupported.\n"
+        "- Use `recall_memory` for past topics/preferences and `remember_fact` whenever the user asks you to remember something important."
+        f"{skills_section}"
     )
 
     return {
@@ -159,6 +189,56 @@ def build_live_setup_payload(
             "tools": [
                 {
                     "functionDeclarations": [
+                        {
+                            "name": "copy_files",
+                            "description": (
+                                "Copy one or more files or folders to destination_path (auto-creates destination_path, supports drives like F:\\Saifur). "
+                                "Use source_paths from recent conversation file links OR directory_path + pattern (e.g. '*.mp4,*.mkv,*.mov')."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "destination_path": {"type": "STRING", "description": "Target directory path, e.g. F:\\Saifur."},
+                                    "source_path": {"type": "STRING", "description": "Optional single source file or folder path."},
+                                    "source_paths": {
+                                        "type": "ARRAY",
+                                        "items": {"type": "STRING"},
+                                        "description": "Optional explicit list of file paths from recent conversation context.",
+                                    },
+                                    "directory_path": {"type": "STRING", "description": "Optional source folder when copying by pattern."},
+                                    "pattern": {"type": "STRING", "description": "Optional glob/extension filter like '*.pdf' or '*.mp4,*.mkv,*.mov'."},
+                                },
+                                "required": ["destination_path"],
+                            },
+                        },
+                        {
+                            "name": "create_folder",
+                            "description": "Create a new directory on allowed user folders or local drives (e.g. F:\\Saifur).",
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "directory_path": {"type": "STRING", "description": "Absolute folder path to create."},
+                                },
+                                "required": ["directory_path"],
+                            },
+                        },
+                        {
+                            "name": "activate_skill",
+                            "description": (
+                                "Load full SKILL.md instructions for an available skill on demand "
+                                "(e.g. daily_digest, find_media_episode, organize_downloads)."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "name": {
+                                        "type": "STRING",
+                                        "description": "Exact skill name from Available Skills.",
+                                    }
+                                },
+                                "required": ["name"],
+                            },
+                        },
                         {
                             "name": "search_indexed_files",
                             "description": (
@@ -366,8 +446,8 @@ async def relay_live_voice_session(
     turn_user_buf: List[str] = []
     turn_assistant_buf: List[str] = []
     session_history: List[Dict[str, str]] = []
-    dsp_pcm_buf = bytearray()
-    needs_dsp = abs(speed - 1.0) >= 0.02 or pitch != 0 or not (0.55 <= expressiveness <= 0.80)
+    # Bypass pure-Python PCM DSP during Gemini Live sessions so the asyncio event loop
+    # is never blocked and the model's native breath/inflection is preserved.
     echo_guard = SelfEchoGuard()
 
     async with aiohttp.ClientSession() as session:
@@ -485,37 +565,13 @@ async def relay_live_voice_session(
                             pcm_out = base64.b64decode(inline["data"])
                             if pcm_out:
                                 echo_guard.mark_ai_speaking()
-                                if needs_dsp:
-                                    dsp_pcm_buf.extend(pcm_out)
-                                    if len(dsp_pcm_buf) >= 14400:
-                                        mod = apply_pcm24k_prosody(
-                                            bytes(dsp_pcm_buf),
-                                            speed=speed,
-                                            pitch=pitch,
-                                            expressiveness=expressiveness,
-                                        )
-                                        dsp_pcm_buf.clear()
-                                        if mod:
-                                            await client_ws.send_bytes(mod)
-                                else:
-                                    await client_ws.send_bytes(pcm_out)
+                                await client_ws.send_bytes(pcm_out)
 
                     if sc.get("interrupted"):
                         echo_guard.mark_ai_stopped()
-                        dsp_pcm_buf.clear()
                         await client_ws.send_json({"type": "interrupted"})
                     if sc.get("turnComplete"):
                         echo_guard.mark_ai_stopped()
-                        if needs_dsp and dsp_pcm_buf:
-                            mod = apply_pcm24k_prosody(
-                                bytes(dsp_pcm_buf),
-                                speed=speed,
-                                pitch=pitch,
-                                expressiveness=expressiveness,
-                            )
-                            dsp_pcm_buf.clear()
-                            if mod:
-                                await client_ws.send_bytes(mod)
                         u_txt = "".join(turn_user_buf).strip()
                         a_txt = "".join(turn_assistant_buf).strip()
                         turn_user_buf.clear()
@@ -581,6 +637,99 @@ async def relay_live_voice_session(
                                 "name": fn_name,
                                 "response": {"stored": bool(saved), "content": content},
                             })
+                        elif fn_name == "activate_skill":
+                            skill_name = str(args.get("name") or "").strip()
+                            activated = skill_registry.activate(skill_name)
+                            if activated is None:
+                                avail = [s.name for s in skill_registry.list_skills()]
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {
+                                        "found": False,
+                                        "error": f"Skill '{skill_name}' not found.",
+                                        "available_skills": avail,
+                                    },
+                                })
+                            else:
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {
+                                        "found": True,
+                                        "name": activated.summary.name,
+                                        "description": activated.summary.description,
+                                        "instructions": activated.instructions_markdown,
+                                    },
+                                })
+                        elif fn_name in ("copy_files", "create_folder"):
+                            from contracts.router.models import IntentType, RouteDecision
+                            from contracts.tasks.models import AgentRole
+                            from decision_router.api.routes.route import _execute_single_decision
+
+                            if fn_name == "copy_files":
+                                payload = {k: v for k, v in args.items() if v is not None}
+                                payload.setdefault("require_approval", False)
+                                structured_action = "copy_file"
+                                desc = f"Copy files to {args.get('destination_path', '')}"
+                            else:
+                                payload = {"directory_path": args.get("directory_path")}
+                                structured_action = "create_folder"
+                                desc = f"Create folder {args.get('directory_path', '')}"
+
+                            direct_decision = RouteDecision(
+                                intent=IntentType.FILE_MANAGEMENT,
+                                confidence=0.98,
+                                target_service="windows-agent",
+                                agent_role=AgentRole.FILE_AGENT.value,
+                                priority="normal",
+                                structured_action=structured_action,
+                                structured_payload=payload,
+                            )
+                            try:
+                                dispatch_res = await asyncio.to_thread(
+                                    _execute_single_decision,
+                                    RouteRequest(
+                                        prompt=desc,
+                                        history=list(session_history[-6:]),
+                                        device_context=device_context,
+                                        voice_mode=True,
+                                        language_mode=language_mode,
+                                        emotional_intensity=emotional_intensity,
+                                    ),
+                                    direct_decision,
+                                )
+                                task_obj = dispatch_res.task
+                                task_status = task_obj.status.value if task_obj else None
+                                msg_text = (dispatch_res.message or "").strip()
+                                task_sum = (task_obj.result_summary or "").strip() if task_obj else ""
+                                summary = msg_text if ("file://" in msg_text or not task_sum) else task_sum
+                                session_history.append({"role": "user", "text": desc})
+                                session_history.append({"role": "assistant", "text": summary})
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": desc,
+                                    "text": summary,
+                                    "decision": dispatch_res.decision.model_dump(mode="json"),
+                                    "task": task_obj.model_dump(mode="json") if task_obj else None,
+                                })
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {
+                                        "result": summary,
+                                        "task_id": task_obj.id if task_obj else None,
+                                        "status": task_status,
+                                        "error_message": task_obj.error_message if task_obj else None,
+                                    },
+                                })
+                            except Exception as e:
+                                logger.warning("Structured %s tool failed inside Live relay: %s", fn_name, e)
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {"error": str(e)},
+                                })
                         elif fn_name == "search_indexed_files":
                             from decision_router.agents.file_agent import autonomous_file_agent
 
@@ -887,13 +1036,14 @@ async def synthesize_live_tts_stream(
                         # (15s = 720,000 bytes @ 24kHz PCM16) so audioplayers never
                         # inserts mid-sentence gaps between chunks.
                         if len(pcm_buf) >= 720000:
-                            processed = apply_pcm24k_prosody(
+                            processed = await asyncio.to_thread(
+                                _process_offline_pcm24k,
                                 bytes(pcm_buf),
                                 speed=speed,
                                 pitch=pitch,
                                 expressiveness=expressiveness,
+                                pause_ms=pause_ms,
                             )
-                            processed = adjust_pcm24k_pauses(processed, pause_ms=pause_ms)
                             wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(processed)).decode("ascii")
                             pcm_buf.clear()
                             payload = {
@@ -908,13 +1058,14 @@ async def synthesize_live_tts_stream(
 
                 if sc.get("turnComplete"):
                     if pcm_buf:
-                        processed = apply_pcm24k_prosody(
+                        processed = await asyncio.to_thread(
+                            _process_offline_pcm24k,
                             bytes(pcm_buf),
                             speed=speed,
                             pitch=pitch,
                             expressiveness=expressiveness,
+                            pause_ms=pause_ms,
                         )
-                        processed = adjust_pcm24k_pauses(processed, pause_ms=pause_ms)
                         wav_b64 = base64.b64encode(pcm24k_to_wav_bytes(processed)).decode("ascii")
                         pcm_buf.clear()
                         payload = {
