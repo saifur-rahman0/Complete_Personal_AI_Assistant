@@ -504,11 +504,23 @@ class ContextualMemoryStore:
                 )
                 expired_working += 1
 
-        # 3. Promote high-value Short-Term -> Long-Term
+        # 3. Promote high-value durable Short-Term -> Long-Term (gated by is_durable_fact)
         stm_items = repo.list(tier=MemoryTier.SHORT_TERM, include_archived=False)
         remaining_stm: List[MemoryEntryResponse] = []
         for item in stm_items:
-            if item.recall_count >= req.stm_promotion_threshold or (item.importance >= 0.78 and item.confidence >= 0.8):
+            meets_threshold = (
+                item.recall_count >= req.stm_promotion_threshold
+                or (item.importance >= 0.78 and item.confidence >= 0.8)
+            )
+            durable = False
+            if meets_threshold:
+                durable, _reason = is_durable_fact(
+                    item.content,
+                    category=item.category,
+                    source=item.source,
+                    tags=item.tags,
+                )
+            if meets_threshold and durable:
                 repo.save(item.model_copy(update={"tier": MemoryTier.LONG_TERM, "updated_at": now}))
                 promoted += 1
                 repo.log_event(

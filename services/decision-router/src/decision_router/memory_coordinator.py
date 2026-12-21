@@ -250,6 +250,28 @@ class CognitiveMemoryCoordinator:
         )
         t.start()
 
+    @staticmethod
+    def _is_noisy_working_note(note: str) -> bool:
+        low = " ".join((note or "").lower().split())
+        if len(low) < 10:
+            return True
+        noisy_phrases = (
+            "user asked if ",
+            "user asked to inspect",
+            "user asked where ",
+            "in bengali",
+            "in bangla",
+            "impatient about",
+            "expressed frustration",
+            "had to manually delete",
+            "requested to clear",
+            "requested to open ",
+            "requested a list of ",
+            "assist the user with",
+            "feeling overwhelmed while developing",
+        )
+        return any(p in low for p in noisy_phrases)
+
     def _run_continuous_learning(
         self,
         *,
@@ -272,7 +294,7 @@ class CognitiveMemoryCoordinator:
             stored_any = False
             if extracted:
                 working_note = (extracted.get("working_note") or "").strip()
-                if working_note:
+                if working_note and not self._is_noisy_working_note(working_note):
                     self.store_memory_sync(
                         content=working_note,
                         category=MemoryCategory.CONTEXT,

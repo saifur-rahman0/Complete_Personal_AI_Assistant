@@ -71,6 +71,14 @@ def is_durable_fact(
     if any(low.startswith(p) for p in _TRANSIENT_PREFIXES):
         return False, "transient_tool_output"
 
+    if re.search(
+        r"^(?:the\s+)?user\s+(?:requested|asked\s+(?:to|if|where|when|how|for)|"
+        r"had\s+to\s+manually|is\s+feeling\s+(?:impatient|frustrated|stressed|overwhelmed)|"
+        r"wants\s+(?:jarvis|the\s+assistant)\s+to\s+(?:read|open|check|list|clear|delete|search))",
+        low,
+    ):
+        return False, "transient_request_or_mood"
+
     if re.search(r"\b(?:127\.0\.0\.1:\d+|localhost:\d+|status_code=\d{3}|http/1\.\d)\b", low):
         return False, "transient_system_log"
 

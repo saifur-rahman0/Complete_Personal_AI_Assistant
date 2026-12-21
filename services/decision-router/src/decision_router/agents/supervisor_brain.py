@@ -503,8 +503,8 @@ class SupervisorBrain:
         roles: List[str] = []
 
         needs_file = any(k in low for k in ("cv", "resume", "pdf", "docx", "file", "folder", "read the ", "document", "ডকুমেন্ট", "ফাইল"))
-        needs_web = any(k in low for k in ("search for", "search online", "web", "job opening", "news", "internet", "online"))
-        needs_memory = any(k in low for k in ("save into memory", "save to memory", "cognitive memory", "into memory", "in memory", "remember", "মনে রাখ"))
+        needs_web = any(k in low for k in ("search for", "search online", "web", "job opening", "news", "internet", "online", "রিসার্চ", "ওয়েব", "ওয়েব", "অনলাইন"))
+        needs_memory = any(k in low for k in ("save into memory", "save to memory", "cognitive memory", "into memory", "in memory", "remember", "নোট আকারে সেভ", "সেভ করে রাখ", "মনে রাখ"))
         needs_tasks = any(k in low for k in ("create application task", "create task", "schedule reminder", "reminders", "deadline", "remind me", "রিমাইন্ডার"))
         needs_desktop = any(k in low for k in ("launch ", "open chrome", "open notepad", "cpu", "battery", "telemetry"))
 

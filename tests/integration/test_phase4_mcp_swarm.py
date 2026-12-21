@@ -328,3 +328,87 @@ def test_gateway_skips_raw_json_agent_completed_messages():
     assert _is_raw_json_blob('{"working": [{"id": "1"}]}') is True
     assert _is_raw_json_blob('  [{"a": 1}]  ') is True
     assert _is_raw_json_blob("Memory overview — Long-Term: 2, Short-Term: 1.") is False
+
+
+def test_detect_missed_live_action_catches_roleplay_lies():
+    from decision_router.voice.live_relay import detect_missed_live_action
+
+    # 1. Clear-memory lie without tool call
+    res1 = detect_missed_live_action(
+        "আমার সব মেমোরি ডিলিট করে দাও।",
+        "আমি এখনই আমার সব মেমোরি রিসেট করে দিচ্ছি যাতে তুমি ফ্রেশ শুরু করতে পারো।",
+        turn_called_tool=False,
+    )
+    assert res1 is not None and res1["kind"] == "clear_memory_lie"
+
+    # 2. Research delegation promise without tool call
+    res2 = detect_missed_live_action(
+        "বাংলাদেশে ব্যাংকের অবস্থান ডিটেইলসে নোট আকারে সেভ করে রাখো।",
+        "এই কাজটার জন্য আমি রিসার্চ এজেন্টকে কাজে লাগিয়ে দিচ্ছি। তারা বিস্তারিত তথ্য খুঁজে নোট তৈরি করে ফেলবে।",
+        turn_called_tool=False,
+    )
+    assert res2 is not None and res2["kind"] == "delegate" and res2["role"] == "research_agent"
+
+    # 3. Follow-up status check without tool call
+    res3 = detect_missed_live_action(
+        "রিসার্চ কি শেষ হইছে?",
+        "আমি খেয়াল রাখছি, কাজটা শেষ হওয়া মাত্রই জানিয়ে দেব।",
+        turn_called_tool=False,
+    )
+    assert res3 is not None and res3["kind"] == "status_check"
+
+    # 4. Never triggers when Gemini actually called a tool!
+    assert detect_missed_live_action("রিসার্চ কি শেষ হইছে?", "চলছে", turn_called_tool=True) is None
+
+
+def test_consolidate_does_not_promote_non_durable_stm_to_ltm(tmp_path):
+    from automation_service.domain.memory_store import ContextualMemoryStore
+    from automation_service.repository.sqlite_memory import SqliteMemoryRepository
+    from contracts.memory.models import (
+        MemoryCategory,
+        MemoryConsolidateRequest,
+        MemoryEntryCreate,
+        MemoryTier,
+    )
+
+    repo = SqliteMemoryRepository(db_path=str(tmp_path / "gate_consolidate.db"))
+    store = ContextualMemoryStore(repo=repo)
+    noisy = store.store_memory(
+        MemoryEntryCreate(
+            content="User requested to open Notepad",
+            category=MemoryCategory.CONTEXT,
+            tier=MemoryTier.SHORT_TERM,
+            importance=0.9,
+            confidence=0.95,
+            source="auto_learned",
+        )
+    )
+    durable = store.store_memory(
+        MemoryEntryCreate(
+            content="User prefers concise Banglish replies during coding.",
+            category=MemoryCategory.PREFERENCE,
+            tier=MemoryTier.SHORT_TERM,
+            importance=0.9,
+            confidence=0.95,
+            source="auto_learned",
+        )
+    )
+    res = store.consolidate(MemoryConsolidateRequest(stm_promotion_threshold=1))
+    assert res.promoted_to_long_term == 1
+    assert repo.get(noisy.id).tier == MemoryTier.SHORT_TERM
+    assert repo.get(durable.id).tier == MemoryTier.LONG_TERM
+
+
+def test_noisy_working_note_filter_and_bangla_compound_detection():
+    from decision_router.agents.supervisor_brain import SupervisorBrain
+    from decision_router.memory_coordinator import CognitiveMemoryCoordinator
+
+    assert CognitiveMemoryCoordinator._is_noisy_working_note("User asked if the research is finished in Bengali.") is True
+    assert CognitiveMemoryCoordinator._is_noisy_working_note("User is feeling impatient about agent progress.") is True
+    assert CognitiveMemoryCoordinator._is_noisy_working_note("Building a FastAPI microservice for bank data.") is False
+
+    pipeline = SupervisorBrain.detect_compound_pipeline(
+        "বাংলাদেশে ব্যাংকের অবস্থান নিয়ে ওয়েব রিসার্চ করে নোট আকারে সেভ করে রাখো"
+    )
+    assert "research_agent" in pipeline
+    assert "memory_agent" in pipeline

@@ -5,6 +5,7 @@ import base64
 from collections import OrderedDict
 import json
 import logging
+import re
 import struct
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
@@ -44,6 +45,65 @@ LIVE_VOICE_MAP: Dict[str, str] = {
 def resolve_live_voice_name(voice_id: str) -> str:
     """Returns the Gemini Live prebuilt voice name matching the configured profile."""
     return LIVE_VOICE_MAP.get(voice_id, "Aoede")
+
+
+_LIVE_CLEAR_USER_RE = re.compile(
+    r"\b(?:clear|delete|wipe|reset|erase)\s+(?:all|every|my)?\s*(?:memor(?:y|ies)|profile)\b|"
+    r"(?:সব\s*মেমোরি|মেমোরি(?:গুলা|গুলো)?\s*(?:ডিলিট|ক্লিয়ার|মুছে|রিসেট))",
+    re.IGNORECASE,
+)
+_LIVE_CLEAR_CLAIM_RE = re.compile(
+    r"\b(?:clearing|deleting|wiping|resetting|erasing)\s+(?:all|your|my)?\s*(?:memor(?:y|ies))\b|"
+    r"(?:রিসেট\s*করে\s*দিচ্ছি|মুছে\s*দিচ্ছি|ডিলিট\s*করে\s*দিচ্ছি|ক্লিয়ার\s*করে\s*দিচ্ছি)",
+    re.IGNORECASE,
+)
+_LIVE_RESEARCH_PROMISE_RE = re.compile(
+    r"(?:রিসার্চ\s*এজেন্টকে|research\s+agent|কাজে\s*লাগিয়ে\s*দিচ্ছি|কাজে\s*লাগিয়ে\s*দিচ্ছি|"
+    r"খুঁজে\s*নোট\s*তৈরি|delegat(?:e|ed|ing)\s+to\s+(?:the\s+)?research)",
+    re.IGNORECASE,
+)
+_LIVE_RESEARCH_USER_RE = re.compile(
+    r"\b(?:web\s+research|search\s+(?:the\s+)?web|research\s+about|look\s+up\s+online)\b|"
+    r"(?:ওয়েব\s*রিসার্চ|ওয়েব\s*রিসার্চ|রিসার্চ\s*করে|অনলাইন\s*খুঁজে)",
+    re.IGNORECASE,
+)
+_LIVE_FILE_PROMISE_RE = re.compile(
+    r"(?:ফাইল\s*এজেন্টকে|file\s+agent|delegat(?:e|ed|ing)\s+to\s+(?:the\s+)?file)",
+    re.IGNORECASE,
+)
+_LIVE_STATUS_USER_RE = re.compile(
+    r"\b(?:is\s+it\s+(?:done|finished)|did\s+it\s+finish|why\s+is\s+it\s+taking|no\s+agent\s+is\s+working|status\??)\b|"
+    r"(?:শেষ\s*হইছে|শেষ\s*হয়েছে|শেষ\s*হয়েছে|হয়েছে\??|হয়েছে\??|কোনো\s*এজেন্টই?\s*কাজ\s*করতেছে\s*না|কই,\s*কিছু\s*তো)",
+    re.IGNORECASE,
+)
+
+
+def detect_missed_live_action(
+    user_text: str,
+    assistant_text: str,
+    *,
+    turn_called_tool: bool,
+) -> Optional[Dict[str, str]]:
+    """
+    Safety net for Gemini Live native-audio mode: detects when the model promised
+    or implied a background action/reset/status check WITHOUT calling any tool.
+    """
+    if turn_called_tool:
+        return None
+    u = " ".join((user_text or "").split()).strip()
+    a = " ".join((assistant_text or "").split()).strip()
+    if not u and not a:
+        return None
+
+    if _LIVE_CLEAR_USER_RE.search(u) and _LIVE_CLEAR_CLAIM_RE.search(a):
+        return {"kind": "clear_memory_lie"}
+    if _LIVE_RESEARCH_PROMISE_RE.search(a) or (_LIVE_RESEARCH_USER_RE.search(u) and len(u.split()) >= 5):
+        return {"kind": "delegate", "role": "research_agent", "goal": u}
+    if _LIVE_FILE_PROMISE_RE.search(a) and u:
+        return {"kind": "delegate", "role": "file_agent", "goal": u}
+    if _LIVE_STATUS_USER_RE.search(u):
+        return {"kind": "status_check"}
+    return None
 
 
 def _build_prosody_guidance(
@@ -169,6 +229,7 @@ def build_live_setup_payload(
         "- Whenever the user asks 'is it finished?' / 'কাজটা কি শেষ হয়েছে?' / 'এখনো হয় নাই কেন?', ALWAYS call `check_task_status` before answering.\n"
         "- Report ONLY facts explicitly present in the returned tool JSON. Always admit honestly when an action failed or is unsupported.\n"
         "- STATUS HONESTY RULE: Whenever the user asks 'হয়েছে?', 'status?', 'why is it taking long?', or follows up on a background agent, ALWAYS call `check_task_status` first. NEVER say 'still running' or 'I'm checking again' without calling the tool.\n"
+        "- IRONCLAD NO-ROLEPLAY RULE: NEVER say 'রিসার্চ এজেন্টকে কাজে লাগিয়ে দিচ্ছি', 'মেমোরি রিসেট করে দিচ্ছি', 'নজরে রাখছি', 'খেয়াল রাখছি', or 'sending to Research Agent' UNLESS you actually emitted the matching tool call (`delegate_to_agent`, `remember_fact`, `check_task_status`, etc.) in THIS turn and got its `toolResponse`. For clearing/deleting all memories, honestly tell the user right away to open **Memory & Knowledge** and click **Clear** on the section they want to erase.\n"
         "- CRITICAL MEMORY RULE: NEVER claim you saved CV details, email, phone, skills, or facts into memory unless `remember_fact` returned `stored: true` in THIS turn. When saving facts from a CV or document you already found, call `remember_fact` for the concrete extracted details (name, email, phone, education, skills) — never say it is saved without calling the tool first.\n"
         "- Use `recall_memory` for past topics, preferences, OR when the user asks what is currently in your memory."
         f"{skills_section}"
@@ -494,6 +555,117 @@ async def relay_live_voice_session(
     echo_guard = SelfEchoGuard()
     bg_tasks: set[asyncio.Task[Any]] = set()
     live_workflows: Dict[str, Dict[str, Any]] = {}
+    turn_called_tool = False
+
+    def _launch_bg_delegate(role: str, task_goal: str, wid: str) -> None:
+        from contracts.gateway.models import GatewayEventType
+        from decision_router.agents.orchestrator import agent_orchestrator
+        from decision_router.agents.supervisor_brain import supervisor_brain
+
+        live_workflows[wid] = {
+            "id": wid,
+            "agent": role,
+            "goal": task_goal[:180],
+            "status": "running",
+            "summary": None,
+        }
+
+        async def _bg_delegate() -> None:
+            try:
+                await client_ws.send_json({
+                    "type": "agent_update",
+                    "workflow_id": wid,
+                    "agent": role,
+                    "status": "running",
+                    "goal": task_goal,
+                })
+                pipeline = supervisor_brain.detect_compound_pipeline(task_goal, primary_role=role)
+                if len(pipeline) >= 2:
+                    out = await asyncio.to_thread(
+                        supervisor_brain.coordinate_compound_goal,
+                        task_goal,
+                        primary_role=role,
+                        correlation_id=wid,
+                    )
+                else:
+                    out = await asyncio.to_thread(
+                        supervisor_brain.run_mcp_specialist,
+                        role,
+                        task_goal,
+                        correlation_id=wid,
+                    )
+                ok_flag = bool(out.get("ok"))
+                raw_summary = str(out.get("message") or "").strip()
+                if (raw_summary.startswith("{") and raw_summary.endswith("}")) or (
+                    raw_summary.startswith("[") and raw_summary.endswith("]")
+                ):
+                    summary_txt = f"{role} finished returning structured data; check the Agent Brain stream for details."
+                else:
+                    summary_txt = raw_summary or f"{role} finished."
+                live_workflows[wid] = {
+                    "id": wid,
+                    "agent": role,
+                    "goal": task_goal[:180],
+                    "status": "completed" if ok_flag else "needs_follow_up",
+                    "summary": summary_txt[:350],
+                }
+                await client_ws.send_json({
+                    "type": "task_completed",
+                    "workflow_id": wid,
+                    "agent": role,
+                    "ok": ok_flag,
+                    "text": summary_txt,
+                })
+                agent_orchestrator.push_gateway_event(
+                    GatewayEventType.AGENT_COMPLETED,
+                    {
+                        "job_id": wid,
+                        "agent_role": role,
+                        "message": summary_txt,
+                        "speak_aloud": False,
+                    },
+                    device_id=device_context,
+                )
+                if not gemini_ws.closed:
+                    status_word = "COMPLETED" if ok_flag else "NEEDS_USER_ACTION_OR_FAILED"
+                    await gemini_ws.send_str(json.dumps({
+                        "clientContent": {
+                            "turns": [{
+                                "role": "user",
+                                "parts": [{
+                                    "text": (
+                                        f"[SYSTEM UPDATE — Background agent '{role}' workflow {wid} is {status_word}]. "
+                                        f"Result: {summary_txt[:450]}. "
+                                        "Briefly and warmly tell the user this exact outcome in 1-2 natural spoken sentences."
+                                    )
+                                }],
+                            }],
+                            "turnComplete": True,
+                        }
+                    }))
+            except Exception as ex:
+                logger.warning("Background delegate '%s' failed: %s", role, ex)
+                live_workflows[wid] = {
+                    "id": wid,
+                    "agent": role,
+                    "goal": task_goal[:180],
+                    "status": "failed",
+                    "summary": str(ex)[:260],
+                }
+                try:
+                    await client_ws.send_json({
+                        "type": "task_completed",
+                        "workflow_id": wid,
+                        "agent": role,
+                        "ok": False,
+                        "text": str(ex),
+                    })
+                except Exception:
+                    pass
+
+        bg_t = asyncio.create_task(_bg_delegate())
+        bg_tasks.add(bg_t)
+        bg_t.add_done_callback(bg_tasks.discard)
 
     async with aiohttp.ClientSession() as session:
         try:
@@ -570,6 +742,7 @@ async def relay_live_voice_session(
                         break
 
         async def _gemini_to_client() -> None:
+            nonlocal turn_called_tool
             async for msg in gemini_ws:
                 if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
@@ -633,11 +806,84 @@ async def relay_live_voice_session(
                                 assistant_reply=a_txt,
                                 source="voice_live",
                             )
+                        missed = detect_missed_live_action(
+                            u_txt,
+                            a_txt,
+                            turn_called_tool=turn_called_tool,
+                        )
+                        turn_called_tool = False
+                        if missed:
+                            kind = missed["kind"]
+                            if kind == "delegate":
+                                from uuid import uuid4
+
+                                wid = f"wf_{uuid4().hex[:8]}"
+                                logger.info(
+                                    "Missed Live tool call auto-dispatched: role=%s wf=%s goal=%s",
+                                    missed["role"],
+                                    wid,
+                                    missed["goal"][:80],
+                                )
+                                _launch_bg_delegate(missed["role"], missed["goal"], wid)
+                            elif kind == "clear_memory_lie":
+                                honest = (
+                                    "মেমোরিগুলো অটোমেটিক ডিলিট হয়নি—নিরাপত্তার জন্য কনফার্মেশন দরকার। "
+                                    "দয়া করে **Memory & Knowledge** পেজে গিয়ে যে সেকশন মুছতে চাও সেটার **Clear** বাটনে ক্লিক করো।"
+                                )
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": "clear_memory_confirmation",
+                                    "text": honest,
+                                    "task": None,
+                                })
+                                if not gemini_ws.closed:
+                                    await gemini_ws.send_str(json.dumps({
+                                        "clientContent": {
+                                            "turns": [{
+                                                "role": "user",
+                                                "parts": [{
+                                                    "text": (
+                                                        "[SYSTEM CORRECTION] You told the user you are resetting memory, "
+                                                        "but NO delete tool exists and NOTHING was deleted. "
+                                                        "Immediately apologize briefly and tell them honestly to open "
+                                                        "Memory & Knowledge and click Clear."
+                                                    )
+                                                }],
+                                            }],
+                                            "turnComplete": True,
+                                        }
+                                    }))
+                            elif kind == "status_check":
+                                wf_list = list(live_workflows.values())[-5:]
+                                if wf_list:
+                                    wf_summary = "; ".join(
+                                        f"{w['agent']} ({w['status']}): {w.get('summary') or w.get('goal')}"
+                                        for w in wf_list
+                                    )
+                                else:
+                                    wf_summary = "No background agent workflow was started or is running right now."
+                                if not gemini_ws.closed:
+                                    await gemini_ws.send_str(json.dumps({
+                                        "clientContent": {
+                                            "turns": [{
+                                                "role": "user",
+                                                "parts": [{
+                                                    "text": (
+                                                        f"[SYSTEM STATUS TRUTH] Live workflows: {wf_summary}. "
+                                                        "Tell the user this EXACT status honestly in 1-2 short natural sentences. "
+                                                        "If none is running, admit honestly and ask if you should start it now."
+                                                    )
+                                                }],
+                                            }],
+                                            "turnComplete": True,
+                                        }
+                                    }))
                         await client_ws.send_json({"type": "turn_complete", "echo_guard": echo_guard.snapshot()})
 
                 # 2. Workstation + cognitive memory tool calls from Gemini Live
                 tool_call = data.get("toolCall")
                 if tool_call:
+                    turn_called_tool = True
                     responses = []
                     for fn in tool_call.get("functionCalls", []):
                         fn_id = fn.get("id", "")
@@ -842,20 +1088,10 @@ async def relay_live_voice_session(
                                     responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
                         elif fn_name == "delegate_to_agent":
                             from uuid import uuid4
-                            from contracts.gateway.models import GatewayEventType
-                            from decision_router.agents.orchestrator import agent_orchestrator
-                            from decision_router.agents.supervisor_brain import supervisor_brain
 
                             agent_role = str(args.get("agent_role") or "file_agent").strip().lower()
                             goal = str(args.get("goal") or "").strip()
                             wf_id = f"wf_{uuid4().hex[:8]}"
-                            live_workflows[wf_id] = {
-                                "id": wf_id,
-                                "agent": agent_role,
-                                "goal": goal[:180],
-                                "status": "running",
-                                "summary": None,
-                            }
 
                             # Immediately return running state so Gemini Live keeps talking naturally!
                             responses.append({
@@ -868,104 +1104,7 @@ async def relay_live_voice_session(
                                     "note": "Running in background; completion will arrive asynchronously.",
                                 },
                             })
-
-                            async def _bg_delegate(role: str = agent_role, task_goal: str = goal, wid: str = wf_id) -> None:
-                                try:
-                                    await client_ws.send_json({
-                                        "type": "agent_update",
-                                        "workflow_id": wid,
-                                        "agent": role,
-                                        "status": "running",
-                                        "goal": task_goal,
-                                    })
-                                    pipeline = supervisor_brain.detect_compound_pipeline(task_goal, primary_role=role)
-                                    if len(pipeline) >= 2:
-                                        out = await asyncio.to_thread(
-                                            supervisor_brain.coordinate_compound_goal,
-                                            task_goal,
-                                            primary_role=role,
-                                            correlation_id=wid,
-                                        )
-                                    else:
-                                        out = await asyncio.to_thread(
-                                            supervisor_brain.run_mcp_specialist,
-                                            role,
-                                            task_goal,
-                                            correlation_id=wid,
-                                        )
-                                    ok_flag = bool(out.get("ok"))
-                                    raw_summary = str(out.get("message") or "").strip()
-                                    if (raw_summary.startswith("{") and raw_summary.endswith("}")) or (
-                                        raw_summary.startswith("[") and raw_summary.endswith("]")
-                                    ):
-                                        summary_txt = f"{role} finished returning structured data; check the Agent Brain stream for details."
-                                    else:
-                                        summary_txt = raw_summary or f"{role} finished."
-                                    live_workflows[wid] = {
-                                        "id": wid,
-                                        "agent": role,
-                                        "goal": task_goal[:180],
-                                        "status": "completed" if ok_flag else "needs_follow_up",
-                                        "summary": summary_txt[:350],
-                                    }
-                                    await client_ws.send_json({
-                                        "type": "task_completed",
-                                        "workflow_id": wid,
-                                        "agent": role,
-                                        "ok": ok_flag,
-                                        "text": summary_txt,
-                                    })
-                                    agent_orchestrator.push_gateway_event(
-                                        GatewayEventType.AGENT_COMPLETED,
-                                        {
-                                            "job_id": wid,
-                                            "agent_role": role,
-                                            "message": summary_txt,
-                                            "speak_aloud": False,
-                                        },
-                                        device_id=device_context,
-                                    )
-                                    # Notify Gemini Live directly so it knows the background agent finished
-                                    if not gemini_ws.closed:
-                                        status_word = "COMPLETED" if ok_flag else "NEEDS_USER_ACTION_OR_FAILED"
-                                        await gemini_ws.send_str(json.dumps({
-                                            "clientContent": {
-                                                "turns": [{
-                                                    "role": "user",
-                                                    "parts": [{
-                                                        "text": (
-                                                            f"[SYSTEM UPDATE — Background agent '{role}' workflow {wid} is {status_word}]. "
-                                                            f"Result: {summary_txt[:450]}. "
-                                                            "Briefly and warmly tell the user this exact outcome in 1-2 natural spoken sentences."
-                                                        )
-                                                    }],
-                                                }],
-                                                "turnComplete": True,
-                                            }
-                                        }))
-                                except Exception as ex:
-                                    logger.warning("Background delegate '%s' failed: %s", role, ex)
-                                    live_workflows[wid] = {
-                                        "id": wid,
-                                        "agent": role,
-                                        "goal": task_goal[:180],
-                                        "status": "failed",
-                                        "summary": str(ex)[:260],
-                                    }
-                                    try:
-                                        await client_ws.send_json({
-                                            "type": "task_completed",
-                                            "workflow_id": wid,
-                                            "agent": role,
-                                            "ok": False,
-                                            "text": str(ex),
-                                        })
-                                    except Exception:
-                                        pass
-
-                            bg_t = asyncio.create_task(_bg_delegate())
-                            bg_tasks.add(bg_t)
-                            bg_t.add_done_callback(bg_tasks.discard)
+                            _launch_bg_delegate(agent_role, goal, wf_id)
                         elif fn_name == "activate_skill":
                             skill_name = str(args.get("name") or "").strip()
                             activated = skill_registry.activate(skill_name)
