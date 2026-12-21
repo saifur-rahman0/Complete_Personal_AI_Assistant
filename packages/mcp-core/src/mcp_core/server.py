@@ -30,6 +30,67 @@ ConfirmTokenVerifier = Callable[[str, str, Dict[str, Any]], tuple[bool, str]]
 EventCallback = Callable[[MCPStreamEvent], None]
 
 
+def _format_tool_output_text(raw_out: Any) -> str:
+    """Formats MCP tool outputs into clean, concise human-readable text for chat & agents."""
+    if isinstance(raw_out, str):
+        return raw_out
+    if isinstance(raw_out, dict):
+        explicit = raw_out.get("message") or raw_out.get("summary") or raw_out.get("result_summary")
+        if explicit:
+            return str(explicit)
+        if isinstance(raw_out.get("formatted_context"), str) and raw_out["formatted_context"].strip():
+            return raw_out["formatted_context"].strip()
+        # Handle get_tier_documents payload
+        if isinstance(raw_out.get("documents"), dict) and isinstance(raw_out.get("counts"), dict):
+            counts = raw_out["counts"]
+            docs = raw_out["documents"]
+            lines = [
+                f"Memory overview — Long-Term: {counts.get('long_term', 0)}, "
+                f"Short-Term: {counts.get('short_term', 0)}, "
+                f"Working: {counts.get('working', 0)}, "
+                f"Archived: {counts.get('archival', 0)}."
+            ]
+            for key, label in (
+                ("long_term", "Long-Term"),
+                ("short_term", "Short-Term"),
+                ("working", "Working"),
+                ("archival", "Archived"),
+            ):
+                block = str(docs.get(key) or "").strip()
+                if block:
+                    preview = [ln.strip() for ln in block.splitlines() if ln.strip()][:3]
+                    lines.append(f"{label}: " + "; ".join(p[:80] for p in preview))
+            return "\n".join(lines)
+        # Handle recall_memory payload with tier lists
+        if any(isinstance(raw_out.get(k), list) for k in ("working", "short_term", "long_term", "archival")):
+            sections = []
+            for key, label in (
+                ("long_term", "Long-Term"),
+                ("short_term", "Short-Term"),
+                ("working", "Working"),
+                ("archival", "Archived"),
+            ):
+                items = raw_out.get(key) or []
+                if isinstance(items, list) and items:
+                    snippets = [
+                        str(it.get("content") if isinstance(it, dict) else it).strip()[:90]
+                        for it in items[:4]
+                    ]
+                    snippets = [s for s in snippets if s]
+                    if snippets:
+                        sections.append(f"{label} ({len(items)}): " + "; ".join(snippets))
+            return "\n".join(sections) if sections else "No matching memories found."
+        if raw_out.get("content"):
+            tier = raw_out.get("tier")
+            prefix = f"Saved ({tier}): " if tier else ""
+            return f"{prefix}{raw_out['content']}"
+        if raw_out.get("title"):
+            st = raw_out.get("status")
+            return f"{raw_out['title']}" + (f" [{st}]" if st else "")
+        return json.dumps(raw_out, ensure_ascii=False)[:350]
+    return str(raw_out)
+
+
 class _RegisteredTool:
     def __init__(
         self,
@@ -228,23 +289,7 @@ class MCPNamespaceServer:
             if isinstance(raw_out, ToolCallResult):
                 result_obj = raw_out
             else:
-                if isinstance(raw_out, str):
-                    text_val = raw_out
-                elif isinstance(raw_out, dict):
-                    explicit = raw_out.get("message") or raw_out.get("summary") or raw_out.get("result_summary")
-                    if explicit:
-                        text_val = str(explicit)
-                    elif raw_out.get("content"):
-                        tier = raw_out.get("tier")
-                        prefix = f"Saved ({tier}): " if tier else ""
-                        text_val = f"{prefix}{raw_out['content']}"
-                    elif raw_out.get("title"):
-                        st = raw_out.get("status")
-                        text_val = f"{raw_out['title']}" + (f" [{st}]" if st else "")
-                    else:
-                        text_val = json.dumps(raw_out, ensure_ascii=False)[:350]
-                else:
-                    text_val = str(raw_out)
+                text_val = _format_tool_output_text(raw_out)
                 result_obj = ToolCallResult(
                     ok=True,
                     namespace=self.namespace,

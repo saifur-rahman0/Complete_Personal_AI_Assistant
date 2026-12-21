@@ -262,3 +262,69 @@ def test_memory_agent_periodic_organize_via_mcp():
     assert "3 merged" in out["summary"]
     traces = [t for t in agent_orchestrator.get_traces(limit=30) if t.get("correlation_id") == "corr-memorg-1"]
     assert any(t["title"] == "MCP memory.consolidate_memory" for t in traces)
+
+
+def test_memory_agent_blocks_destructive_clear_and_inspects_cleanly():
+    from decision_router.agents.memory_agent import MemoryAgent, is_memory_inspection_request
+
+    hub = _mounted_hub()
+    called_tools = []
+    agent = MemoryAgent(mcp_client=hub, llm_fn=lambda _s, _u: None)
+
+    def _spy_post(base_url, path, body, **kwargs):
+        called_tools.append(path)
+        return {"working": [{"content": "Should not be called"}]}
+
+    with patch("mcp_hub.namespaces._http_post", side_effect=_spy_post):
+        out = agent.run(
+            "Clear all stored memories and reset user profile data.",
+            correlation_id="corr-clear-guard",
+        )
+    assert out["ok"] is False
+    assert out.get("needs_confirmation") is True
+    assert "Memory & Knowledge" in out["message"]
+    assert called_tools == []  # Never misrouted to recall_memory!
+
+    assert is_memory_inspection_request("তোমার মেমোরিতে কি কি আছে?") is True
+    with patch(
+        "mcp_hub.namespaces._http_get",
+        return_value={
+            "counts": {"long_term": 2, "short_term": 1, "working": 0, "archival": 0},
+            "documents": {
+                "long_term": "Name: Saifur Rahman\nPrefers Banglish",
+                "short_term": "Developing Jarvis",
+                "working": "",
+                "archival": "",
+            },
+        },
+    ):
+        plan = agent._fallback_plan("তোমার মেমোরিতে কি কি আছে?", agent.discover_tools())
+        assert plan is not None and plan["tool"] == "get_tier_documents"
+        inspect_out = agent.run("তোমার মেমোরিতে কি কি আছে?", correlation_id="corr-inspect-mem")
+    assert inspect_out["ok"] is True
+    assert "Memory overview" in inspect_out["message"]
+    assert "Saifur Rahman" in inspect_out["message"]
+    assert not inspect_out["message"].strip().startswith("{")
+
+
+def test_mcp_server_formats_recall_dict_human_readably():
+    from mcp_core.server import _format_tool_output_text
+
+    recall_payload = {
+        "working": [{"id": "w1", "content": "Developing Jarvis assistant"}],
+        "long_term": [{"id": "l1", "content": "Prefers Banglish replies"}],
+        "short_term": [],
+        "archival": [],
+    }
+    text = _format_tool_output_text(recall_payload)
+    assert not text.strip().startswith("{")
+    assert "Long-Term (1): Prefers Banglish replies" in text
+    assert "Working (1): Developing Jarvis assistant" in text
+
+
+def test_gateway_skips_raw_json_agent_completed_messages():
+    from gateway.api.routes.agents import _is_raw_json_blob
+
+    assert _is_raw_json_blob('{"working": [{"id": "1"}]}') is True
+    assert _is_raw_json_blob('  [{"a": 1}]  ') is True
+    assert _is_raw_json_blob("Memory overview — Long-Term: 2, Short-Term: 1.") is False

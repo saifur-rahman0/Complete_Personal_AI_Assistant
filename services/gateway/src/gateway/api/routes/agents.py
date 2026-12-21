@@ -23,6 +23,11 @@ class InternalEventRequest(BaseModel):
     payload: Dict[str, Any] = Field(default_factory=dict)
 
 
+def _is_raw_json_blob(text: str) -> bool:
+    s = (text or "").strip()
+    return (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]"))
+
+
 @router.post("/internal/events", summary="Internal microservice event ingestion pushing to WebSocket/SSE")
 async def ingest_internal_event(req: InternalEventRequest):
     # Persist proactive check-ins and background multi-agent completion reports to chat history
@@ -32,7 +37,7 @@ async def ingest_internal_event(req: InternalEventRequest):
             chat_store.add_message(role="assistant", text=msg, device="assistant")
     elif req.event_type == GatewayEventType.AGENT_COMPLETED:
         msg = str(req.payload.get("message") or "").strip()
-        if msg and req.payload.get("job_id"):
+        if msg and req.payload.get("job_id") and not _is_raw_json_blob(msg):
             chat_store.add_message(role="assistant", text=msg, device="assistant")
         task_obj = req.payload.get("task")
         if isinstance(task_obj, dict):

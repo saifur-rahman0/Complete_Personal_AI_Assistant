@@ -168,8 +168,9 @@ def build_live_setup_payload(
         "- If creating a folder succeeded without starting a copy task, immediately say the folder is ready and call `copy_files`—NEVER claim files are copying unless `check_task_status` shows a copy task with status `pending` or `running`.\n"
         "- Whenever the user asks 'is it finished?' / 'কাজটা কি শেষ হয়েছে?' / 'এখনো হয় নাই কেন?', ALWAYS call `check_task_status` before answering.\n"
         "- Report ONLY facts explicitly present in the returned tool JSON. Always admit honestly when an action failed or is unsupported.\n"
+        "- STATUS HONESTY RULE: Whenever the user asks 'হয়েছে?', 'status?', 'why is it taking long?', or follows up on a background agent, ALWAYS call `check_task_status` first. NEVER say 'still running' or 'I'm checking again' without calling the tool.\n"
         "- CRITICAL MEMORY RULE: NEVER claim you saved CV details, email, phone, skills, or facts into memory unless `remember_fact` returned `stored: true` in THIS turn. When saving facts from a CV or document you already found, call `remember_fact` for the concrete extracted details (name, email, phone, education, skills) — never say it is saved without calling the tool first.\n"
-        "- Use `recall_memory` for past topics/preferences and `remember_fact` whenever the user asks you to remember something important."
+        "- Use `recall_memory` for past topics, preferences, OR when the user asks what is currently in your memory."
         f"{skills_section}"
     )
 
@@ -492,6 +493,7 @@ async def relay_live_voice_session(
     # is never blocked and the model's native breath/inflection is preserved.
     echo_guard = SelfEchoGuard()
     bg_tasks: set[asyncio.Task[Any]] = set()
+    live_workflows: Dict[str, Dict[str, Any]] = {}
 
     async with aiohttp.ClientSession() as session:
         try:
@@ -643,17 +645,51 @@ async def relay_live_voice_session(
                         args = fn.get("args") or {}
                         if fn_name == "recall_memory":
                             query = str(args.get("query") or "").strip()
+                            q_low = query.lower()
                             hits = await asyncio.to_thread(memory_coordinator.search_memory_sync, query, 5)
                             summary_lines = [
                                 f"[{h.get('tier', 'long_term')}/{h.get('category', 'fact')}] {h.get('content', '')}"
                                 for h in hits
                             ]
+                            wants_overview = (
+                                not summary_lines
+                                or not query
+                                or any(k in q_low for k in ("all", "everything", "overview", "list", "what is in", "stored", "কি কি", "সব"))
+                            )
+                            overview_text = ""
+                            if wants_overview:
+                                def _fetch_mem_overview() -> str:
+                                    try:
+                                        with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as c:
+                                            r = c.get("/api/v1/memory/tier-documents")
+                                            if r.status_code == 200:
+                                                data = r.json()
+                                                counts = data.get("counts") or {}
+                                                docs = data.get("documents") or {}
+                                                parts = [
+                                                    f"Counts: Long-Term={counts.get('long_term', 0)}, "
+                                                    f"Short-Term={counts.get('short_term', 0)}, "
+                                                    f"Working={counts.get('working', 0)}, "
+                                                    f"Archived={counts.get('archival', 0)}."
+                                                ]
+                                                for k, lbl in (("long_term", "Long-Term"), ("short_term", "Short-Term"), ("working", "Working")):
+                                                    lines = [ln.strip() for ln in str(docs.get(k) or "").splitlines() if ln.strip()][:5]
+                                                    if lines:
+                                                        parts.append(f"{lbl}: " + " | ".join(ln[:80] for ln in lines))
+                                                return "\n".join(parts)
+                                    except Exception:
+                                        pass
+                                    return ""
+                                overview_text = await asyncio.to_thread(_fetch_mem_overview)
+                            resp_payload: Dict[str, Any] = {
+                                "matches": summary_lines or ["No direct vector match found for that specific query."]
+                            }
+                            if overview_text:
+                                resp_payload["memory_overview"] = overview_text
                             responses.append({
                                 "id": fn_id,
                                 "name": fn_name,
-                                "response": {
-                                    "matches": summary_lines or ["No matching archived or long-term memory found."]
-                                },
+                                "response": resp_payload,
                             })
                         elif fn_name == "remember_fact":
                             from contracts.tasks.models import AgentRole
@@ -813,6 +849,13 @@ async def relay_live_voice_session(
                             agent_role = str(args.get("agent_role") or "file_agent").strip().lower()
                             goal = str(args.get("goal") or "").strip()
                             wf_id = f"wf_{uuid4().hex[:8]}"
+                            live_workflows[wf_id] = {
+                                "id": wf_id,
+                                "agent": agent_role,
+                                "goal": goal[:180],
+                                "status": "running",
+                                "summary": None,
+                            }
 
                             # Immediately return running state so Gemini Live keeps talking naturally!
                             responses.append({
@@ -850,12 +893,26 @@ async def relay_live_voice_session(
                                             task_goal,
                                             correlation_id=wid,
                                         )
-                                    summary_txt = str(out.get("message") or "")
+                                    ok_flag = bool(out.get("ok"))
+                                    raw_summary = str(out.get("message") or "").strip()
+                                    if (raw_summary.startswith("{") and raw_summary.endswith("}")) or (
+                                        raw_summary.startswith("[") and raw_summary.endswith("]")
+                                    ):
+                                        summary_txt = f"{role} finished returning structured data; check the Agent Brain stream for details."
+                                    else:
+                                        summary_txt = raw_summary or f"{role} finished."
+                                    live_workflows[wid] = {
+                                        "id": wid,
+                                        "agent": role,
+                                        "goal": task_goal[:180],
+                                        "status": "completed" if ok_flag else "needs_follow_up",
+                                        "summary": summary_txt[:350],
+                                    }
                                     await client_ws.send_json({
                                         "type": "task_completed",
                                         "workflow_id": wid,
                                         "agent": role,
-                                        "ok": bool(out.get("ok")),
+                                        "ok": ok_flag,
                                         "text": summary_txt,
                                     })
                                     agent_orchestrator.push_gateway_event(
@@ -868,8 +925,33 @@ async def relay_live_voice_session(
                                         },
                                         device_id=device_context,
                                     )
+                                    # Notify Gemini Live directly so it knows the background agent finished
+                                    if not gemini_ws.closed:
+                                        status_word = "COMPLETED" if ok_flag else "NEEDS_USER_ACTION_OR_FAILED"
+                                        await gemini_ws.send_str(json.dumps({
+                                            "clientContent": {
+                                                "turns": [{
+                                                    "role": "user",
+                                                    "parts": [{
+                                                        "text": (
+                                                            f"[SYSTEM UPDATE — Background agent '{role}' workflow {wid} is {status_word}]. "
+                                                            f"Result: {summary_txt[:450]}. "
+                                                            "Briefly and warmly tell the user this exact outcome in 1-2 natural spoken sentences."
+                                                        )
+                                                    }],
+                                                }],
+                                                "turnComplete": True,
+                                            }
+                                        }))
                                 except Exception as ex:
                                     logger.warning("Background delegate '%s' failed: %s", role, ex)
+                                    live_workflows[wid] = {
+                                        "id": wid,
+                                        "agent": role,
+                                        "goal": task_goal[:180],
+                                        "status": "failed",
+                                        "summary": str(ex)[:260],
+                                    }
                                     try:
                                         await client_ws.send_json({
                                             "type": "task_completed",
@@ -1078,9 +1160,14 @@ async def relay_live_voice_session(
 
                             try:
                                 task_data = await asyncio.to_thread(_fetch_status)
+                                task_data["workflows"] = list(live_workflows.values())[-5:]
                                 responses.append({"id": fn_id, "name": fn_name, "response": task_data})
                             except Exception as e:
-                                responses.append({"id": fn_id, "name": fn_name, "response": {"error": str(e)}})
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {"error": str(e), "workflows": list(live_workflows.values())[-5:]},
+                                })
                     if responses:
                         await gemini_ws.send_str(json.dumps({
                             "toolResponse": {"functionResponses": responses}

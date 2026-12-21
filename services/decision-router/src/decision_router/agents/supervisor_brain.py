@@ -659,10 +659,21 @@ class SupervisorBrain:
             if valid_role == AgentRole.MEMORY_AGENT.value:
                 agent_orchestrator.mark_worker_started(valid_role, task_id=f"brain_mem_{uuid4().hex[:6]}", task_title=instruction[:50])
                 mem = self.hub.query_memories(query=instruction, limit=8)
-                msg = _short_json(mem, 450)
+                formatted = str(mem.get("formatted_context") or "").strip() if isinstance(mem, dict) else ""
+                if not formatted and isinstance(mem, dict):
+                    items = mem.get("items") or []
+                    if isinstance(items, list) and items:
+                        formatted = "\n".join(
+                            f"- [{it.get('tier', 'memory')}] {str(it.get('content', ''))[:110]}"
+                            for it in items[:6]
+                            if isinstance(it, dict)
+                        )
+                    else:
+                        formatted = f"Memory lookup completed (total={mem.get('total', 0)})."
+                msg = (formatted or "No matching memories found.")[:450]
                 agent_orchestrator.mark_worker_finished(valid_role, summary=msg[:140])
                 agent_orchestrator.send_agent_message(valid_role, AgentRole.SUPERVISOR.value, msg, kind="report", correlation_id=correlation_id)
-                return {"role": valid_role, "message": mem}
+                return {"role": valid_role, "message": msg}
 
             if valid_role == AgentRole.SCHEDULER_AGENT.value:
                 agent_orchestrator.mark_worker_started(valid_role, task_id=f"brain_sch_{uuid4().hex[:6]}", task_title=instruction[:50])

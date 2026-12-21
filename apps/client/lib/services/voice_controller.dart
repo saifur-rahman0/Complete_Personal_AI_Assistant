@@ -841,6 +841,23 @@ class VoiceController extends ChangeNotifier {
         }
         notifyListeners();
       }
+    } else if (type == 'agent_update') {
+      final agent = (data['agent'] as String? ?? 'agent').trim();
+      final status = (data['status'] as String? ?? 'running').trim();
+      _statusMessage = 'Agent $agent: $status...';
+      notifyListeners();
+    } else if (type == 'task_completed') {
+      final agent = (data['agent'] as String? ?? 'agent').trim();
+      final ok = data['ok'] == true;
+      final text = (data['text'] as String? ?? '').trim();
+      _statusMessage = ok ? '$agent finished.' : '$agent needs follow-up.';
+      if (text.isNotEmpty) {
+        _rememberAiPhrase(text);
+      }
+      if (onStreamCompleted != null) {
+        unawaited(onStreamCompleted!());
+      }
+      notifyListeners();
     } else if (type == 'action_result') {
       _flushLiveUserTranscript();
       final text = (data['text'] as String? ?? '').trim();
