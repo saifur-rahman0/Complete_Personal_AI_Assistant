@@ -33,6 +33,26 @@ class CoreBlockResponse(BaseModel):
     max_chars: int
 
 
+class TierDocumentUpdateRequest(BaseModel):
+    text: str = Field(default="", description="Full edited text for this memory tier (one memory per line)")
+
+
+@router.get(
+    "/tier-documents",
+    summary="Get all 4 memory tiers compiled into one editable text block per section",
+)
+def get_tier_documents() -> Dict[str, Any]:
+    return contextual_memory_store.get_tier_documents()
+
+
+@router.put(
+    "/tier-document/{tier}",
+    summary="Replace a memory tier with the user's single edited text box",
+)
+def replace_tier_document(tier: MemoryTier, req: TierDocumentUpdateRequest) -> Dict[str, Any]:
+    return contextual_memory_store.replace_tier_document(tier, req.text)
+
+
 @router.get(
     "/core-block",
     response_model=CoreBlockResponse,

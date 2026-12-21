@@ -82,6 +82,15 @@ class MemoryAgent(BaseSpecialistAgent):
                 "arguments": {"content": fact_text, "category": "fact", "tier": "long_term"},
             }
 
+        if any(k in low for k in ("consolidate", "organize memor", "clean up memor", "tidy memor", "গুছিয়ে", "অর্গানাইজ")):
+            return {
+                "thought": "Organizing and consolidating memory tiers via MCP memory namespace",
+                "action": "call_tool",
+                "namespace": "memory",
+                "tool": "consolidate_memory",
+                "arguments": {},
+            }
+
         return {
             "thought": "Recalling cognitive memories via MCP memory namespace",
             "action": "call_tool",
@@ -89,3 +98,35 @@ class MemoryAgent(BaseSpecialistAgent):
             "tool": "recall_memory",
             "arguments": {"query": cleaned, "limit_per_tier": 4},
         }
+
+    def organize_memories(self, *, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        """Periodic self-organization routine run by MemoryAgent via `/mcp/memory`."""
+        from uuid import uuid4
+        from decision_router.agents.orchestrator import agent_orchestrator
+
+        corr = correlation_id or f"memorg_{uuid4().hex[:8]}"
+        agent_orchestrator.mark_worker_started(
+            self.role, task_id=corr, task_title="Organizing memory tiers"
+        )
+        agent_orchestrator.log_trace(
+            self.role,
+            "thought",
+            "Periodic memory organization",
+            "Promoting worthy Short-Term memories, expiring stale Working entries, and deduplicating Long-Term facts.",
+            correlation_id=corr,
+        )
+        res = self.call_mcp_tool("memory", "consolidate_memory", {}, correlation_id=corr)
+        if res.ok and isinstance(res.data, dict):
+            promoted = int(res.data.get("promoted_to_long_term") or 0)
+            archived = int(res.data.get("archived_count") or 0)
+            deduped = int(res.data.get("deduplicated_count") or 0)
+            expired = int(res.data.get("expired_working_count") or 0)
+            summary = (
+                f"Organized memory: +{promoted} promoted to LTM, {archived} archived, "
+                f"{deduped} merged, {expired} stale working expired."
+            )
+        else:
+            summary = f"Memory organization skipped: {res.error or 'mcp-hub unavailable'}"
+        agent_orchestrator.log_trace(self.role, "reply", "Organization complete", summary, correlation_id=corr)
+        agent_orchestrator.mark_worker_finished(self.role, summary=summary, failed=(not res.ok))
+        return {"ok": res.ok, "summary": summary, "data": res.data, "correlation_id": corr}

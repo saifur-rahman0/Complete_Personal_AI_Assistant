@@ -664,6 +664,26 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
         ),
         read_only=True,
     )
+    mem.register_tool(
+        "consolidate_memory",
+        "Organize cognitive memory tiers (expire stale working items, promote STM->LTM, deduplicate, archive).",
+        lambda _a, correlation_id=None: _http_post(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/memory/consolidate",
+            {},
+            correlation_id=correlation_id,
+        ),
+    )
+    mem.register_tool(
+        "get_tier_documents",
+        "Read all 4 cognitive memory tiers as unified single text blocks.",
+        lambda _a, correlation_id=None: _http_get(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/memory/tier-documents",
+            correlation_id=correlation_id,
+        ),
+        read_only=True,
+    )
 
     # 6. /mcp/workflows
     wfs = MCPNamespaceServer(

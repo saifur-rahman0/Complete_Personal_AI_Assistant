@@ -406,6 +406,39 @@ class ApiService {
     }
   }
 
+  /// Fetches the 4 memory tiers compiled into one editable text block per section
+  Future<Map<String, String>?> getMemoryTierDocuments() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/memory/tier-documents');
+      final docs = (data['documents'] as Map<String, dynamic>?) ?? {};
+      return docs.map((k, v) => MapEntry(k, (v ?? '').toString()));
+    } catch (_) {
+      try {
+        final data = await _httpGet('$automationServiceBaseUrl/api/v1/memory/tier-documents');
+        final docs = (data['documents'] as Map<String, dynamic>?) ?? {};
+        return docs.map((k, v) => MapEntry(k, (v ?? '').toString()));
+      } catch (_) {
+        return null;
+      }
+    }
+  }
+
+  /// Replaces a memory tier with the user's single edited text box
+  Future<bool> saveMemoryTierDocument(String tier, String text) async {
+    final body = {'text': text};
+    try {
+      await _httpRequest('PUT', '$gatewayBaseUrl/api/v1/memory/tier-document/$tier', body: body);
+      return true;
+    } catch (_) {
+      try {
+        await _httpRequest('PUT', '$automationServiceBaseUrl/api/v1/memory/tier-document/$tier', body: body);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
   /// Updates, promotes, or archives a memory entry
   Future<MemoryEntryItem?> updateMemory(
     String entryId, {

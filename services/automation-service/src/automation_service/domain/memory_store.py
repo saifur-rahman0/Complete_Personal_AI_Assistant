@@ -2,7 +2,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 import logging
 import time
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 import uuid
 import httpx
 from contracts.memory.models import (
@@ -328,6 +328,110 @@ class ContextualMemoryStore:
         repo = self._get_repo()
         candidates = repo.list(include_archived=False)
         return build_core_memory_block(candidates, max_chars=max_chars)
+
+    def get_tier_documents(self) -> Dict[str, Any]:
+        """Compiles each cognitive memory tier into ONE clean editable text block."""
+        repo = self._get_repo()
+        all_items = repo.list(include_archived=True)
+        grouped: Dict[str, List[str]] = {
+            MemoryTier.LONG_TERM.value: [],
+            MemoryTier.SHORT_TERM.value: [],
+            MemoryTier.WORKING.value: [],
+            MemoryTier.ARCHIVAL.value: [],
+        }
+        seen: Dict[str, set[str]] = {k: set() for k in grouped}
+        for item in all_items:
+            key = MemoryTier.ARCHIVAL.value if (item.archived or item.tier == MemoryTier.ARCHIVAL) else item.tier.value
+            if key not in grouped:
+                key = MemoryTier.LONG_TERM.value
+            line = " ".join((item.content or "").split()).strip()
+            if not line:
+                continue
+            sig = line.lower()
+            if sig in seen[key]:
+                continue
+            seen[key].add(sig)
+            grouped[key].append(line)
+
+        return {
+            "documents": {k: "\n".join(v) for k, v in grouped.items()},
+            "counts": {k: len(v) for k, v in grouped.items()},
+        }
+
+    def replace_tier_document(self, tier: MemoryTier, text: str) -> Dict[str, Any]:
+        """
+        Replaces all entries in a memory tier with the user's single edited text box
+        (one memory item per non-empty line, deduplicated case-insensitively).
+        """
+        repo = self._get_repo()
+        existing = repo.list(include_archived=True)
+        removed = 0
+        for item in existing:
+            is_match = (
+                (item.archived or item.tier == MemoryTier.ARCHIVAL)
+                if tier == MemoryTier.ARCHIVAL
+                else (not item.archived and item.tier == tier)
+            )
+            if is_match:
+                if repo.delete(item.id):
+                    removed += 1
+
+        # Parse non-empty lines, stripping optional leading bullet markers
+        lines: List[str] = []
+        seen_sigs: set[str] = set()
+        for raw_line in (text or "").splitlines():
+            cleaned = raw_line.strip()
+            if cleaned.startswith(("- ", "• ", "* ")):
+                cleaned = cleaned[2:].strip()
+            if not cleaned:
+                continue
+            sig = cleaned.lower()
+            if sig in seen_sigs:
+                continue
+            seen_sigs.add(sig)
+            lines.append(cleaned)
+
+        default_cat = {
+            MemoryTier.LONG_TERM: MemoryCategory.FACT,
+            MemoryTier.SHORT_TERM: MemoryCategory.EPISODIC,
+            MemoryTier.WORKING: MemoryCategory.CONTEXT,
+            MemoryTier.ARCHIVAL: MemoryCategory.SUMMARY,
+        }.get(tier, MemoryCategory.NOTE)
+
+        now = datetime.now(timezone.utc)
+        saved_count = 0
+        for line in lines:
+            vec = self._get_embedding(line)
+            entry = MemoryEntryResponse(
+                id=str(uuid.uuid4()),
+                content=line,
+                category=default_cat,
+                tier=tier,
+                importance=0.85 if tier == MemoryTier.LONG_TERM else 0.6,
+                confidence=1.0,
+                recall_count=0,
+                source="tier_document",
+                tags=["tier_doc", tier.value],
+                archived=(tier == MemoryTier.ARCHIVAL),
+                metadata={},
+                similarity=None,
+                created_at=now,
+                updated_at=now,
+                last_accessed_at=None,
+            )
+            repo.save(entry, vector=vec)
+            saved_count += 1
+
+        repo.log_event(
+            "tier_document_saved",
+            f"Saved {tier.value} memory box ({saved_count} line(s), replaced {removed} old entries).",
+        )
+        return {
+            "tier": tier.value,
+            "removed": removed,
+            "saved": saved_count,
+            "text": "\n".join(lines),
+        }
 
     def close_session(
         self,

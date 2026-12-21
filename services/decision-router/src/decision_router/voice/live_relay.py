@@ -168,6 +168,7 @@ def build_live_setup_payload(
         "- If creating a folder succeeded without starting a copy task, immediately say the folder is ready and call `copy_files`—NEVER claim files are copying unless `check_task_status` shows a copy task with status `pending` or `running`.\n"
         "- Whenever the user asks 'is it finished?' / 'কাজটা কি শেষ হয়েছে?' / 'এখনো হয় নাই কেন?', ALWAYS call `check_task_status` before answering.\n"
         "- Report ONLY facts explicitly present in the returned tool JSON. Always admit honestly when an action failed or is unsupported.\n"
+        "- CRITICAL MEMORY RULE: NEVER claim you saved CV details, email, phone, skills, or facts into memory unless `remember_fact` returned `stored: true` in THIS turn. When saving facts from a CV or document you already found, call `remember_fact` for the concrete extracted details (name, email, phone, education, skills) — never say it is saved without calling the tool first.\n"
         "- Use `recall_memory` for past topics/preferences and `remember_fact` whenever the user asks you to remember something important."
         f"{skills_section}"
     )
@@ -655,6 +656,9 @@ async def relay_live_voice_session(
                                 },
                             })
                         elif fn_name == "remember_fact":
+                            from contracts.tasks.models import AgentRole
+                            from decision_router.agents.orchestrator import agent_orchestrator
+
                             content = str(args.get("content") or "").strip()
                             cat_s = str(args.get("category") or "fact").lower()
                             tier_s = str(args.get("tier") or "long_term").lower()
@@ -666,6 +670,15 @@ async def relay_live_voice_session(
                                 tier_enum = MemoryTier(tier_s)
                             except ValueError:
                                 tier_enum = MemoryTier.LONG_TERM
+                            agent_orchestrator.mark_worker_started(
+                                AgentRole.MEMORY_AGENT.value, task_title="Saving memory fact"
+                            )
+                            agent_orchestrator.log_trace(
+                                AgentRole.MEMORY_AGENT.value,
+                                "tool_call",
+                                "remember_fact",
+                                f"[{tier_enum.value}/{cat_enum.value}] {content[:260]}",
+                            )
                             saved = await asyncio.to_thread(
                                 memory_coordinator.store_memory_sync,
                                 content=content,
@@ -674,10 +687,28 @@ async def relay_live_voice_session(
                                 importance=0.88,
                                 source="voice_live",
                             )
+                            ok_saved = bool(saved)
+                            actual_tier = saved.get("tier", tier_enum.value) if isinstance(saved, dict) else tier_enum.value
+                            agent_orchestrator.log_trace(
+                                AgentRole.MEMORY_AGENT.value,
+                                "tool_result" if ok_saved else "error",
+                                f"remember_fact -> {'stored' if ok_saved else 'failed'}",
+                                f"[{actual_tier}] {content[:220]}",
+                            )
+                            agent_orchestrator.mark_worker_finished(
+                                AgentRole.MEMORY_AGENT.value,
+                                summary=f"Saved to {actual_tier}: {content[:120]}" if ok_saved else "Failed to store memory",
+                                failed=(not ok_saved),
+                            )
                             responses.append({
                                 "id": fn_id,
                                 "name": fn_name,
-                                "response": {"stored": bool(saved), "content": content},
+                                "response": {
+                                    "stored": ok_saved,
+                                    "tier": actual_tier if ok_saved else None,
+                                    "content": content,
+                                    "error": None if ok_saved else "Memory store failed or automation-service unreachable.",
+                                },
                             })
                         elif fn_name == "create_reminder":
                             from contracts.router.models import IntentType, RouteDecision

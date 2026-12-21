@@ -241,3 +241,24 @@ def test_mcp_server_extracts_meaningful_text_for_remember_fact():
         )
     assert res.ok is True
     assert "User lives in Dhaka" in res.text
+
+
+def test_memory_agent_periodic_organize_via_mcp():
+    from decision_router.agents.memory_agent import MemoryAgent
+
+    hub = _mounted_hub()
+    agent = MemoryAgent(mcp_client=hub, llm_fn=lambda _s, _u: None)
+    fake_res = {
+        "promoted_to_long_term": 2,
+        "archived_count": 1,
+        "deduplicated_count": 3,
+        "expired_working_count": 1,
+    }
+    with patch("mcp_hub.namespaces._http_post", return_value=fake_res) as mock_post:
+        out = agent.organize_memories(correlation_id="corr-memorg-1")
+    assert out["ok"] is True
+    assert mock_post.called
+    assert "+2 promoted to LTM" in out["summary"]
+    assert "3 merged" in out["summary"]
+    traces = [t for t in agent_orchestrator.get_traces(limit=30) if t.get("correlation_id") == "corr-memorg-1"]
+    assert any(t["title"] == "MCP memory.consolidate_memory" for t in traces)

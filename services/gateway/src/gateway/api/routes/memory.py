@@ -36,6 +36,17 @@ async def _proxy_automation(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
+@router.get("/tier-documents", summary="Get one compiled editable text block per memory tier")
+async def get_tier_documents():
+    return await _proxy_automation("GET", "/api/v1/memory/tier-documents")
+
+
+@router.put("/tier-document/{tier}", summary="Save one edited text block for a memory tier")
+async def replace_tier_document(tier: str, request: Request):
+    body = await request.json()
+    return await _proxy_automation("PUT", f"/api/v1/memory/tier-document/{tier}", json_body=body)
+
+
 @router.get("/stats", summary="Get cognitive memory tier statistics")
 async def get_memory_stats():
     return await _proxy_automation("GET", "/api/v1/memory/stats")
