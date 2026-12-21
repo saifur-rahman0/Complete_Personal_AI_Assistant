@@ -424,12 +424,15 @@ class NeuralLayaClassifier(BaseClassifier):
             # Branch 3: Desktop Automation & System Telemetry
             # -------------------------------------------------------------
             elif choice == "desktop_automation":
-                desktop_decision = system_one_classifier._classify_desktop_action(text)
+                desktop_decision = system_one_classifier._match_quick_desktop(text)
                 if desktop_decision:
                     action, payload, desk_conf = desktop_decision
                 elif any(w in prompt_lower for w in ["telemetry", "battery", "cpu", "ram", "memory", "system status", "system", "hardware"]):
                     action = "system_telemetry"
                     payload = {"action": "system_telemetry"}
+                elif any(w in prompt_lower for w in ["open windows", "list windows", "running windows"]):
+                    action = "list_windows"
+                    payload = {"action": "list_windows"}
                 else:
                     return RouteDecision(
                         intent=IntentType.GENERAL_QUERY,

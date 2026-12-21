@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 import httpx
 from gateway.chat_store import chat_store
 from gateway.config import settings
+from gateway.proxy import proxy_request
 
 logger = logging.getLogger("gateway.api.memory")
 router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
@@ -17,12 +18,18 @@ async def _proxy_automation(
     json_body: Optional[Any] = None,
 ) -> Any:
     try:
-        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=6.0, trust_env=False) as client:
-            resp = await client.request(method, path, params=params, json=json_body)
-            if resp.status_code == 404:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=resp.text)
-            resp.raise_for_status()
-            return resp.json()
+        resp = await proxy_request(
+            settings.AUTOMATION_SERVICE_URL,
+            method,
+            path,
+            params=params,
+            json_body=json_body,
+            timeout=6.0,
+        )
+        if resp.status_code == 404:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=resp.text)
+        resp.raise_for_status()
+        return resp.json()
     except HTTPException:
         raise
     except Exception as e:

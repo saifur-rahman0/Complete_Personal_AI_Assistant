@@ -19,6 +19,8 @@ APPROVED_APPLICATIONS: Dict[str, List[str]] = {
     "explorer": ["explorer.exe"],
     "taskmgr": ["taskmgr.exe"],
     "edge": ["msedge.exe"],
+    "chrome": ["chrome.exe", "google-chrome"],
+    "google-chrome": ["chrome.exe", "google-chrome"],
     "terminal": ["wt.exe", "powershell.exe"],
 }
 
@@ -106,6 +108,17 @@ class AppTools:
             resolved = shutil.which(candidate)
             if resolved:
                 return resolved
+
+        # Check standard Windows install locations for Chrome
+        if normalized_name in ("chrome", "google-chrome"):
+            chrome_paths = [
+                os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"Google\Chrome\Application\chrome.exe"),
+                os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), r"Google\Chrome\Application\chrome.exe"),
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Google\Chrome\Application\chrome.exe"),
+            ]
+            for cp in chrome_paths:
+                if cp and os.path.isfile(cp):
+                    return cp
 
         # Fallback to candidate binary name if on Windows system path
         return candidates[0]

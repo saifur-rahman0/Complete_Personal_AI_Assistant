@@ -6,6 +6,7 @@ from contracts.gateway.models import GatewayEventType
 from gateway.audit import audit_logger
 from gateway.chat_store import chat_store
 from gateway.config import settings
+from gateway.proxy import proxy_request
 from gateway.sync import sync_engine
 
 logger = logging.getLogger("gateway.api.tasks")
@@ -15,15 +16,20 @@ router = APIRouter(prefix="/api/v1", tags=["tasks"])
 @router.get("/tasks", summary="List tasks from task-service")
 async def list_tasks(request: Request):
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=8.0) as client:
-            resp = await client.get("/api/v1/tasks", params=dict(request.query_params))
-            resp.raise_for_status()
-            data = resp.json()
-            items = data.get("items", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
-            for t in items:
-                if t.get("status") == "completed" and t.get("result_summary"):
-                    chat_store.update_task_message(t.get("id", ""), t["result_summary"])
-            return data
+        resp = await proxy_request(
+            settings.TASK_SERVICE_URL,
+            "GET",
+            "/api/v1/tasks",
+            params=dict(request.query_params),
+            timeout=8.0,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        items = data.get("items", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        for t in items:
+            if t.get("status") == "completed" and t.get("result_summary"):
+                chat_store.update_task_message(t.get("id", ""), t["result_summary"])
+        return data
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
@@ -87,10 +93,15 @@ async def delete_task(task_id: str):
 @router.get("/approvals", summary="List approval requests")
 async def list_approvals(request: Request):
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=8.0) as client:
-            resp = await client.get("/api/v1/approvals", params=dict(request.query_params))
-            resp.raise_for_status()
-            return resp.json()
+        resp = await proxy_request(
+            settings.TASK_SERVICE_URL,
+            "GET",
+            "/api/v1/approvals",
+            params=dict(request.query_params),
+            timeout=8.0,
+        )
+        resp.raise_for_status()
+        return resp.json()
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 

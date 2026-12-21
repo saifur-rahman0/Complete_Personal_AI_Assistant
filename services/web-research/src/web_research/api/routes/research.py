@@ -45,7 +45,8 @@ def perform_research(req: ResearchRequest) -> ResearchReport:
         warnings.extend(detect_prompt_injection(s.content_markdown))
     report.taint_level = "untrusted"
     report.injection_warnings = list(dict.fromkeys(warnings))
-    report.summary = wrap_untrusted_content(report.summary, source=f"web_research:{req.query}")
+    # Keep report.summary clean for user chat display; reserve XML-wrapped text strictly for LLM prompts.
+    report.prompt_safe_summary = wrap_untrusted_content(report.summary, source=f"web_research:{req.query}")
     _REPORTS_CACHE[report.id] = report
     return report
 

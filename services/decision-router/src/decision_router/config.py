@@ -14,6 +14,7 @@ class RouterSettings(BaseSettings):
     TASK_SERVICE_URL: str = "http://localhost:8001"
     AUTOMATION_SERVICE_URL: str = "http://localhost:8003"
     WEB_RESEARCH_SERVICE_URL: str = "http://localhost:8004"
+    MCP_HUB_URL: str = "http://127.0.0.1:8005"
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "qwen2.5:7b"
     SLM_MODEL: str = "qwen2.5:1.5b"

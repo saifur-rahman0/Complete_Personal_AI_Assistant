@@ -1,0 +1,704 @@
+"""Isolated domain MCP namespaces delegating strictly via HTTP APIs (AGENTS.md compliant)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import threading
+import time
+from typing import Any, Dict, List, Optional
+from uuid import uuid4
+import httpx
+from pydantic import BaseModel, Field
+
+from contracts.desktop.models import DesktopActionType
+from core_security.confirm_tokens import confirm_token_manager
+from mcp_core.protocol import MCPStreamEvent
+from mcp_core.server import MCPNamespaceServer
+from mcp_hub.config import settings
+from mcp_hub.events import mcp_event_hub
+
+
+# ----------------------------- HTTP helpers -----------------------------
+
+def _headers(correlation_id: Optional[str]) -> Dict[str, str]:
+    h = {"Content-Type": "application/json"}
+    if correlation_id:
+        h["X-Correlation-ID"] = correlation_id
+    return h
+
+
+def _http_post(base_url: str, path: str, body: Dict[str, Any], *, correlation_id: Optional[str] = None, timeout: float = 10.0) -> Any:
+    with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, trust_env=False) as c:
+        r = c.post(path, json=body, headers=_headers(correlation_id))
+        r.raise_for_status()
+        return r.json()
+
+
+def _http_get(base_url: str, path: str, *, params: Optional[Dict[str, Any]] = None, correlation_id: Optional[str] = None, timeout: float = 6.0) -> Any:
+    with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, trust_env=False) as c:
+        r = c.get(path, params=params, headers=_headers(correlation_id))
+        r.raise_for_status()
+        return r.json()
+
+
+def _enqueue_and_wait(
+    title: str,
+    description: str,
+    action: str,
+    payload: Dict[str, Any],
+    *,
+    agent_role: str = "file_agent",
+    priority: str = "normal",
+    wait_seconds: float = 4.0,
+    correlation_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    task_body = {
+        "title": title,
+        "description": description,
+        "target_device": "windows",
+        "priority": priority,
+        "agent_role": agent_role,
+        "payload": {"action": action, **payload},
+    }
+    created = _http_post(settings.TASK_SERVICE_URL, "/api/v1/tasks", task_body, correlation_id=correlation_id, timeout=5.0)
+    task_id = str(created.get("id") or "")
+    if not task_id or wait_seconds <= 0:
+        return created
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline:
+        time.sleep(0.15)
+        try:
+            polled = _http_get(settings.TASK_SERVICE_URL, f"/api/v1/tasks/{task_id}", correlation_id=correlation_id, timeout=3.0)
+            if str(polled.get("status") or "").lower() in ("completed", "failed", "awaiting_approval", "cancelled"):
+                return polled
+        except Exception:
+            break
+    return created
+
+
+def _verify_confirm(token: str, tool_name: str, args: Dict[str, Any]) -> tuple[bool, str]:
+    approval_id = str(args.get("approval_id") or "")
+    return confirm_token_manager.verify_and_consume(
+        token,
+        approval_id=approval_id,
+        action_type=tool_name,
+        details=args,
+    )
+
+
+# ----------------------------- Pydantic Tool Args -----------------------------
+
+class _SearchIndexedArgs(BaseModel):
+    query: str = Field(..., min_length=1)
+    folder_hint: Optional[str] = None
+    drive_letter: Optional[str] = None
+    file_type: Optional[str] = None
+    media_kind: Optional[str] = None
+    limit: int = Field(default=12, ge=1, le=50)
+
+
+class _LiveSearchArgs(BaseModel):
+    directory_path: str
+    pattern: str = "*"
+    recursive: bool = True
+
+
+class _DirArgs(BaseModel):
+    directory_path: str
+
+
+class _FilePathArgs(BaseModel):
+    file_path: str
+
+
+class _ReadFileArgs(BaseModel):
+    file_path: str
+    max_bytes: int = Field(default=16000, ge=256, le=100000)
+
+
+class _CopyFilesArgs(BaseModel):
+    destination_path: str
+    source_path: Optional[str] = None
+    source_paths: Optional[List[str]] = None
+    directory_path: Optional[str] = None
+    pattern: Optional[str] = None
+
+
+class _MoveFileArgs(BaseModel):
+    source_path: str
+    destination_path: str
+
+
+class _OrganizeArgs(BaseModel):
+    directory_path: str
+    strategy: str = "by_extension"
+    dry_run: bool = True
+
+
+class _UndoArgs(BaseModel):
+    undo_id: Optional[str] = None
+
+
+class _AppArgs(BaseModel):
+    app_name: str
+    approval_id: Optional[str] = None
+
+
+class _AllowlistedCmdArgs(BaseModel):
+    command_type: str
+    args: List[str] = Field(default_factory=list)
+    approval_id: Optional[str] = None
+
+
+class _CreateReminderArgs(BaseModel):
+    title: str = Field(..., min_length=1)
+    trigger_at: str = Field(..., description="ISO-8601 timestamp")
+    description: Optional[str] = None
+    target_device: str = "windows"
+
+
+class _ReminderIdArgs(BaseModel):
+    reminder_id: str
+
+
+class _CreateTaskArgs(BaseModel):
+    title: str
+    description: str = ""
+    action: str
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    agent_role: str = "file_agent"
+    priority: str = "normal"
+
+
+class _CheckTaskArgs(BaseModel):
+    task_id: Optional[str] = None
+
+
+class _WebSearchArgs(BaseModel):
+    query: str = Field(..., min_length=2)
+    max_sources: int = Field(default=3, ge=1, le=8)
+
+
+class _ExtractUrlArgs(BaseModel):
+    url: str
+
+
+class _ReportIdArgs(BaseModel):
+    report_id: str
+
+
+class _RecallMemoryArgs(BaseModel):
+    query: str = Field(..., min_length=1)
+    limit_per_tier: int = Field(default=4, ge=1, le=12)
+
+
+class _RememberFactArgs(BaseModel):
+    content: str = Field(..., min_length=3)
+    category: str = "fact"
+    tier: str = "long_term"
+    importance: float = Field(default=0.8, ge=0.0, le=1.0)
+
+
+class _WorkflowStartArgs(BaseModel):
+    agent_role: str
+    goal: str
+    payload: Dict[str, Any] = Field(default_factory=dict)
+
+
+class _WorkflowIdArgs(BaseModel):
+    workflow_id: str
+
+
+# ----------------------------- In-memory Workflow Tracker -----------------------------
+
+class _WorkflowStore:
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._items: Dict[str, Dict[str, Any]] = {}
+
+    def start(self, agent_role: str, goal: str, payload: Dict[str, Any], *, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        wf_id = f"wf_{uuid4().hex[:10]}"
+        now = datetime.now(timezone.utc).isoformat()
+        rec = {
+            "workflow_id": wf_id,
+            "agent_role": agent_role,
+            "goal": goal,
+            "payload": payload,
+            "status": "running",
+            "result": None,
+            "error": None,
+            "correlation_id": correlation_id,
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self._lock:
+            self._items[wf_id] = rec
+        mcp_event_hub.publish(
+            MCPStreamEvent(
+                event_type="workflow_updated",
+                namespace="workflows",
+                tool="start_subagent_workflow",
+                correlation_id=correlation_id,
+                payload={"workflow_id": wf_id, "agent_role": agent_role, "status": "running"},
+            )
+        )
+        return dict(rec)
+
+    def get(self, wf_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            rec = self._items.get(wf_id)
+            return dict(rec) if rec else None
+
+    def cancel(self, wf_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            rec = self._items.get(wf_id)
+            if not rec:
+                return None
+            rec["status"] = "cancelled"
+            rec["updated_at"] = datetime.now(timezone.utc).isoformat()
+            out = dict(rec)
+        mcp_event_hub.publish(
+            MCPStreamEvent(
+                event_type="workflow_updated",
+                namespace="workflows",
+                tool="cancel_workflow",
+                payload={"workflow_id": wf_id, "status": "cancelled"},
+            )
+        )
+        return out
+
+
+workflow_store = _WorkflowStore()
+
+
+# ----------------------------- Namespace Factory -----------------------------
+
+def build_namespaces() -> Dict[str, MCPNamespaceServer]:
+    on_ev = mcp_event_hub.publish
+
+    # 1. /mcp/filesystem
+    fs = MCPNamespaceServer(
+        "filesystem",
+        description="Indexed & live file search, read/open, copy/move, folder creation, organize, and undo.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    fs.register_tool(
+        "search_indexed_files",
+        "Hybrid search across cold-indexed files and extracted document chunks.",
+        lambda a, correlation_id=None: _http_post(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/files/search",
+            a.model_dump(exclude_none=True),
+            correlation_id=correlation_id,
+        ),
+        args_model=_SearchIndexedArgs,
+        read_only=True,
+    )
+    fs.register_tool(
+        "live_search_files",
+        "Live recursive file search executed by Windows Agent.",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            "File Action: Search Files",
+            f"Search {a.pattern} in {a.directory_path}",
+            "search_files",
+            a.model_dump(),
+            agent_role="file_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_LiveSearchArgs,
+        read_only=True,
+    )
+    fs.register_tool(
+        "list_directory",
+        "List files and subfolders inside a directory.",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            "File Action: List Directory",
+            f"List {a.directory_path}",
+            "list_directory",
+            a.model_dump(),
+            agent_role="file_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_DirArgs,
+        read_only=True,
+    )
+    fs.register_tool(
+        "read_file",
+        "Read text preview of a file (marked untrusted for prompt injection defense).",
+        lambda a, correlation_id=None: _http_post(
+            settings.GATEWAY_URL,
+            "/api/v1/files/read",
+            a.model_dump(),
+            correlation_id=correlation_id,
+        ),
+        args_model=_ReadFileArgs,
+        taint_output="untrusted",
+        read_only=True,
+    )
+    fs.register_tool(
+        "open_file",
+        "Open or reveal a file/folder in Windows Explorer.",
+        lambda a, correlation_id=None: _http_post(
+            settings.GATEWAY_URL,
+            "/api/v1/files/open",
+            {"path": a.file_path, "reveal": False},
+            correlation_id=correlation_id,
+        ),
+        args_model=_FilePathArgs,
+    )
+    fs.register_tool(
+        "copy_files",
+        "Copy one or more files/folders to destination_path (auto-creates target folder).",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            "File Action: Copy File",
+            f"Copy to {a.destination_path}",
+            "copy_file",
+            {**a.model_dump(exclude_none=True), "require_approval": False},
+            agent_role="file_agent",
+            wait_seconds=6.0,
+            correlation_id=correlation_id,
+        ),
+        args_model=_CopyFilesArgs,
+    )
+    fs.register_tool(
+        "move_file",
+        "Move a file or folder safely with Undo recording.",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            "File Action: Move File",
+            f"Move {a.source_path} -> {a.destination_path}",
+            "move_file",
+            a.model_dump(),
+            agent_role="file_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_MoveFileArgs,
+    )
+    fs.register_tool(
+        "create_folder",
+        "Create a folder on allowed drives/paths.",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            "File Action: Create Folder",
+            f"Create folder {a.directory_path}",
+            "create_folder",
+            a.model_dump(),
+            agent_role="file_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_DirArgs,
+    )
+    fs.register_tool(
+        "organize_folder",
+        "Organize a directory by extension or date (supports dry_run preview).",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            "File Action: Organize Folder",
+            f"Organize {a.directory_path}",
+            "organize_folder",
+            a.model_dump(),
+            agent_role="file_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_OrganizeArgs,
+    )
+    fs.register_tool(
+        "undo_last",
+        "Undo the most recent reversible file operation via persistent Undo Stack.",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            "File Action: Undo Last",
+            "Undo last reversible action",
+            "undo_last",
+            a.model_dump(exclude_none=True),
+            agent_role="file_agent",
+            priority="high",
+            correlation_id=correlation_id,
+        ),
+        args_model=_UndoArgs,
+    )
+
+    # 2. /mcp/desktop
+    desk = MCPNamespaceServer(
+        "desktop",
+        description="Allowlisted desktop app launching/closing, telemetry, window listing, and allowlisted commands.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    desk.register_tool(
+        "app_launch",
+        "Launch an allowlisted Windows application (e.g. chrome, notepad, calculator, vscode, terminal, explorer, edge).",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            f"Desktop Action: App Launch ({a.app_name})",
+            f"Launch {a.app_name}",
+            DesktopActionType.APP_LAUNCH.value,
+            {"app_name": a.app_name},
+            agent_role="desktop_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_AppArgs,
+    )
+    desk.register_tool(
+        "app_close",
+        "Close a running desktop application (requires valid confirm_token).",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            f"Desktop Action: App Close ({a.app_name})",
+            f"Close {a.app_name}",
+            DesktopActionType.APP_CLOSE.value,
+            {"target": a.app_name, "force": False, "require_approval": True},
+            agent_role="desktop_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_AppArgs,
+        requires_confirm_token=True,
+    )
+    desk.register_tool(
+        "system_telemetry",
+        "Read live CPU, RAM, disk, battery, and system telemetry.",
+        lambda _a, correlation_id=None: _enqueue_and_wait(
+            "Desktop Action: System Telemetry",
+            "Check system telemetry",
+            DesktopActionType.SYSTEM_TELEMETRY.value,
+            {},
+            agent_role="desktop_agent",
+            correlation_id=correlation_id,
+        ),
+        read_only=True,
+    )
+    desk.register_tool(
+        "list_windows",
+        "List visible controllable desktop windows (excluding assistant self).",
+        lambda _a, correlation_id=None: _enqueue_and_wait(
+            "Desktop Action: List Windows",
+            "List open windows",
+            DesktopActionType.LIST_WINDOWS.value,
+            {},
+            agent_role="desktop_agent",
+            correlation_id=correlation_id,
+        ),
+        read_only=True,
+    )
+    desk.register_tool(
+        "run_allowlisted_command",
+        "Run a strictly allowlisted diagnostic command (requires confirm_token).",
+        lambda a, correlation_id=None: _enqueue_and_wait(
+            f"Desktop Action: Command ({a.command_type})",
+            f"Run allowlisted {a.command_type}",
+            DesktopActionType.RUN_ALLOWLISTED_COMMAND.value,
+            {"command_type": a.command_type, "args": a.args},
+            agent_role="desktop_agent",
+            correlation_id=correlation_id,
+        ),
+        args_model=_AllowlistedCmdArgs,
+        requires_confirm_token=True,
+    )
+
+    # 3. /mcp/tasks
+    tasks = MCPNamespaceServer(
+        "tasks",
+        description="Persistent reminders, task creation, live task status inspection, and approvals.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    tasks.register_tool(
+        "create_reminder",
+        "Schedule a persistent reminder in automation-service.",
+        lambda a, correlation_id=None: _http_post(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/reminders",
+            a.model_dump(exclude_none=True),
+            correlation_id=correlation_id,
+        ),
+        args_model=_CreateReminderArgs,
+    )
+    tasks.register_tool(
+        "list_reminders",
+        "List scheduled and due reminders.",
+        lambda _a, correlation_id=None: _http_get(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/reminders",
+            correlation_id=correlation_id,
+        ),
+        read_only=True,
+    )
+    tasks.register_tool(
+        "dismiss_reminder",
+        "Dismiss a due or pending reminder.",
+        lambda a, correlation_id=None: _http_post(
+            settings.AUTOMATION_SERVICE_URL,
+            f"/api/v1/reminders/{a.reminder_id}/dismiss",
+            {},
+            correlation_id=correlation_id,
+        ),
+        args_model=_ReminderIdArgs,
+    )
+    tasks.register_tool(
+        "create_task",
+        "Enqueue a structured task in task-service.",
+        lambda a, correlation_id=None: _http_post(
+            settings.TASK_SERVICE_URL,
+            "/api/v1/tasks",
+            {
+                "title": a.title,
+                "description": a.description or a.title,
+                "target_device": "windows",
+                "priority": a.priority,
+                "agent_role": a.agent_role,
+                "payload": {"action": a.action, **a.payload},
+            },
+            correlation_id=correlation_id,
+        ),
+        args_model=_CreateTaskArgs,
+    )
+    tasks.register_tool(
+        "check_task_status",
+        "Inspect live status and exact result summary of one task or recent tasks.",
+        lambda a, correlation_id=None: (
+            _http_get(settings.TASK_SERVICE_URL, f"/api/v1/tasks/{a.task_id}", correlation_id=correlation_id)
+            if a.task_id
+            else _http_get(settings.TASK_SERVICE_URL, "/api/v1/tasks", correlation_id=correlation_id)
+        ),
+        args_model=_CheckTaskArgs,
+        read_only=True,
+    )
+    tasks.register_tool(
+        "list_approvals",
+        "List pending human-in-the-loop approval requests.",
+        lambda _a, correlation_id=None: _http_get(
+            settings.TASK_SERVICE_URL,
+            "/api/v1/approvals",
+            params={"status": "pending"},
+            correlation_id=correlation_id,
+        ),
+        read_only=True,
+    )
+
+    # 4. /mcp/web
+    web = MCPNamespaceServer(
+        "web",
+        description="SSRF-protected web research, page extraction, and report lookup (always untrusted taint).",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    web.register_tool(
+        "web_search",
+        "Search the web and return a clean summary + prompt_safe_summary.",
+        lambda a, correlation_id=None: _http_post(
+            settings.WEB_RESEARCH_SERVICE_URL,
+            "/api/v1/research/search",
+            a.model_dump(),
+            correlation_id=correlation_id,
+            timeout=15.0,
+        ),
+        args_model=_WebSearchArgs,
+        taint_output="untrusted",
+        read_only=True,
+    )
+    web.register_tool(
+        "extract_page",
+        "Safely crawl and extract markdown from a single URL.",
+        lambda a, correlation_id=None: _http_post(
+            settings.WEB_RESEARCH_SERVICE_URL,
+            "/api/v1/research/extract",
+            a.model_dump(),
+            correlation_id=correlation_id,
+            timeout=12.0,
+        ),
+        args_model=_ExtractUrlArgs,
+        taint_output="untrusted",
+        read_only=True,
+    )
+    web.register_tool(
+        "get_report",
+        "Retrieve a cached web research report by ID.",
+        lambda a, correlation_id=None: _http_get(
+            settings.WEB_RESEARCH_SERVICE_URL,
+            f"/api/v1/research/reports/{a.report_id}",
+            correlation_id=correlation_id,
+        ),
+        args_model=_ReportIdArgs,
+        taint_output="untrusted",
+        read_only=True,
+    )
+
+    # 5. /mcp/memory
+    mem = MCPNamespaceServer(
+        "memory",
+        description="Tiered cognitive memory recall, storage, and stats.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    mem.register_tool(
+        "recall_memory",
+        "Recall relevant Working, Short-Term, Long-Term, and Archival memories.",
+        lambda a, correlation_id=None: _http_post(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/memory/recall",
+            {"query": a.query, "limit_per_tier": a.limit_per_tier},
+            correlation_id=correlation_id,
+        ),
+        args_model=_RecallMemoryArgs,
+        read_only=True,
+    )
+    mem.register_tool(
+        "remember_fact",
+        "Store a durable user fact or preference in cognitive memory.",
+        lambda a, correlation_id=None: _http_post(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/memory",
+            {
+                "content": a.content,
+                "category": a.category,
+                "tier": a.tier,
+                "importance": a.importance,
+                "source": "mcp_memory",
+            },
+            correlation_id=correlation_id,
+        ),
+        args_model=_RememberFactArgs,
+    )
+    mem.register_tool(
+        "memory_stats",
+        "Get cognitive memory tier statistics.",
+        lambda _a, correlation_id=None: _http_get(
+            settings.AUTOMATION_SERVICE_URL,
+            "/api/v1/memory/stats",
+            correlation_id=correlation_id,
+        ),
+        read_only=True,
+    )
+
+    # 6. /mcp/workflows
+    wfs = MCPNamespaceServer(
+        "workflows",
+        description="Async specialist sub-agent workflow coordination.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    wfs.register_tool(
+        "start_subagent_workflow",
+        "Register and start an async specialist sub-agent workflow.",
+        lambda a, correlation_id=None: workflow_store.start(
+            a.agent_role, a.goal, a.payload, correlation_id=correlation_id
+        ),
+        args_model=_WorkflowStartArgs,
+    )
+    wfs.register_tool(
+        "get_workflow_status",
+        "Inspect the live state of a registered sub-agent workflow.",
+        lambda a, correlation_id=None: workflow_store.get(a.workflow_id) or {"found": False, "workflow_id": a.workflow_id},
+        args_model=_WorkflowIdArgs,
+        read_only=True,
+    )
+    wfs.register_tool(
+        "cancel_workflow",
+        "Cancel an active sub-agent workflow.",
+        lambda a, correlation_id=None: workflow_store.cancel(a.workflow_id) or {"found": False, "workflow_id": a.workflow_id},
+        args_model=_WorkflowIdArgs,
+    )
+
+    return {
+        "filesystem": fs,
+        "desktop": desk,
+        "tasks": tasks,
+        "web": web,
+        "memory": mem,
+        "workflows": wfs,
+    }

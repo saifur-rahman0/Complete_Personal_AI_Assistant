@@ -8,6 +8,7 @@ from contracts.companion import DeviceActivitySnapshot
 from contracts.gateway.models import GatewayEventType
 from gateway.chat_store import chat_store
 from gateway.config import settings
+from gateway.proxy import proxy_request
 from gateway.sync import sync_engine
 
 logger = logging.getLogger("gateway.api.agents")
@@ -51,12 +52,11 @@ async def ingest_internal_event(req: InternalEventRequest):
 @router.get("/agents/status", summary="Get live multi-agent worker states and priority queue")
 async def get_agents_status():
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=6.0) as client:
-            resp = await client.get("/api/v1/router/agents/status")
-            resp.raise_for_status()
-            data = resp.json()
-            data["activity"] = _LATEST_ACTIVITY
-            return data
+        resp = await proxy_request(settings.ROUTER_SERVICE_URL, "GET", "/api/v1/router/agents/status", timeout=6.0)
+        resp.raise_for_status()
+        data = resp.json()
+        data["activity"] = _LATEST_ACTIVITY
+        return data
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
@@ -131,15 +131,15 @@ async def get_latest_activity():
 
 async def _proxy_automation(method: str, path: str, json_body: Any = None) -> Any:
     try:
-        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=10.0) as client:
-            if method == "GET":
-                resp = await client.get(path)
-            elif method == "PATCH":
-                resp = await client.patch(path, json=json_body)
-            else:
-                resp = await client.post(path, json=json_body)
-            resp.raise_for_status()
-            return resp.json()
+        resp = await proxy_request(
+            settings.AUTOMATION_SERVICE_URL,
+            method,
+            path,
+            json_body=json_body,
+            timeout=10.0,
+        )
+        resp.raise_for_status()
+        return resp.json()
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
@@ -188,10 +188,9 @@ async def get_file_index_chunks(file_id: str):
 
 async def _proxy_router_get(path: str) -> Any:
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=6.0) as client:
-            resp = await client.get(path)
-            resp.raise_for_status()
-            return resp.json()
+        resp = await proxy_request(settings.ROUTER_SERVICE_URL, "GET", path, timeout=6.0)
+        resp.raise_for_status()
+        return resp.json()
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 

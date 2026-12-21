@@ -46,7 +46,9 @@ _APP_ALIAS_MAP: Dict[str, str] = {
     "taskmgr": "taskmgr",
     "task manager": "taskmgr",
     "edge": "edge",
-    "browser": "edge",
+    "chrome": "chrome",
+    "google chrome": "chrome",
+    "browser": "chrome",
     "terminal": "terminal",
     "windows terminal": "terminal",
     "powershell": "terminal",
@@ -137,7 +139,7 @@ class SystemOneClassifier(BaseClassifier):
         return _done(IntentType.GENERAL_QUERY, 0.55, "llm-chat", "chat_completion", {"prompt": text}, deep=True)
 
     def _match_quick_desktop(self, text: str) -> Optional[Tuple[str, Dict[str, Any], float]]:
-        app_pat = r"(?:vs code|vscode|file explorer|explorer|task manager|taskmgr|windows terminal|command prompt|powershell|terminal|notepad|calculator|calc|code|edge|browser|cmd)"
+        app_pat = r"(?:vs code|vscode|file explorer|explorer|task manager|taskmgr|windows terminal|command prompt|powershell|terminal|notepad|calculator|calc|google chrome|chrome|code|edge|browser|cmd)"
         m_launch = re.search(rf"\b(?:open|launch|start)\s+(?:the\s+)?({app_pat})\b", text, re.IGNORECASE)
         if m_launch:
             app_raw = _APP_ALIAS_MAP.get(m_launch.group(1).lower(), m_launch.group(1).lower())

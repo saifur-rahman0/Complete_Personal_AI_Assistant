@@ -779,6 +779,32 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
 
     # If it is desktop automation, dispatch task to Windows Agent via task-service
     if decision.intent == IntentType.DESKTOP_AUTOMATION and decision.structured_action:
+        from contracts.desktop.models import DesktopActionType
+
+        valid_desktop_actions = {a.value for a in DesktopActionType}
+        if decision.structured_action not in valid_desktop_actions:
+            # Never enqueue chat_completion or invalid actions to windows-agent!
+            logger.warning(
+                "Blocked invalid desktop action '%s'; attempting quick desktop resolution or falling back to chat.",
+                decision.structured_action,
+            )
+            desk_hit = system_one_classifier._match_quick_desktop(req.prompt)
+            if desk_hit:
+                act_name, desk_pl, _ = desk_hit
+                decision = decision.model_copy(
+                    update={"structured_action": act_name, "structured_payload": desk_pl}
+                )
+            else:
+                decision = decision.model_copy(
+                    update={
+                        "intent": IntentType.GENERAL_QUERY,
+                        "target_service": "llm-chat",
+                        "structured_action": "chat_completion",
+                        "structured_payload": {"prompt": req.prompt},
+                    }
+                )
+
+    if decision.intent == IntentType.DESKTOP_AUTOMATION and decision.structured_action:
         task_payload = {
             "action": decision.structured_action,
             **decision.structured_payload,

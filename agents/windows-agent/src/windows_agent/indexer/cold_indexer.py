@@ -93,7 +93,11 @@ class QuotaSafeCloudEmbedder:
             with self._lock:
                 self.last_status.update({"state": "disabled", "reason": "online_embedding_disabled"})
             return False
-        if not settings.GEMINI_API_KEY:
+        if (settings.EMBEDDING_PROVIDER or "ollama").strip().lower() == "none":
+            with self._lock:
+                self.last_status.update({"state": "disabled", "reason": "embedding_provider_none"})
+            return False
+        if (settings.EMBEDDING_PROVIDER or "ollama").strip().lower() == "gemini" and not settings.GEMINI_API_KEY:
             with self._lock:
                 self.last_status.update({"state": "disabled", "reason": "gemini_api_key_missing"})
             return False
@@ -112,6 +116,16 @@ class QuotaSafeCloudEmbedder:
 
     def embed_batch(self, items: List[FilePendingChunkItem]) -> List[FileChunkEmbeddingPatch]:
         if not items or not self.can_embed_now():
+            return []
+
+        # Local-first Ollama embeddings (nomic-embed-text) when configured; zero cloud quota!
+        if (settings.EMBEDDING_PROVIDER or "ollama").strip().lower() == "ollama":
+            patches = self._embed_batch_ollama(items)
+            return patches
+
+        if not settings.GEMINI_API_KEY:
+            with self._lock:
+                self.last_status.update({"state": "disabled", "reason": "gemini_api_key_missing"})
             return []
 
         min_interval = 60.0 / max(1, int(settings.EMBED_MAX_RPM))
@@ -228,6 +242,59 @@ class QuotaSafeCloudEmbedder:
                 "last_error": f"Tried models: {', '.join(models)}",
             })
         return []
+
+    def _embed_batch_ollama(self, items: List[FilePendingChunkItem]) -> List[FileChunkEmbeddingPatch]:
+        """Local zero-quota embedding path using Ollama (`nomic-embed-text`), graceful FTS5 fallback."""
+        base_url = (settings.OLLAMA_BASE_URL or "http://localhost:11434").rstrip("/")
+        model = settings.OLLAMA_EMBED_MODEL or "nomic-embed-text"
+        patches: List[FileChunkEmbeddingPatch] = []
+        try:
+            with httpx.Client(base_url=base_url, timeout=4.0) as client:
+                for it in items:
+                    resp = client.post(
+                        "/api/embeddings",
+                        json={"model": model, "prompt": it.chunk_text[:4000]},
+                    )
+                    if resp.status_code != 200:
+                        with self._lock:
+                            self._cooldown_until = time.monotonic() + 120.0
+                            self.last_status.update({
+                                "state": "backoff",
+                                "reason": f"ollama_http_{resp.status_code}",
+                                "model": model,
+                                "http_status": resp.status_code,
+                            })
+                        return []
+                    vals = resp.json().get("embedding") or []
+                    if vals:
+                        patches.append(
+                            FileChunkEmbeddingPatch(
+                                chunk_id=it.chunk_id,
+                                embedding=vals,
+                                embedding_provider="ollama",
+                            )
+                        )
+            with self._lock:
+                self.last_status.update({
+                    "state": "ok",
+                    "reason": "embedded_local_ollama",
+                    "model": model,
+                    "http_status": 200,
+                    "embedded_total": int(self.last_status.get("embedded_total", 0)) + len(patches),
+                    "last_error": None,
+                })
+            return patches
+        except Exception as e:
+            with self._lock:
+                self._cooldown_until = time.monotonic() + 180.0
+                self.last_status.update({
+                    "state": "backoff",
+                    "reason": "ollama_unreachable_fts5_fallback",
+                    "model": model,
+                    "last_error": str(e)[:180],
+                })
+            logger.debug("Ollama embedding unavailable (falling back to SQLite FTS5): %s", e)
+            return []
 
 
 class ColdFileIndexer:
@@ -707,16 +774,22 @@ class ColdFileIndexer:
         """
         self._lower_thread_priority()
         time.sleep(8.0)
+        # Stop polling /pending-embeddings aggressively while in 429/error backoff or disabled
+        if not self._cloud_embedder.can_embed_now():
+            return
         while self.running:
             try:
+                if not self._cloud_embedder.can_embed_now():
+                    time.sleep(15.0)
+                    continue
                 cfg = self._fetch_remote_config()
-                if not cfg.get("paused") and bool(cfg.get("online_embedding_enabled", True)):
+                if not cfg.get("paused") and bool(cfg.get("online_embedding_enabled", False)):
                     committed = self.process_pending_cloud_embeddings(
                         online_enabled=True,
                         max_batches=2,
                     )
                     if committed > 0:
-                        logger.info("Independent embedding drain committed %d 768d vector(s).", committed)
+                        logger.info("Independent embedding drain committed %d vector(s).", committed)
             except Exception as e:
                 logger.debug("Embedding drain tick skipped: %s", e)
             for _ in range(5):
@@ -731,6 +804,10 @@ class ColdFileIndexer:
         while self.running:
             try:
                 if not self._is_resource_constrained():
+                    # Fast incremental mtime sweep on Downloads and D:\Media so new files are searchable immediately
+                    for hot_dir in (Path.home() / "Downloads", Path(r"D:\Media")):
+                        if self.running and hot_dir.is_dir():
+                            self.index_directory_now(hot_dir, max_files=120)
                     self.run_single_pass(max_files_per_pass=1500)
             except Exception as e:
                 logger.debug("Cold indexer cycle skipped: %s", e)

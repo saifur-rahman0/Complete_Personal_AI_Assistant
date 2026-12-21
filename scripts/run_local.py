@@ -67,6 +67,7 @@ SERVICES = [
             "ROUTER_SERVICE_URL": "http://127.0.0.1:8002",
             "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
             "WEB_RESEARCH_SERVICE_URL": "http://127.0.0.1:8004",
+            "MCP_HUB_URL": "http://127.0.0.1:8005",
         },
     },
     {
@@ -105,10 +106,11 @@ SERVICES = [
         ],
         "cwd": ROOT_DIR / "services" / "decision-router",
         "env": {
-            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'services' / 'decision-router' / 'src'}",
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'packages' / 'mcp-core' / 'src'};{ROOT_DIR / 'services' / 'decision-router' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
             "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
             "WEB_RESEARCH_SERVICE_URL": "http://127.0.0.1:8004",
+            "MCP_HUB_URL": "http://127.0.0.1:8005",
             "GATEWAY_URL": "http://127.0.0.1:8000",
         },
     },
@@ -151,6 +153,30 @@ SERVICES = [
         "cwd": ROOT_DIR / "services" / "web-research",
         "env": {
             "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'services' / 'web-research' / 'src'}",
+        },
+    },
+    {
+        "name": "mcp-hub",
+        "cmd": [
+            PYTHON_EXE,
+            "-m",
+            "uvicorn",
+            "mcp_hub.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "8005",
+            "--log-level",
+            "info",
+        ],
+        "cwd": ROOT_DIR / "services" / "mcp-hub",
+        "env": {
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'packages' / 'mcp-core' / 'src'};{ROOT_DIR / 'services' / 'mcp-hub' / 'src'}",
+            "GATEWAY_URL": "http://127.0.0.1:8000",
+            "TASK_SERVICE_URL": "http://127.0.0.1:8001",
+            "ROUTER_SERVICE_URL": "http://127.0.0.1:8002",
+            "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
+            "WEB_RESEARCH_SERVICE_URL": "http://127.0.0.1:8004",
         },
     },
     {
@@ -233,6 +259,7 @@ def main():
     print("   - Decision Router:        http://127.0.0.1:8002")
     print("   - Automation Service:     http://127.0.0.1:8003")
     print("   - Web Research:           http://127.0.0.1:8004")
+    print("   - MCP Hub:                http://127.0.0.1:8005")
     print("   - Windows Agent:          Active (polling port 8001)")
     gemini_model_name = os.environ.get("GEMINI_MODEL", "gemini-flash-lite-latest")
     llm_provider = (

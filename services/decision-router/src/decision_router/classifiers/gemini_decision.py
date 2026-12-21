@@ -160,7 +160,23 @@ class GeminiDecisionSupervisor:
             "companion_chat": "chat_completion",
             "memory_agent": "chat_completion",
         }
+        structured_action = action_map.get(primary_role)
         payload: Dict[str, Any] = {}
+        if primary_role == "desktop_agent":
+            # Ensure desktop_agent always resolves a valid DesktopActionType (never chat_completion)
+            from decision_router.classifiers.system_one import system_one_classifier
+            desk_hit = system_one_classifier._match_quick_desktop(req.prompt)
+            if desk_hit:
+                structured_action, desk_payload, _ = desk_hit
+                payload.update(desk_payload)
+            elif any(w in req.prompt.lower() for w in ("cpu", "ram", "battery", "telemetry", "system status", "system health")):
+                structured_action = "system_telemetry"
+                payload["action"] = "system_telemetry"
+            elif any(w in req.prompt.lower() for w in ("open windows", "list windows", "running windows")):
+                structured_action = "list_windows"
+                payload["action"] = "list_windows"
+            else:
+                structured_action = None
         if primary_role == "research_agent":
             payload["query"] = req.prompt
         elif primary_role in ("companion_chat", "memory_agent"):
@@ -177,7 +193,7 @@ class GeminiDecisionSupervisor:
             priority=priority,
             multi_agent_roles=multi_roles,
             requires_deep_reasoning=needs_deep or primary_role in ("file_agent", "desktop_agent"),
-            structured_action=action_map.get(primary_role),
+            structured_action=structured_action,
             structured_payload=payload,
             latency_ms=latency_ms,
         )

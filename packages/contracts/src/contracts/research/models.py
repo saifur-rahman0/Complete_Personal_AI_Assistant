@@ -22,7 +22,11 @@ class ResearchRequest(BaseModel):
 class ResearchReport(BaseModel):
     id: str = Field(..., description="Unique research report ID")
     query: str = Field(..., description="Original research query")
-    summary: str = Field(..., description="Synthesized summary of findings")
+    summary: str = Field(..., description="Clean synthesized summary of findings for user chat display")
+    prompt_safe_summary: str = Field(
+        default="",
+        description="XML-wrapped untrusted summary reserved strictly for LLM prompt injection defense",
+    )
     key_findings: List[str] = Field(default_factory=list, description="Bullet points of key takeaways")
     sources: List[WebSourceResult] = Field(default_factory=list, description="Referenced web sources")
     taint_level: str = Field(default="untrusted", description="External web outputs are always tainted untrusted")

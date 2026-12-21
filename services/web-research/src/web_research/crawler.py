@@ -27,7 +27,12 @@ class SafeWebCrawler:
                 error_message=reason,
             )
 
-        headers = {"User-Agent": settings.USER_AGENT}
+        headers = {
+            "User-Agent": settings.USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9,bn;q=0.7",
+            "Cache-Control": "no-cache",
+        }
         try:
             with httpx.Client(
                 timeout=self.timeout,

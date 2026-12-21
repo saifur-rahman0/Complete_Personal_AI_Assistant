@@ -455,6 +455,47 @@ class SupervisorBrain:
             timeout=12.0,
         )
 
+    def register_mcp_workflow(self, agent_role: str, goal: str, correlation_id: str) -> Optional[str]:
+        """Registers a tracked workflow on `/mcp/workflows` (best-effort when mcp-hub is online)."""
+        try:
+            from mcp_core import MCPClientHub
+
+            hub = MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=2.0)
+            res = hub.call_tool(
+                "workflows",
+                "start_subagent_workflow",
+                {"agent_role": agent_role, "goal": goal},
+                allowed_namespaces={"workflows"},
+                correlation_id=correlation_id,
+            )
+            if res.ok and isinstance(res.data, dict):
+                return str(res.data.get("workflow_id") or "") or None
+        except Exception as e:
+            logger.debug("MCP workflow registration skipped: %s", e)
+        return None
+
+    def run_mcp_specialist(self, role: str, instruction: str, *, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        """Runs one of the 5 independent MCP-scoped specialist agents with strict honesty reporting."""
+        from decision_router.agents.registry import get_specialist_agent
+
+        corr = correlation_id or f"sup_{uuid4().hex[:8]}"
+        wf_id = self.register_mcp_workflow(role, instruction, corr)
+        agent_orchestrator.send_agent_message(
+            AgentRole.SUPERVISOR.value, role, instruction, kind="handoff", correlation_id=corr
+        )
+        specialist = get_specialist_agent(role)
+        out = specialist.run(instruction, correlation_id=corr)
+        if wf_id:
+            out["workflow_id"] = wf_id
+        agent_orchestrator.send_agent_message(
+            role,
+            AgentRole.SUPERVISOR.value,
+            str(out.get("message") or "")[:450],
+            kind="report",
+            correlation_id=corr,
+        )
+        return out
+
     def _run_specialist(self, role: str, instruction: str, correlation_id: str) -> Dict[str, Any]:
         """Executes a specialist sub-agent with explicit handoff & report messages on the bus."""
         valid_role = role if role in {

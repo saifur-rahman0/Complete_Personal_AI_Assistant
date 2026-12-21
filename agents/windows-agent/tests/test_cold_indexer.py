@@ -98,6 +98,7 @@ def test_cloud_embedder_records_error_status_on_429():
     )
     with (
         patch("windows_agent.indexer.cold_indexer.settings.ONLINE_FILE_EMBEDDING", True),
+        patch("windows_agent.indexer.cold_indexer.settings.EMBEDDING_PROVIDER", "gemini"),
         patch("windows_agent.indexer.cold_indexer.settings.GEMINI_API_KEY", "test-key"),
         patch("windows_agent.indexer.cold_indexer.httpx.Client", return_value=mock_client),
     ):

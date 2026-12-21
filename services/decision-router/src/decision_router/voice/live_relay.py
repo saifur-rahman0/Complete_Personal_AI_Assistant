@@ -161,7 +161,8 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), move/rename/delete/organize files, reminders, desktop app launch/close & CPU/RAM/battery telemetry, web research (`dispatch_assistant_action`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), desktop app launch/close & CPU/RAM/battery telemetry (`desktop_action`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
+        "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
         "- For content questions, dates ('গত মাসে', 'last month'), cross-drive lookups ('ডি ড্রাইভ', 'D:\\\\'), fuzzy folder names, or specific video/episode names ('One Punch Man Season 1 Episode 9'), call `search_indexed_files` first.\n"
         "- If creating a folder AND copying/moving files into it, call `copy_files` directly with `destination_path` set to that folder (`copy_files` auto-creates the target folder!).\n"
         "- If creating a folder succeeded without starting a copy task, immediately say the folder is ready and call `copy_files`—NEVER claim files are copying unless `check_task_status` shows a copy task with status `pending` or `running`.\n"
@@ -189,6 +190,46 @@ def build_live_setup_payload(
             "tools": [
                 {
                     "functionDeclarations": [
+                        {
+                            "name": "create_reminder",
+                            "description": "Schedule a real persistent reminder in automation-service using local ISO-8601 time (English or Bangla).",
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "title": {"type": "STRING", "description": "Clean concise reminder title."},
+                                    "trigger_at_iso": {"type": "STRING", "description": "ISO-8601 timestamp with local offset or UTC."},
+                                },
+                                "required": ["title", "trigger_at_iso"],
+                            },
+                        },
+                        {
+                            "name": "desktop_action",
+                            "description": "Launch/close allowlisted Windows apps (chrome, notepad, calculator, vscode, terminal, explorer, edge) or check CPU/RAM/battery telemetry.",
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "action": {"type": "STRING", "description": "system_telemetry | app_launch | app_close | list_windows"},
+                                    "app_name": {"type": "STRING", "description": "App name for launch/close."},
+                                },
+                                "required": ["action"],
+                            },
+                        },
+                        {
+                            "name": "delegate_to_agent",
+                            "description": (
+                                "Non-blocking handoff to a specialist agent (`file_agent`, `desktop_agent`, `scheduler_agent`, "
+                                "`research_agent`, `memory_agent`). Returns immediately with `workflow_id` and `status: running` "
+                                "so voice conversation stays alive and natural while work runs in the background."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "agent_role": {"type": "STRING", "description": "file_agent | desktop_agent | scheduler_agent | research_agent | memory_agent"},
+                                    "goal": {"type": "STRING", "description": "Clear natural-language goal for the specialist."},
+                                },
+                                "required": ["agent_role", "goal"],
+                            },
+                        },
                         {
                             "name": "copy_files",
                             "description": (
@@ -449,6 +490,7 @@ async def relay_live_voice_session(
     # Bypass pure-Python PCM DSP during Gemini Live sessions so the asyncio event loop
     # is never blocked and the model's native breath/inflection is preserved.
     echo_guard = SelfEchoGuard()
+    bg_tasks: set[asyncio.Task[Any]] = set()
 
     async with aiohttp.ClientSession() as session:
         try:
@@ -637,6 +679,160 @@ async def relay_live_voice_session(
                                 "name": fn_name,
                                 "response": {"stored": bool(saved), "content": content},
                             })
+                        elif fn_name == "create_reminder":
+                            from contracts.router.models import IntentType, RouteDecision
+                            from contracts.tasks.models import AgentRole
+                            from decision_router.api.routes.route import _execute_single_decision, _tool_call_to_decision
+
+                            base_dec = RouteDecision(
+                                intent=IntentType.REMINDER,
+                                confidence=0.98,
+                                target_service="automation-service",
+                                agent_role=AgentRole.SCHEDULER_AGENT.value,
+                            )
+                            mapped = _tool_call_to_decision({"name": "create_reminder", "args": args}, base_dec)
+                            if mapped is None:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": "Invalid reminder arguments."}})
+                            else:
+                                try:
+                                    dispatch_res = await asyncio.to_thread(
+                                        _execute_single_decision,
+                                        RouteRequest(
+                                            prompt=str(args.get("title") or "Reminder"),
+                                            device_context=device_context,
+                                            voice_mode=True,
+                                            language_mode=language_mode,
+                                            emotional_intensity=emotional_intensity,
+                                        ),
+                                        mapped,
+                                    )
+                                    await client_ws.send_json({
+                                        "type": "action_result",
+                                        "command": str(args.get("title") or "Reminder"),
+                                        "text": dispatch_res.message,
+                                        "decision": dispatch_res.decision.model_dump(mode="json"),
+                                        "task": None,
+                                    })
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {"ok": True, "result": dispatch_res.message},
+                                    })
+                                except Exception as e:
+                                    responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                        elif fn_name == "desktop_action":
+                            from contracts.router.models import IntentType, RouteDecision
+                            from contracts.tasks.models import AgentRole
+                            from decision_router.api.routes.route import _execute_single_decision, _tool_call_to_decision
+
+                            base_dec = RouteDecision(
+                                intent=IntentType.DESKTOP_AUTOMATION,
+                                confidence=0.98,
+                                target_service="windows-agent",
+                                agent_role=AgentRole.DESKTOP_AGENT.value,
+                            )
+                            mapped = _tool_call_to_decision({"name": "desktop_action", "args": args}, base_dec)
+                            if mapped is None:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": "Invalid desktop_action arguments."}})
+                            else:
+                                try:
+                                    dispatch_res = await asyncio.to_thread(
+                                        _execute_single_decision,
+                                        RouteRequest(
+                                            prompt=f"{args.get('action')} {args.get('app_name') or ''}".strip(),
+                                            device_context=device_context,
+                                            voice_mode=True,
+                                            language_mode=language_mode,
+                                            emotional_intensity=emotional_intensity,
+                                        ),
+                                        mapped,
+                                    )
+                                    task_obj = dispatch_res.task
+                                    await client_ws.send_json({
+                                        "type": "action_result",
+                                        "command": mapped.structured_action or "desktop_action",
+                                        "text": dispatch_res.message,
+                                        "decision": dispatch_res.decision.model_dump(mode="json"),
+                                        "task": task_obj.model_dump(mode="json") if task_obj else None,
+                                    })
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {
+                                            "ok": (task_obj.status.value != "failed") if task_obj else True,
+                                            "status": task_obj.status.value if task_obj else "completed",
+                                            "result": dispatch_res.message,
+                                        },
+                                    })
+                                except Exception as e:
+                                    responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                        elif fn_name == "delegate_to_agent":
+                            from uuid import uuid4
+                            from contracts.gateway.models import GatewayEventType
+                            from decision_router.agents.orchestrator import agent_orchestrator
+                            from decision_router.agents.registry import get_specialist_agent
+
+                            agent_role = str(args.get("agent_role") or "file_agent").strip().lower()
+                            goal = str(args.get("goal") or "").strip()
+                            wf_id = f"wf_{uuid4().hex[:8]}"
+
+                            # Immediately return running state so Gemini Live keeps talking naturally!
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {
+                                    "status": "running",
+                                    "workflow_id": wf_id,
+                                    "agent": agent_role,
+                                    "note": "Running in background; completion will arrive asynchronously.",
+                                },
+                            })
+
+                            async def _bg_delegate(role: str = agent_role, task_goal: str = goal, wid: str = wf_id) -> None:
+                                try:
+                                    await client_ws.send_json({
+                                        "type": "agent_update",
+                                        "workflow_id": wid,
+                                        "agent": role,
+                                        "status": "running",
+                                        "goal": task_goal,
+                                    })
+                                    specialist = get_specialist_agent(role)
+                                    out = await asyncio.to_thread(specialist.run, task_goal, correlation_id=wid)
+                                    summary_txt = str(out.get("message") or "")
+                                    await client_ws.send_json({
+                                        "type": "task_completed",
+                                        "workflow_id": wid,
+                                        "agent": role,
+                                        "ok": bool(out.get("ok")),
+                                        "text": summary_txt,
+                                    })
+                                    agent_orchestrator.push_gateway_event(
+                                        GatewayEventType.AGENT_COMPLETED,
+                                        {
+                                            "job_id": wid,
+                                            "agent_role": role,
+                                            "message": summary_txt,
+                                            "speak_aloud": False,
+                                        },
+                                        device_id=device_context,
+                                    )
+                                except Exception as ex:
+                                    logger.warning("Background delegate '%s' failed: %s", role, ex)
+                                    try:
+                                        await client_ws.send_json({
+                                            "type": "task_completed",
+                                            "workflow_id": wid,
+                                            "agent": role,
+                                            "ok": False,
+                                            "text": str(ex),
+                                        })
+                                    except Exception:
+                                        pass
+
+                            bg_t = asyncio.create_task(_bg_delegate())
+                            bg_tasks.add(bg_t)
+                            bg_t.add_done_callback(bg_tasks.discard)
                         elif fn_name == "activate_skill":
                             skill_name = str(args.get("name") or "").strip()
                             activated = skill_registry.activate(skill_name)
@@ -850,6 +1046,8 @@ async def relay_live_voice_session(
                 if exc and not isinstance(exc, WebSocketDisconnect):
                     logger.debug("Live relay task exited: %s", exc)
         finally:
+            for bt in list(bg_tasks):
+                bt.cancel()
             if not gemini_ws.closed:
                 await gemini_ws.close()
             try:

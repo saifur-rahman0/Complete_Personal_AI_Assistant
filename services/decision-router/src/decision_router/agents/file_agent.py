@@ -892,16 +892,83 @@ class AutonomousFileAgent:
         # Step 2: Live workstation discovery when index missed or folder not yet scanned
         candidate_dir = f"{resolved_drive}:\\" if resolved_drive else None
         if not candidate_dir and not translated_folder:
+            from pathlib import Path
+
+            recency_query = any(
+                tok in (f"{prompt} {query}").lower()
+                for tok in ("yesterday", "গতকাল", "today", "আজকে", "recent", "latest", "last", "newest", "নতুন", "সাম্প্রতিক")
+            )
+            user_home = Path.home()
+            fallback_roots = [
+                str(user_home / "Downloads"),
+                str(user_home / "Desktop"),
+                str(user_home / "Documents"),
+                r"D:\Media",
+                r"D:\\",
+                r"E:\\",
+                r"F:\\",
+            ]
+            # Normalize double slashes on drive roots
+            fallback_roots = [r.replace("\\\\", "\\") for r in fallback_roots]
+            ext_pat = f"*.{file_type.lstrip('.')}" if file_type else (
+                "*.mp4,*.mkv,*.mov,*.avi" if media_kind == "video" else (
+                    "*.pdf,*.docx,*.xlsx,*.txt" if media_kind == "document" else "*"
+                )
+            )
+            collected_files: List[Dict[str, Any]] = []
+            last_live_task = None
+            for root_dir in fallback_roots:
+                if steps_used >= self.MAX_STEPS + 2:
+                    break
+                steps_used += 1
+                live_action = "search_files" if (ext_pat != "*" or q_tokens) else "list_directory"
+                live_payload: Dict[str, Any] = {"directory_path": root_dir}
+                if live_action == "search_files":
+                    live_payload["pattern"] = ext_pat
+                    live_payload["recursive"] = True
+                t_res = self._run_windows_file_task(
+                    live_action,
+                    live_payload,
+                    timeout_seconds=7.0,
+                )
+                if not t_res or t_res.status != TaskStatus.COMPLETED:
+                    continue
+                last_live_task = t_res
+                root_files = (t_res.result_data or {}).get("files", []) or []
+                for f in root_files:
+                    fname_low = str(f.get("name") or f.get("path") or "").lower()
+                    if q_tokens and ext_pat == "*" and not any(tok in fname_low for tok in q_tokens):
+                        continue
+                    collected_files.append(f)
+                if collected_files and (not recency_query or len(collected_files) >= 12):
+                    break
+
+            if collected_files:
+                if recency_query:
+                    def _mtime_key(item: Dict[str, Any]) -> str:
+                        return str(item.get("modified_at") or item.get("mtime") or item.get("mtime_utc") or "")
+                    collected_files.sort(key=_mtime_key, reverse=True)
+                return {
+                    "message": self.format_live_files(
+                        collected_files[:20],
+                        folder="Downloads / Desktop / Documents / Drives",
+                        query_tokens=q_tokens,
+                        episode_code=episode_code,
+                    ),
+                    "task": last_live_task,
+                    "steps_used": steps_used,
+                    "source": "live_disk_fallback",
+                }
+
             return {
                 "message": (
-                    f"I searched the indexed files for \"{query or prompt}\" "
-                    f"({idx_resp.total_indexed_files if idx_resp else 0} files indexed so far) "
-                    "but didn't find a matching file yet. You can tell me which drive or folder to inspect, "
-                    "or wait for the background indexer to finish scanning your drives."
+                    f"I checked both the cold index ({idx_resp.total_indexed_files if idx_resp else 0} files indexed) "
+                    f"and live folders (Downloads, Desktop, Documents, D:\\Media, D:\\, E:\\, F:\\) "
+                    f"for \"{query or prompt}\", but didn't find a matching file."
                 ),
-                "task": None,
+                "task": last_live_task,
                 "steps_used": steps_used,
-                "source": "cold_index_empty",
+                "source": "live_disk_not_found",
             }
 
         # Direct drive/folder listing or fuzzy folder resolution
@@ -1006,3 +1073,43 @@ class AutonomousFileAgent:
 
 
 autonomous_file_agent = AutonomousFileAgent()
+
+
+class FileAgent(
+    __import__("decision_router.agents.base_agent", fromlist=["BaseSpecialistAgent"]).BaseSpecialistAgent
+):
+    """Independent MCP-scoped specialist agent targeting `/mcp/filesystem`."""
+
+    role = AgentRole.FILE_AGENT.value
+    label = "File & Workspace Agent"
+    allowed_namespaces = {"filesystem"}
+    system_prompt = (
+        "You are FileAgent. You search indexed & live files across C/D/E/F drives, list directories, "
+        "read previews (marked untrusted), open files, copy/move files, create folders, organize "
+        "directories, and undo actions strictly via `/mcp/filesystem`. Never claim files are copied "
+        "or found unless the MCP tool returned ok=True."
+    )
+
+    def _fallback_plan(
+        self,
+        goal: str,
+        tools: List[Any],
+        *,
+        correlation_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        low = goal.lower()
+        if "undo" in low:
+            return {
+                "thought": "Reverting last reversible file action via MCP filesystem",
+                "action": "call_tool",
+                "namespace": "filesystem",
+                "tool": "undo_last",
+                "arguments": {},
+            }
+        return {
+            "thought": f"Searching indexed files via MCP filesystem for '{goal[:60]}'",
+            "action": "call_tool",
+            "namespace": "filesystem",
+            "tool": "search_indexed_files",
+            "arguments": {"query": goal, "limit": 12},
+        }

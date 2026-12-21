@@ -27,6 +27,7 @@ def readiness_check():
             "router_service": settings.ROUTER_SERVICE_URL,
             "automation_service": settings.AUTOMATION_SERVICE_URL,
             "web_research_service": settings.WEB_RESEARCH_SERVICE_URL,
+            "mcp_hub": settings.MCP_HUB_URL,
         },
     }
 
@@ -67,6 +68,7 @@ async def cluster_health():
         _probe_service("decision-router", f"{settings.ROUTER_SERVICE_URL}/health"),
         _probe_service("automation-service", f"{settings.AUTOMATION_SERVICE_URL}/health"),
         _probe_service("web-research", f"{settings.WEB_RESEARCH_SERVICE_URL}/health"),
+        _probe_service("mcp-hub", f"{settings.MCP_HUB_URL}/health"),
     ]
 
     results = await asyncio.gather(*probes)

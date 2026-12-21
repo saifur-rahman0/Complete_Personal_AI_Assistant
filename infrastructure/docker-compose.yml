@@ -112,6 +112,7 @@ services:
       TASK_SERVICE_URL: http://task-service:8001
       AUTOMATION_SERVICE_URL: http://automation-service:8003
       WEB_RESEARCH_SERVICE_URL: http://web-research:8004
+      MCP_HUB_URL: http://mcp-hub:8005
       USE_NEURAL_LAYA: ${DOCKER_USE_NEURAL_LAYA:-false}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-flash-lite-latest}
@@ -140,6 +141,7 @@ services:
       ROUTER_SERVICE_URL: http://decision-router:8002
       AUTOMATION_SERVICE_URL: http://automation-service:8003
       WEB_RESEARCH_SERVICE_URL: http://web-research:8004
+      MCP_HUB_URL: http://mcp-hub:8005
     ports:
       - "8000:8000"
     volumes:
@@ -155,6 +157,29 @@ services:
         condition: service_started
       web-research:
         condition: service_started
+
+  mcp-hub:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/python-service.Dockerfile
+      args:
+        SERVICE_DIR: mcp-hub
+        APP_MODULE: mcp_hub.main:app
+        SERVICE_PORT: 8005
+    container_name: ai_workforce_mcp_hub
+    restart: unless-stopped
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      TASK_SERVICE_URL: http://task-service:8001
+      ROUTER_SERVICE_URL: http://decision-router:8002
+      AUTOMATION_SERVICE_URL: http://automation-service:8003
+      WEB_RESEARCH_SERVICE_URL: http://web-research:8004
+    ports:
+      - "8005:8005"
+    depends_on:
+      - task-service
+      - automation-service
+      - web-research
 
 volumes:
   postgres_data:
