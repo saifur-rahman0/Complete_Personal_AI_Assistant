@@ -11,6 +11,7 @@ import uuid
 import httpx
 from pydantic import BaseModel, Field
 
+from contracts.db import resolve_unified_db_path
 from automation_service.config import settings
 
 logger = logging.getLogger("automation_service.jobs")
@@ -136,16 +137,16 @@ class SqliteJobsRepository:
     """Persistent SQLite (WAL) store for cron routines and idempotent execution checkpoints."""
 
     def __init__(self, db_path: Optional[str] = None) -> None:
-        service_root = Path(__file__).resolve().parent.parent.parent.parent
-        self.db_path = db_path or str(service_root / "data" / "jobs.db")
+        self.db_path = db_path or str(resolve_unified_db_path())
         self._lock = threading.RLock()
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10.0)
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=15.0)
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
         conn.row_factory = sqlite3.Row
         return conn
 

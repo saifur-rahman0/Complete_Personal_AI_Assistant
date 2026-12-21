@@ -5,6 +5,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import sqlite3
 import threading
 from typing import Any, Callable, Deque, Dict, List, Optional
 from uuid import uuid4
@@ -17,6 +18,7 @@ from contracts.companion import (
     CharacterMood,
     CharacterProfile,
 )
+from contracts.db import connect_sqlite_wal, resolve_unified_db_path
 from contracts.gateway.models import GatewayEventType
 from contracts.router.models import IntentType, RouteDecision, RouteRequest
 from contracts.tasks.models import AgentRole, TaskPriority
@@ -143,7 +145,7 @@ class AgentOrchestrator:
     via a priority queue, and reports completion events back to Gateway & clients.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, db_path: Optional[str | Path] = None) -> None:
         self._lock = threading.RLock()
         self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="jarvis-agent")
         self._workers: Dict[str, AgentWorkerStatus] = {
@@ -153,6 +155,85 @@ class AgentOrchestrator:
         self._external_heartbeats: Dict[str, Dict[str, Any]] = {}
         self._traces: Deque[AgentTraceEntry] = deque(maxlen=200)
         self._messages: Deque[AgentMessageEntry] = deque(maxlen=120)
+        self._db_path = Path(db_path) if db_path else resolve_unified_db_path()
+        self._init_log_tables()
+        self._load_recent_logs()
+
+    def _connect_db(self) -> sqlite3.Connection:
+        return connect_sqlite_wal(self._db_path)
+
+    def _init_log_tables(self) -> None:
+        try:
+            with self._connect_db() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_traces (
+                        id TEXT PRIMARY KEY,
+                        ts TEXT NOT NULL,
+                        agent_role TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        detail TEXT NOT NULL DEFAULT '',
+                        target_role TEXT,
+                        correlation_id TEXT
+                    )
+                    """
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_traces_ts ON agent_traces (ts DESC)")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS agent_messages (
+                        id TEXT PRIMARY KEY,
+                        ts TEXT NOT NULL,
+                        from_role TEXT NOT NULL,
+                        to_role TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        correlation_id TEXT
+                    )
+                    """
+                )
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_messages_ts ON agent_messages (ts DESC)")
+        except Exception as e:
+            logger.debug("Could not initialize swarm log tables: %s", e)
+
+    def _load_recent_logs(self) -> None:
+        try:
+            with self._connect_db() as conn:
+                conn.row_factory = sqlite3.Row
+                t_rows = conn.execute(
+                    "SELECT * FROM agent_traces ORDER BY ts DESC LIMIT 200"
+                ).fetchall()
+                for r in reversed(t_rows):
+                    self._traces.append(
+                        AgentTraceEntry(
+                            id=r["id"],
+                            ts=datetime.fromisoformat(str(r["ts"]).replace("Z", "+00:00")),
+                            agent_role=r["agent_role"],
+                            kind=r["kind"],
+                            title=r["title"],
+                            detail=r["detail"] or "",
+                            target_role=r["target_role"],
+                            correlation_id=r["correlation_id"],
+                        )
+                    )
+                m_rows = conn.execute(
+                    "SELECT * FROM agent_messages ORDER BY ts DESC LIMIT 120"
+                ).fetchall()
+                for r in reversed(m_rows):
+                    self._messages.append(
+                        AgentMessageEntry(
+                            id=r["id"],
+                            ts=datetime.fromisoformat(str(r["ts"]).replace("Z", "+00:00")),
+                            from_role=r["from_role"],
+                            to_role=r["to_role"],
+                            kind=r["kind"],
+                            content=r["content"] or "",
+                            correlation_id=r["correlation_id"],
+                        )
+                    )
+        except Exception as e:
+            logger.debug("Could not load historical swarm logs: %s", e)
 
     def log_trace(
         self,
@@ -164,7 +245,7 @@ class AgentOrchestrator:
         target_role: Optional[str] = None,
         correlation_id: Optional[str] = None,
     ) -> AgentTraceEntry:
-        """Records a live thought/tool/handoff/reply event for UI brain inspection."""
+        """Records a live thought/tool/handoff/reply event for UI brain inspection + persists to DB."""
         entry = AgentTraceEntry(
             id=f"tr_{uuid4().hex[:8]}",
             agent_role=agent_role,
@@ -176,6 +257,27 @@ class AgentOrchestrator:
         )
         with self._lock:
             self._traces.append(entry)
+            try:
+                with self._connect_db() as conn:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO agent_traces
+                        (id, ts, agent_role, kind, title, detail, target_role, correlation_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            entry.id,
+                            entry.ts.isoformat(),
+                            entry.agent_role,
+                            entry.kind,
+                            entry.title,
+                            entry.detail,
+                            entry.target_role,
+                            entry.correlation_id,
+                        ),
+                    )
+            except Exception as e:
+                logger.debug("Could not persist agent trace: %s", e)
         return entry
 
     def send_agent_message(
@@ -187,7 +289,7 @@ class AgentOrchestrator:
         kind: str = "handoff",
         correlation_id: Optional[str] = None,
     ) -> AgentMessageEntry:
-        """Structured agent-to-agent message bus (e.g. Supervisor <-> File Agent)."""
+        """Structured agent-to-agent message bus (e.g. Supervisor <-> File Agent), persisted to DB."""
         msg = AgentMessageEntry(
             id=f"am_{uuid4().hex[:8]}",
             from_role=from_role,
@@ -198,6 +300,26 @@ class AgentOrchestrator:
         )
         with self._lock:
             self._messages.append(msg)
+            try:
+                with self._connect_db() as conn:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO agent_messages
+                        (id, ts, from_role, to_role, kind, content, correlation_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            msg.id,
+                            msg.ts.isoformat(),
+                            msg.from_role,
+                            msg.to_role,
+                            msg.kind,
+                            msg.content,
+                            msg.correlation_id,
+                        ),
+                    )
+            except Exception as e:
+                logger.debug("Could not persist agent message: %s", e)
         from_lbl = _DEFAULT_WORKER_LABELS.get(from_role, from_role)
         to_lbl = _DEFAULT_WORKER_LABELS.get(to_role, to_role)
         trace_kind = "handoff" if kind in ("handoff", "question") else "reply"

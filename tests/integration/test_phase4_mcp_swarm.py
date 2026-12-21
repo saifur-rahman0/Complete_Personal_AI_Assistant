@@ -138,6 +138,7 @@ def test_live_relay_non_blocking_delegate_to_agent():
     fake_ws = _FakeGeminiWs()
     with (
         patch("decision_router.voice.live_relay._connect_gemini_live", new=AsyncMock(return_value=(fake_ws, "gemini-4-live"))),
+        patch("decision_router.agents.supervisor_brain.supervisor_brain.register_mcp_workflow", return_value="wf_mock_1"),
         patch("decision_router.agents.registry.get_specialist_agent", return_value=_FakeSpecialist()),
         patch("decision_router.agents.orchestrator.agent_orchestrator.push_gateway_event"),
     ):
@@ -154,3 +155,89 @@ def test_live_relay_non_blocking_delegate_to_agent():
     del_resp = tool_frames[0]["toolResponse"]["functionResponses"][0]["response"]
     assert del_resp["status"] == "running"
     assert del_resp["workflow_id"].startswith("wf_")
+
+
+def test_memory_agent_refuses_raw_imperative_instruction():
+    from decision_router.agents.memory_agent import MemoryAgent, is_imperative_instruction
+
+    raw_cmd = "Read the CV documents found for Saifur Rahman, extract personal and professional information, and save them into cognitive memory."
+    assert is_imperative_instruction(raw_cmd) is True
+    assert is_imperative_instruction("Remember that I prefer concise Banglish answers") is False
+
+    hub = _mounted_hub()
+    agent = MemoryAgent(mcp_client=hub, llm_fn=lambda _s, _u: None)
+    with patch("mcp_hub.namespaces._http_post") as mock_post:
+        out = agent.run(raw_cmd, correlation_id="corr-mem-guard")
+    # Must NOT write the raw command sentence into long_term memory!
+    mock_post.assert_not_called()
+    assert "didn't save" in out["message"].lower()
+
+
+def test_supervisor_compound_handoff_logs_bus_messages_and_passes_context():
+    from decision_router.agents.supervisor_brain import SupervisorBrain
+
+    brain = SupervisorBrain()
+    calls = []
+
+    class _StubAgent:
+        def __init__(self, role):
+            self.role = role
+
+        def run(self, goal, *, context=None, correlation_id=None):
+            calls.append((self.role, goal, context))
+            if self.role == AgentRole.FILE_AGENT.value:
+                return {"ok": True, "message": "Found CV: B.Sc in CSE, 3 years Python experience."}
+            return {"ok": True, "message": "Saved extracted CV facts cleanly."}
+
+    with (
+        patch.object(brain, "register_mcp_workflow", return_value="wf_cmp_1"),
+        patch("decision_router.agents.registry.get_specialist_agent", side_effect=lambda r: _StubAgent(r)),
+    ):
+        res = brain.coordinate_compound_goal(
+            "Read the CV documents found for Saifur Rahman, extract personal info, and save into memory.",
+            correlation_id="corr-cmp-1",
+        )
+
+    assert res["pipeline"] == [AgentRole.FILE_AGENT.value, AgentRole.MEMORY_AGENT.value]
+    assert len(calls) == 2
+    assert calls[1][2] is not None and "B.Sc in CSE" in calls[1][2]["previous_agent_output"]
+
+    msgs = [m for m in agent_orchestrator.get_messages(limit=30) if m.get("correlation_id") == "corr-cmp-1"]
+    assert any(m["from_role"] == AgentRole.SUPERVISOR.value and m["to_role"] == AgentRole.FILE_AGENT.value and m["kind"] == "handoff" for m in msgs)
+    assert any(m["from_role"] == AgentRole.FILE_AGENT.value and m["to_role"] == AgentRole.SUPERVISOR.value and m["kind"] == "report" for m in msgs)
+    assert any(m["from_role"] == AgentRole.SUPERVISOR.value and m["to_role"] == AgentRole.MEMORY_AGENT.value and m["kind"] == "handoff" for m in msgs)
+
+
+def test_unified_db_persists_traces_messages_and_mcp_events(tmp_path):
+    from decision_router.agents.orchestrator import AgentOrchestrator
+    from mcp_core.protocol import MCPStreamEvent
+    from mcp_hub.events import MCPEventHub
+
+    db_file = tmp_path / "unified_test.db"
+
+    orch1 = AgentOrchestrator(db_path=db_file)
+    orch1.log_trace("file_agent", "thought", "Checking drive", "Testing DB persistence", correlation_id="cid-1")
+    orch1.send_agent_message("supervisor", "file_agent", "Search E:\\", kind="handoff", correlation_id="cid-1")
+
+    # Reload a brand-new orchestrator instance against the same SQLite DB
+    orch2 = AgentOrchestrator(db_path=db_file)
+    assert any(t["title"] == "Checking drive" for t in orch2.get_traces(limit=10))
+    assert any(m["content"] == "Search E:\\" for m in orch2.get_messages(limit=10))
+
+    ev1 = MCPEventHub(db_path=db_file)
+    ev1.publish(MCPStreamEvent(event_type="tool_completed", namespace="memory", tool="remember_fact", correlation_id="cid-1"))
+    ev2 = MCPEventHub(db_path=db_file)
+    assert any(e["tool"] == "remember_fact" for e in ev2.recent(limit=10))
+
+
+def test_mcp_server_extracts_meaningful_text_for_remember_fact():
+    hub = _mounted_hub()
+    with patch("mcp_hub.namespaces._http_post", return_value={"id": "m1", "content": "User lives in Dhaka", "tier": "long_term"}):
+        res = hub.call_tool(
+            "memory",
+            "remember_fact",
+            {"content": "User lives in Dhaka"},
+            allowed_namespaces={"memory"},
+        )
+    assert res.ok is True
+    assert "User lives in Dhaka" in res.text

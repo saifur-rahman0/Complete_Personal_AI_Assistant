@@ -39,13 +39,17 @@ async def proxy_request(
     for attempt in range(attempts):
         try:
             async with httpx.AsyncClient(base_url=base_url, timeout=timeout, trust_env=False) as client:
-                resp = await client.request(
-                    method.upper(),
-                    path,
-                    params=params,
-                    json=json_body,
-                    headers=headers,
-                )
+                m = method.upper()
+                if m == "GET":
+                    resp = await client.get(path, params=params, headers=headers)
+                elif m == "POST":
+                    resp = await client.post(path, params=params, json=json_body, headers=headers)
+                elif m == "PATCH":
+                    resp = await client.patch(path, params=params, json=json_body, headers=headers)
+                elif m == "DELETE":
+                    resp = await client.delete(path, params=params, headers=headers)
+                else:
+                    resp = await client.request(m, path, params=params, json=json_body, headers=headers)
                 return resp
         except _TRANSIENT_EXC as e:
             last_exc = e

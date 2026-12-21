@@ -222,12 +222,14 @@ def main():
 
     import secrets
     shared_confirm_secret = os.environ.get("CONFIRM_TOKEN_SECRET") or os.environ.get("GATEWAY_AUTH_SECRET") or secrets.token_hex(32)
+    unified_db_path = os.environ.get("UNIFIED_DB_PATH") or str(ROOT_DIR / "data" / "ai_workforce.db")
 
     for svc in SERVICES:
         name = svc["name"]
         env = os.environ.copy()
         env.update(svc["env"])
         env.setdefault("CONFIRM_TOKEN_SECRET", shared_confirm_secret)
+        env.setdefault("UNIFIED_DB_PATH", unified_db_path)
         print(f"--> Starting {name}...")
 
         proc = subprocess.Popen(

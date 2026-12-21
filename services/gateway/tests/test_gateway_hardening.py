@@ -55,7 +55,7 @@ def test_cluster_health_all_online():
         assert resp.status_code == 200
         data = resp.json()
         assert data["cluster_status"] == "healthy"
-        assert data["online_services"] == "4/4"
+        assert data["online_services"] == "5/5"
         assert "task-service" in data["services"]
         assert "decision-router" in data["services"]
         assert "automation-service" in data["services"]
@@ -78,7 +78,7 @@ def test_cluster_health_degraded_when_service_down():
         assert resp.status_code == 200
         data = resp.json()
         assert data["cluster_status"] == "degraded"
-        assert data["online_services"] == "3/4"
+        assert data["online_services"] == "4/5"
         assert data["services"]["web-research"]["status"] == "offline"
 
 

@@ -7,6 +7,7 @@ import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
 import uuid
+from contracts.db import resolve_unified_db_path
 
 logger = logging.getLogger("gateway.chat_store")
 
@@ -43,7 +44,7 @@ class ChatMessageStore:
         )
         self.sqlite_path = sqlite_path or os.environ.get(
             "CHAT_DB_PATH",
-            str(gateway_root / "data" / "chat_history.db"),
+            str(resolve_unified_db_path()),
         )
 
         self.backend_name = "sqlite"
@@ -63,9 +64,10 @@ class ChatMessageStore:
 
     def _sqlite_connect(self) -> sqlite3.Connection:
         Path(self.sqlite_path).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.sqlite_path, check_same_thread=False, timeout=10.0)
+        conn = sqlite3.connect(self.sqlite_path, check_same_thread=False, timeout=15.0)
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
         return conn
 
     def _load_legacy_json_messages(self) -> List[Dict[str, Any]]:

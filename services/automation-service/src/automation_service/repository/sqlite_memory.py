@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from typing import Dict, List, Optional, Tuple
 import uuid
+from contracts.db import resolve_unified_db_path
 from contracts.memory.models import (
     MemoryCategory,
     MemoryEntryResponse,
@@ -34,16 +35,16 @@ class SqliteMemoryRepository:
     backend_name = "sqlite"
 
     def __init__(self, db_path: Optional[str] = None) -> None:
-        service_root = Path(__file__).resolve().parent.parent.parent.parent
-        self.db_path = db_path or str(service_root / "data" / "memory.db")
+        self.db_path = db_path or str(resolve_unified_db_path())
         self._lock = threading.RLock()
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10.0)
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=15.0)
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
         return conn
 
     def _init_db(self) -> None:

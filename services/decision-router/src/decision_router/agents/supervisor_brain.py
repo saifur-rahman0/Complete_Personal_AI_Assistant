@@ -460,7 +460,7 @@ class SupervisorBrain:
         try:
             from mcp_core import MCPClientHub
 
-            hub = MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=2.0)
+            hub = MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=0.8)
             res = hub.call_tool(
                 "workflows",
                 "start_subagent_workflow",
@@ -495,6 +495,121 @@ class SupervisorBrain:
             correlation_id=corr,
         )
         return out
+
+    @staticmethod
+    def detect_compound_pipeline(goal: str, primary_role: Optional[str] = None) -> List[str]:
+        """Detects multi-domain goals needing sequential specialist handoffs."""
+        low = (goal or "").lower()
+        roles: List[str] = []
+
+        needs_file = any(k in low for k in ("cv", "resume", "pdf", "docx", "file", "folder", "read the ", "document", "ডকুমেন্ট", "ফাইল"))
+        needs_web = any(k in low for k in ("search for", "search online", "web", "job opening", "news", "internet", "online"))
+        needs_memory = any(k in low for k in ("save into memory", "save to memory", "cognitive memory", "into memory", "in memory", "remember", "মনে রাখ"))
+        needs_tasks = any(k in low for k in ("create application task", "create task", "schedule reminder", "reminders", "deadline", "remind me", "রিমাইন্ডার"))
+        needs_desktop = any(k in low for k in ("launch ", "open chrome", "open notepad", "cpu", "battery", "telemetry"))
+
+        if needs_file:
+            roles.append(AgentRole.FILE_AGENT.value)
+        if needs_web:
+            roles.append(AgentRole.RESEARCH_AGENT.value)
+        if needs_desktop:
+            roles.append(AgentRole.DESKTOP_AGENT.value)
+        if needs_tasks:
+            roles.append(AgentRole.SCHEDULER_AGENT.value)
+        if needs_memory:
+            roles.append(AgentRole.MEMORY_AGENT.value)
+
+        if primary_role and primary_role in roles:
+            # Keep natural pipeline order (gather -> act -> persist)
+            pass
+        return list(dict.fromkeys(roles))
+
+    def coordinate_compound_goal(
+        self,
+        goal: str,
+        *,
+        primary_role: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Orchestrates a compound multi-agent handoff sequence (e.g. file_agent -> memory_agent
+        or research_agent -> scheduler_agent) logging full inter-agent bus messages and passing
+        real extracted output between stages.
+        """
+        from decision_router.agents.registry import get_specialist_agent
+
+        corr = correlation_id or f"cmp_{uuid4().hex[:8]}"
+        pipeline = self.detect_compound_pipeline(goal, primary_role=primary_role)
+        if len(pipeline) < 2:
+            target = primary_role or (pipeline[0] if pipeline else AgentRole.FILE_AGENT.value)
+            return self.run_mcp_specialist(target, goal, correlation_id=corr)
+
+        wf_id = self.register_mcp_workflow(AgentRole.SUPERVISOR.value, f"{' -> '.join(pipeline)}: {goal[:100]}", corr)
+        agent_orchestrator.mark_worker_started(AgentRole.SUPERVISOR.value, task_id=corr, task_title=f"Compound: {' → '.join(pipeline)}")
+        agent_orchestrator.log_trace(
+            AgentRole.SUPERVISOR.value,
+            "thought",
+            f"Decomposed compound goal across {len(pipeline)} agents",
+            f"Pipeline: {' -> '.join(pipeline)} | Goal: {goal[:240]}",
+            correlation_id=corr,
+        )
+
+        reports: List[Dict[str, Any]] = []
+        carried_context = ""
+        all_ok = True
+        for idx, role in enumerate(pipeline):
+            if idx == 0:
+                step_goal = goal
+            elif role == AgentRole.MEMORY_AGENT.value and carried_context:
+                step_goal = f"Extracted summary from {pipeline[idx - 1]}: {carried_context[:500]}"
+            elif role == AgentRole.SCHEDULER_AGENT.value and carried_context:
+                step_goal = f"Check deadlines or schedule reminders based on: {carried_context[:500]}"
+            else:
+                step_goal = goal
+
+            agent_orchestrator.send_agent_message(
+                AgentRole.SUPERVISOR.value,
+                role,
+                step_goal[:450],
+                kind="handoff",
+                correlation_id=corr,
+            )
+            specialist = get_specialist_agent(role)
+            step_ctx = {"previous_agent_output": carried_context[:1200]} if carried_context else None
+            out = specialist.run(step_goal, context=step_ctx, correlation_id=corr)
+            step_msg = str(out.get("message") or "").strip()
+            step_ok = bool(out.get("ok"))
+            if not step_ok:
+                all_ok = False
+            if step_msg:
+                carried_context = step_msg
+            reports.append({"role": role, "ok": step_ok, "message": step_msg})
+            agent_orchestrator.send_agent_message(
+                role,
+                AgentRole.SUPERVISOR.value,
+                step_msg[:450] or "(no output)",
+                kind="report",
+                correlation_id=corr,
+            )
+
+        summary_lines = [
+            f"- **{r['role']}** ({'ok' if r['ok'] else 'needs follow-up'}): {r['message'][:260]}"
+            for r in reports
+        ]
+        combined = "Coordinated multi-agent workflow:\n" + "\n".join(summary_lines)
+        agent_orchestrator.mark_worker_finished(
+            AgentRole.SUPERVISOR.value,
+            summary=combined[:240],
+            failed=(not all_ok and not any(r["ok"] for r in reports)),
+        )
+        return {
+            "ok": all_ok,
+            "workflow_id": wf_id,
+            "pipeline": pipeline,
+            "reports": reports,
+            "message": combined,
+            "correlation_id": corr,
+        }
 
     def _run_specialist(self, role: str, instruction: str, correlation_id: str) -> Dict[str, Any]:
         """Executes a specialist sub-agent with explicit handoff & report messages on the bus."""

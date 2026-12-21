@@ -748,6 +748,13 @@ async def relay_live_voice_session(
                                         mapped,
                                     )
                                     task_obj = dispatch_res.task
+                                    ok_flag = (task_obj.status.value != "failed") if task_obj else True
+                                    # Ensure desktop_agent always records completion (including inline/fast launches)
+                                    agent_orchestrator.mark_worker_finished(
+                                        AgentRole.DESKTOP_AGENT.value,
+                                        summary=dispatch_res.message[:240],
+                                        failed=(not ok_flag),
+                                    )
                                     await client_ws.send_json({
                                         "type": "action_result",
                                         "command": mapped.structured_action or "desktop_action",
@@ -759,7 +766,7 @@ async def relay_live_voice_session(
                                         "id": fn_id,
                                         "name": fn_name,
                                         "response": {
-                                            "ok": (task_obj.status.value != "failed") if task_obj else True,
+                                            "ok": ok_flag,
                                             "status": task_obj.status.value if task_obj else "completed",
                                             "result": dispatch_res.message,
                                         },
@@ -770,7 +777,7 @@ async def relay_live_voice_session(
                             from uuid import uuid4
                             from contracts.gateway.models import GatewayEventType
                             from decision_router.agents.orchestrator import agent_orchestrator
-                            from decision_router.agents.registry import get_specialist_agent
+                            from decision_router.agents.supervisor_brain import supervisor_brain
 
                             agent_role = str(args.get("agent_role") or "file_agent").strip().lower()
                             goal = str(args.get("goal") or "").strip()
@@ -797,8 +804,21 @@ async def relay_live_voice_session(
                                         "status": "running",
                                         "goal": task_goal,
                                     })
-                                    specialist = get_specialist_agent(role)
-                                    out = await asyncio.to_thread(specialist.run, task_goal, correlation_id=wid)
+                                    pipeline = supervisor_brain.detect_compound_pipeline(task_goal, primary_role=role)
+                                    if len(pipeline) >= 2:
+                                        out = await asyncio.to_thread(
+                                            supervisor_brain.coordinate_compound_goal,
+                                            task_goal,
+                                            primary_role=role,
+                                            correlation_id=wid,
+                                        )
+                                    else:
+                                        out = await asyncio.to_thread(
+                                            supervisor_brain.run_mcp_specialist,
+                                            role,
+                                            task_goal,
+                                            correlation_id=wid,
+                                        )
                                     summary_txt = str(out.get("message") or "")
                                     await client_ws.send_json({
                                         "type": "task_completed",

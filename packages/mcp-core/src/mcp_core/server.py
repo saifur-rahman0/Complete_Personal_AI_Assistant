@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 from typing import Any, Callable, Dict, List, Optional, Type
 from pydantic import BaseModel, ValidationError
@@ -227,9 +228,23 @@ class MCPNamespaceServer:
             if isinstance(raw_out, ToolCallResult):
                 result_obj = raw_out
             else:
-                text_val = raw_out if isinstance(raw_out, str) else (
-                    str(raw_out.get("message") or raw_out.get("summary") or "") if isinstance(raw_out, dict) else str(raw_out)
-                )
+                if isinstance(raw_out, str):
+                    text_val = raw_out
+                elif isinstance(raw_out, dict):
+                    explicit = raw_out.get("message") or raw_out.get("summary") or raw_out.get("result_summary")
+                    if explicit:
+                        text_val = str(explicit)
+                    elif raw_out.get("content"):
+                        tier = raw_out.get("tier")
+                        prefix = f"Saved ({tier}): " if tier else ""
+                        text_val = f"{prefix}{raw_out['content']}"
+                    elif raw_out.get("title"):
+                        st = raw_out.get("status")
+                        text_val = f"{raw_out['title']}" + (f" [{st}]" if st else "")
+                    else:
+                        text_val = json.dumps(raw_out, ensure_ascii=False)[:350]
+                else:
+                    text_val = str(raw_out)
                 result_obj = ToolCallResult(
                     ok=True,
                     namespace=self.namespace,

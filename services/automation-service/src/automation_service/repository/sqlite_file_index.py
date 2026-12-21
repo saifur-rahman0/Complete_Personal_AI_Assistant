@@ -9,6 +9,7 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
+from contracts.db import resolve_unified_db_path
 from contracts.files.index_models import (
     FileChunkEmbeddingPatch,
     FileFingerprintEntry,
@@ -100,8 +101,11 @@ class SqliteFileIndexRepository:
     backend_name = "sqlite_fts5"
 
     def __init__(self, db_path: Optional[str] = None) -> None:
-        service_root = Path(__file__).resolve().parent.parent.parent.parent
-        default_path = str(Path(settings.MEMORY_DB_PATH).parent / "file_index.db") if settings.MEMORY_DB_PATH else str(service_root / "data" / "file_index.db")
+        default_path = (
+            str(Path(settings.MEMORY_DB_PATH).parent / "file_index.db")
+            if settings.MEMORY_DB_PATH
+            else str(resolve_unified_db_path())
+        )
         self.db_path = db_path or default_path
         self._lock = threading.RLock()
         self._init_db()
@@ -112,6 +116,7 @@ class SqliteFileIndexRepository:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=15000;")
         conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 

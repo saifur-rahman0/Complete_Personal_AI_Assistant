@@ -12,6 +12,7 @@ import threading
 from typing import Any, Callable, Dict, List, Optional
 import uuid
 
+from contracts.db import resolve_unified_db_path
 from contracts.execution import UndoRecord, VerificationStatus, VerifiedActionResult
 from windows_agent.verification.verifier import ActionVerifier, action_verifier
 
@@ -31,8 +32,7 @@ class UndoStack:
         verifier: ActionVerifier = action_verifier,
         setting_applier: Optional[Callable[[str, Any], bool]] = None,
     ) -> None:
-        default_path = Path(__file__).resolve().parent.parent.parent / "data" / "undo_stack.db"
-        self.db_path = Path(db_path) if db_path else default_path
+        self.db_path = Path(db_path) if db_path else resolve_unified_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._verifier = verifier
         self._setting_applier = setting_applier
@@ -40,9 +40,11 @@ class UndoStack:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=15000")
         return conn
 
     def _init_db(self) -> None:

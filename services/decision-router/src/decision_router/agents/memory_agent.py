@@ -2,10 +2,34 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
 from contracts.tasks.models import AgentRole
 from decision_router.agents.base_agent import BaseSpecialistAgent
 from mcp_core import ToolDefinition
+
+_IMPERATIVE_TASK_RE = re.compile(
+    r"\b(?:read\s+(?:the|my|this|those|all)|open\s+(?:the|my)|search\s+(?:for|the|my)|"
+    r"find\s+(?:the|my|all)|extract\s+|summarize\s+(?:the|my)|copy\s+|move\s+|create\s+(?:a\s+)?(?:folder|task|reminder)|"
+    r"schedule\s+(?:a\s+)?reminder|crawl\s+|fetch\s+|and\s+save\s+(?:them|it|those|that|the)|save\s+them\s+into)\b",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_SAVE_PREFIX_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:remember(?:\s+that)?|note\s+that|save\s+(?:this\s+)?(?:fact|note|preference)(?:\s*:|\s+that)|"
+    r"মনে\s*রাখ(?:ো|বে)|সেভ\s*করে\s*রাখো)\s+",
+    re.IGNORECASE,
+)
+
+
+def is_imperative_instruction(text: str) -> bool:
+    """Returns True when text is a multi-step/tool command rather than a durable user fact."""
+    cleaned = " ".join((text or "").split()).strip()
+    if not cleaned:
+        return True
+    if _IMPERATIVE_TASK_RE.search(cleaned):
+        return True
+    return False
 
 
 class MemoryAgent(BaseSpecialistAgent):
@@ -14,7 +38,9 @@ class MemoryAgent(BaseSpecialistAgent):
     allowed_namespaces = {"memory"}
     system_prompt = (
         "You are MemoryAgent. You recall, store, and summarize tiered cognitive memories "
-        "(Working, Short-Term, Long-Term, Archival) strictly via `/mcp/memory`."
+        "(Working, Short-Term, Long-Term, Archival) strictly via `/mcp/memory`. "
+        "NEVER store raw imperative instructions (like 'Read the CV and save it to memory') as facts—only "
+        "store concrete extracted facts, preferences, or context supplied in the goal/context."
     )
 
     def _fallback_plan(
@@ -24,19 +50,42 @@ class MemoryAgent(BaseSpecialistAgent):
         *,
         correlation_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        low = goal.lower()
-        if any(k in low for k in ("remember", "save", "note that", "মনে রাখ", "সেভ কর")):
+        cleaned = " ".join((goal or "").split()).strip()
+        low = cleaned.lower()
+
+        # Refuse to pollute long_term memory with raw multi-step/tool instructions!
+        if is_imperative_instruction(cleaned):
             return {
-                "thought": "Storing durable user fact via MCP memory namespace",
+                "thought": "Refused to store imperative instruction as memory; requires extracted content first",
+                "action": "final",
+                "answer": (
+                    "I didn't save that raw instruction into memory because it asks to read/extract/search first. "
+                    "Please let the specialist agent gather the actual information, then pass the extracted facts to me."
+                ),
+            }
+
+        if _EXPLICIT_SAVE_PREFIX_RE.search(cleaned) or any(
+            k in low for k in ("remember that", "note that", "my preference is", "i prefer ", "i always ", "মনে রাখ", "সেভ কর")
+        ):
+            fact_text = _EXPLICIT_SAVE_PREFIX_RE.sub("", cleaned).strip(" .:")
+            if len(fact_text) < 8:
+                return {
+                    "thought": "Candidate fact is too short to persist reliably",
+                    "action": "final",
+                    "answer": "Please tell me the exact fact or preference you'd like me to remember.",
+                }
+            return {
+                "thought": "Storing explicit durable user fact via MCP memory namespace",
                 "action": "call_tool",
                 "namespace": "memory",
                 "tool": "remember_fact",
-                "arguments": {"content": goal, "category": "fact", "tier": "long_term"},
+                "arguments": {"content": fact_text, "category": "fact", "tier": "long_term"},
             }
+
         return {
             "thought": "Recalling cognitive memories via MCP memory namespace",
             "action": "call_tool",
             "namespace": "memory",
             "tool": "recall_memory",
-            "arguments": {"query": goal, "limit_per_tier": 4},
+            "arguments": {"query": cleaned, "limit_per_tier": 4},
         }
