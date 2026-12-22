@@ -61,7 +61,7 @@ class SystemOneClassifier(BaseClassifier):
     """
     Minimal zero-token fast-path for instant UI quick-tools, greetings, local clock,
     and simple English deterministic commands. Everything natural (Bangla, Banglish,
-    complex English, multi-step) routes to Gemini Decision 2 + Native Tool Calling.
+    complex English, multi-step) routes to Gemini Native Tool Calling.
     """
 
     _GREETING_RE = re.compile(r"^(hi|hello|hey|greetings|howdy|good\s+(morning|afternoon|evening))[!.,? ]*$", re.IGNORECASE)
@@ -135,7 +135,7 @@ class SystemOneClassifier(BaseClassifier):
             action, payload, conf = file_hit
             return _done(IntentType.FILE_MANAGEMENT, conf, "windows-agent", action, payload)
 
-        # 7. Everything else: delegate to Gemini Decision 2 + Native Tool Calling
+        # 7. Everything else: delegate to Gemini Native Tool Calling
         return _done(IntentType.GENERAL_QUERY, 0.55, "llm-chat", "chat_completion", {"prompt": text}, deep=True)
 
     def _match_quick_desktop(self, text: str) -> Optional[Tuple[str, Dict[str, Any], float]]:
@@ -156,7 +156,7 @@ class SystemOneClassifier(BaseClassifier):
 
     def _match_quick_file(self, text: str) -> Optional[Tuple[str, Dict[str, Any], float]]:
         # Only fast-path unambiguous English quick-tool / single-clause commands;
-        # compound or Bangla/Banglish commands flow to Gemini Decision 2 + Tool Calling.
+        # compound or Bangla/Banglish commands flow to Gemini Tool Calling.
         if re.search(r"\b(and also|and then|copy|কপি|ফোল্ডার|ড্রাইভ)\b", text, re.IGNORECASE):
             return None
 

@@ -143,7 +143,7 @@ class CognitiveMemoryCoordinator:
                 tags=tags or [],
                 metadata=metadata or {},
             )
-            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=2.5) as client:
+            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
                 resp = client.post("/api/v1/memory", json=payload.model_dump(mode="json"))
                 if resp.status_code in (200, 201):
                     return resp.json()

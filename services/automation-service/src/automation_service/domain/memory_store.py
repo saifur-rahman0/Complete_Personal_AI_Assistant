@@ -113,7 +113,14 @@ class ContextualMemoryStore:
                 merged_meta = {**(prev.metadata or {}), **(req.metadata or {})}
                 new_tier = prev.tier
                 if prev.tier == MemoryTier.SHORT_TERM and prev.recall_count + 1 >= 2:
-                    new_tier = MemoryTier.LONG_TERM
+                    durable, _ = is_durable_fact(
+                        prev.content,
+                        category=prev.category,
+                        source=prev.source,
+                        tags=merged_tags,
+                    )
+                    if durable:
+                        new_tier = MemoryTier.LONG_TERM
                 reinforced = prev.model_copy(
                     update={
                         "tier": new_tier,
@@ -285,6 +292,14 @@ class ContextualMemoryStore:
             updated_entries = repo.record_recall(recalled_ids)
             for item in updated_entries:
                 if item.tier == MemoryTier.SHORT_TERM and (item.recall_count >= 3 or item.importance >= 0.78):
+                    durable, _ = is_durable_fact(
+                        item.content,
+                        category=item.category,
+                        source=item.source,
+                        tags=item.tags,
+                    )
+                    if not durable:
+                        continue
                     promoted = item.model_copy(
                         update={
                             "tier": MemoryTier.LONG_TERM,

@@ -687,7 +687,9 @@ def test_live_relay_bypasses_dsp_and_handles_new_tools(client):
 def test_proactive_alert_does_not_persist_concerned_mood(client):
     from contracts.companion import CharacterMood, DeviceActivitySnapshot
     from decision_router.agents.orchestrator import character_store
+    from decision_router.api.routes import agents as agents_route
 
+    agents_route._LAST_REASON_CHECKIN_AT.clear()
     character_store.set_mood(CharacterMood.WARM)
     snap = DeviceActivitySnapshot(
         device_id="windows-test",
@@ -698,7 +700,6 @@ def test_proactive_alert_does_not_persist_concerned_mood(client):
         continuous_active_minutes=10.0,
     )
     with (
-        patch("decision_router.api.routes.agents.gemini_decision_supervisor.evaluate_proactive_checkin", return_value={"should_speak": True, "mood": "concerned", "urgency": "high"}),
         patch("decision_router.api.routes.agents.llm_extractor.generate_chat_response", return_value="CPU একটু বেশি চলছে, খেয়াল রেখো!"),
         patch("decision_router.api.routes.agents.agent_orchestrator.push_gateway_event"),
     ):

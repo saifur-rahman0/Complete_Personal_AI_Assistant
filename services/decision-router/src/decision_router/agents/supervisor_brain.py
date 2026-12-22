@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import logging
+import re
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 import httpx
@@ -564,6 +565,19 @@ class SupervisorBrain:
                 step_goal = f"Extracted summary from {pipeline[idx - 1]}: {carried_context[:500]}"
             elif role == AgentRole.SCHEDULER_AGENT.value and carried_context:
                 step_goal = f"Check deadlines or schedule reminders based on: {carried_context[:500]}"
+            elif role == AgentRole.RESEARCH_AGENT.value and carried_context:
+                urls = re.findall(r"https?://[^\s)>\]\"']+", carried_context)
+                if urls:
+                    cleaned_url = urls[0].rstrip(".,;:")
+                    step_goal = (
+                        f"Inspect {cleaned_url} and research using findings from {pipeline[idx - 1]}: "
+                        f"{goal[:220]}"
+                    )
+                else:
+                    step_goal = (
+                        f"Using findings from {pipeline[idx - 1]} ({carried_context[:350]}), "
+                        f"research: {goal[:220]}"
+                    )
             else:
                 step_goal = goal
 

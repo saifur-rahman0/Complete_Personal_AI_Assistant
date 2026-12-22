@@ -19,7 +19,6 @@ from decision_router.agents.monitor_operative import MonitorOperativeStatus, mon
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.agents.supervisor_brain import supervisor_brain
 from decision_router.api.routes.route import dispatch_prompt
-from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.config import settings
 from decision_router.engines import engine_telemetry
@@ -259,14 +258,19 @@ def evaluate_proactive(req: ProactiveEvaluateRequest) -> ProactiveEvaluateRespon
         f"Triggers: {'; '.join(triggers)}"
     )
     mem_ctx = memory_coordinator.recall_for_prompt(summary_block, device_context=snap.device_id, limit_per_tier=2)
-    gate = gemini_decision_supervisor.evaluate_proactive_checkin(summary_block, memory_context=mem_ctx)
-    if not gate.get("should_speak", False):
-        return ProactiveEvaluateResponse(triggered=False, mood=profile.mood, gate_reason="decision_suppressed")
-
-    try:
-        chosen_mood = CharacterMood(gate.get("mood", "caring"))
-    except ValueError:
+    # Deterministic local mood/urgency gate (no extra decision-model API call)
+    if "low_battery" in fired_reason_keys or "high_cpu" in fired_reason_keys:
+        chosen_mood = CharacterMood.CONCERNED
+        urgency = "high"
+    elif "long_session" in fired_reason_keys:
         chosen_mood = CharacterMood.CARING
+        urgency = "normal"
+    elif req.completed_summary:
+        chosen_mood = CharacterMood.HAPPY
+        urgency = "normal"
+    else:
+        chosen_mood = CharacterMood.CARING
+        urgency = "normal"
     # Use transient mood only for this proactive check-in so CPU/battery alerts
     # never permanently lock character_profile.mood to 'concerned'.
     transient_profile = profile.model_copy(update={"mood": chosen_mood})
@@ -302,7 +306,7 @@ def evaluate_proactive(req: ProactiveEvaluateRequest) -> ProactiveEvaluateRespon
         mood=chosen_mood,
         reason=req.reason,
         speak_aloud=not req.quiet_mode and not req.user_busy_on_call,
-        priority=gate.get("urgency", "normal"),
+        priority=urgency,
     )
     with _PROACTIVE_LOCK:
         ts_now = time.monotonic()

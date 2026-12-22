@@ -129,7 +129,7 @@ class CharacterProfileStore:
 
 
 _DEFAULT_WORKER_LABELS: Dict[str, str] = {
-    AgentRole.SUPERVISOR.value: "Supervisor (Decision 2)",
+    AgentRole.SUPERVISOR.value: "Main Supervisor",
     AgentRole.FILE_AGENT.value: "File & Workspace Agent",
     AgentRole.DESKTOP_AGENT.value: "Desktop & Telemetry Agent",
     AgentRole.RESEARCH_AGENT.value: "Web Research Agent",

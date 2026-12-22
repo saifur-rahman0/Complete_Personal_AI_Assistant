@@ -16,7 +16,6 @@ from decision_router.agents.file_agent import (
 )
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.agents.supervisor_brain import supervisor_brain
-from decision_router.classifiers.gemini_decision import gemini_decision_supervisor
 from decision_router.classifiers.laya_classifier import neural_laya_classifier
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
@@ -107,32 +106,6 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
 
     if decision.agent_role == "supervisor":
         decision.agent_role = _INTENT_TO_AGENT_ROLE.get(decision.intent, "companion_chat")
-
-    # 1b. If compound/multi-task OR uncertain OR supervisor detects specialized intent, ask Gemini Decision 2
-    is_compound = bool(re.search(r"\b(and also|and then|and\s+(?:check|find|open|launch|remind|organize|search|copy|create))\b", req.prompt, re.IGNORECASE))
-    if gemini_decision_supervisor.is_enabled() and (
-        is_compound or decision.requires_deep_reasoning or decision.confidence < settings.CONFIDENCE_THRESHOLD
-    ):
-        sup_decision = gemini_decision_supervisor.classify_work(req)
-        if sup_decision is not None:
-            if (
-                len(sup_decision.multi_agent_roles) > 1
-                or decision.confidence < settings.CONFIDENCE_THRESHOLD
-                or (decision.intent == IntentType.GENERAL_QUERY and sup_decision.intent != IntentType.GENERAL_QUERY)
-            ):
-                decision.priority = sup_decision.priority
-                decision.agent_role = sup_decision.agent_role
-                decision.multi_agent_roles = sup_decision.multi_agent_roles
-                if sup_decision.intent != IntentType.GENERAL_QUERY and decision.intent == IntentType.GENERAL_QUERY:
-                    decision.intent = sup_decision.intent
-                    decision.target_service = sup_decision.target_service
-                    if sup_decision.structured_action:
-                        decision.structured_action = sup_decision.structured_action
-                    if sup_decision.structured_payload:
-                        decision.structured_payload = {**decision.structured_payload, **sup_decision.structured_payload}
-                if decision.confidence < sup_decision.confidence:
-                    decision.confidence = sup_decision.confidence
-                decision.requires_deep_reasoning = sup_decision.requires_deep_reasoning
 
     # Ensure REMINDER decisions always have valid title + trigger_at in local timezone
     if decision.intent == IntentType.REMINDER:
@@ -540,7 +513,7 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
         logger.warning(f"Classification encountered an error ({e}); gracefully falling back to System One.")
         decision = system_one_classifier.classify(req)
 
-    # Parallel multi-agent fan-out when Gemini Decision 2 detects 2+ distinct tasks
+    # Parallel multi-agent fan-out when 2+ distinct roles are assigned
     if allow_multi_agent and len(decision.multi_agent_roles) > 1:
         multi_out = agent_orchestrator.run_multi_agent(
             req=req,

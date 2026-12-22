@@ -19,12 +19,12 @@ class AgentSettings(BaseSettings):
     AWARENESS_INTERVAL_SECONDS: float = 60.0
     ALLOWED_ROOT_PATHS: str = ""
 
-    # Background Cold File Indexer & Local-First Embeddings (cloud Gemini opt-in only)
+    # Background Cold File Indexer & Cloud Gemini Embeddings (zero local Ollama PC load)
     COLD_INDEXER_ENABLED: bool = True
-    EMBEDDING_PROVIDER: str = "ollama"  # "ollama" (default, local + FTS5 fallback) | "gemini" (opt-in) | "none"
+    EMBEDDING_PROVIDER: str = "gemini"  # "gemini" (default, cloud 768d) | "ollama" | "none"
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
-    ONLINE_FILE_EMBEDDING: bool = False
+    ONLINE_FILE_EMBEDDING: bool = True
     GEMINI_API_KEY: str | None = None
     GEMINI_EMBED_MODEL: str = "gemini-embedding-001"
     EMBED_MAX_RPM: int = 8

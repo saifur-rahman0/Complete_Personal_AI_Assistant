@@ -12,8 +12,8 @@ class AutomationSettings(BaseSettings):
     ROUTER_SERVICE_URL: str | None = None
     GATEWAY_URL: str | None = None
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    EMBEDDING_MODEL: str = "nomic-embed-text"
-    EMBEDDING_PROVIDER: str = "auto"
+    EMBEDDING_MODEL: str = "gemini-embedding-001"
+    EMBEDDING_PROVIDER: str = "gemini"
     GEMINI_API_KEY: str | None = None
     MEMORY_DB_PATH: str | None = None
 

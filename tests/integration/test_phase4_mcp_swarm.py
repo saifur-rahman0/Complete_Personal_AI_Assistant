@@ -412,3 +412,66 @@ def test_noisy_working_note_filter_and_bangla_compound_detection():
     )
     assert "research_agent" in pipeline
     assert "memory_agent" in pipeline
+
+
+def test_missed_live_action_ignores_complaints_and_honest_status():
+    from decision_router.voice.live_relay import detect_missed_live_action
+
+    # Complaint mentioning "ওয়েব রিসার্চ" MUST NOT re-spawn research_agent!
+    assert detect_missed_live_action(
+        "আবার আমি দেখতেছি যে তুমি ওয়েব রিসার্চও করছো যে সার্চ দিছো সাইফুর রহমান গিটহাব দিয়া। এগুলো কেন?",
+        "আমি সত্যিই দুঃখিত, কোনো ওয়েব সার্চ করিনি।",
+        turn_called_tool=False,
+    ) is None
+
+    # Already-honest "no background work running" reply MUST NOT trigger duplicate status_check!
+    assert detect_missed_live_action(
+        "কতদূর আগাইলে? শেষ হইছে?",
+        "কোনো ব্যাকগ্রাউন্ড কাজ তো এখন চলছে না।",
+        turn_called_tool=False,
+    ) is None
+
+
+def test_mcp_server_formats_search_indexed_files_cleanly():
+    from mcp_core.server import _format_tool_output_text
+
+    payload = {
+        "query": "github",
+        "results": [
+            {
+                "file": {
+                    "file_name": "Saifur_CV.pdf",
+                    "file_path": r"E:\Documents\Saifur_CV.pdf",
+                },
+                "matched_chunk": "GitHub: https://github.com/saifurrahman",
+            }
+        ],
+    }
+    text = _format_tool_output_text(payload)
+    assert not text.strip().startswith("{")
+    assert "Saifur_CV.pdf" in text
+    assert "https://github.com/saifurrahman" in text
+
+
+def test_web_research_skips_ollama_by_default_and_uses_gemini():
+    from web_research.config import settings as wr_settings
+    from web_research.synthesizer import ResearchSynthesizer
+    from contracts.research.models import WebSourceResult
+
+    assert wr_settings.USE_OLLAMA is False
+    synth = ResearchSynthesizer()
+    src = [
+        WebSourceResult(
+            url="https://example.com",
+            title="Test",
+            status="success",
+            content_markdown="Bangladesh Bank overview text.",
+        )
+    ]
+    with (
+        patch.object(synth, "_call_gemini_synthesis", return_value=("Cloud summary", ["Point 1"])),
+        patch.object(synth, "_call_ollama_synthesis") as mock_ollama,
+    ):
+        report = synth.synthesize_report("Bangladesh Bank", src)
+    assert report.summary == "Cloud summary"
+    mock_ollama.assert_not_called()

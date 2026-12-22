@@ -78,6 +78,17 @@ _LIVE_STATUS_USER_RE = re.compile(
 )
 
 
+_LIVE_COMPLAINT_RE = re.compile(
+    r"(?:কেন\??|দেখতেছি|করছো|করলে|করো নাই|করোনি|\bwhy\b|\bdid you\b|\bi see you\b|\bcomplaining\b)",
+    re.IGNORECASE,
+)
+_LIVE_RUNNING_CLAIM_RE = re.compile(
+    r"(?:চলছে|নজরে\s*রাখছি|খেয়াল\s*রাখছি|খেয়াল\s*রাখছি|অপেক্ষা\s*করো|কাজ\s*করছে|"
+    r"\bstill\s+running\b|\bchecking\b|\bwatching\b|\bworking\s+on\b)",
+    re.IGNORECASE,
+)
+
+
 def detect_missed_live_action(
     user_text: str,
     assistant_text: str,
@@ -97,11 +108,15 @@ def detect_missed_live_action(
 
     if _LIVE_CLEAR_USER_RE.search(u) and _LIVE_CLEAR_CLAIM_RE.search(a):
         return {"kind": "clear_memory_lie"}
-    if _LIVE_RESEARCH_PROMISE_RE.search(a) or (_LIVE_RESEARCH_USER_RE.search(u) and len(u.split()) >= 5):
+    if _LIVE_RESEARCH_PROMISE_RE.search(a):
+        return {"kind": "delegate", "role": "research_agent", "goal": u}
+    # Only auto-dispatch from user text if it's an actual request, NEVER a complaint/question!
+    if _LIVE_RESEARCH_USER_RE.search(u) and len(u.split()) >= 5 and not _LIVE_COMPLAINT_RE.search(u):
         return {"kind": "delegate", "role": "research_agent", "goal": u}
     if _LIVE_FILE_PROMISE_RE.search(a) and u:
         return {"kind": "delegate", "role": "file_agent", "goal": u}
-    if _LIVE_STATUS_USER_RE.search(u):
+    # Only inject status truth when the assistant claimed something is running/watching
+    if _LIVE_STATUS_USER_RE.search(u) and _LIVE_RUNNING_CLAIM_RE.search(a) and "কোনো ব্যাকগ্রাউন্ড কাজ তো এখন চলছে না" not in a:
         return {"kind": "status_check"}
     return None
 
@@ -230,7 +245,7 @@ def build_live_setup_payload(
         "- Report ONLY facts explicitly present in the returned tool JSON. Always admit honestly when an action failed or is unsupported.\n"
         "- STATUS HONESTY RULE: Whenever the user asks 'হয়েছে?', 'status?', 'why is it taking long?', or follows up on a background agent, ALWAYS call `check_task_status` first. NEVER say 'still running' or 'I'm checking again' without calling the tool.\n"
         "- IRONCLAD NO-ROLEPLAY RULE: NEVER say 'রিসার্চ এজেন্টকে কাজে লাগিয়ে দিচ্ছি', 'মেমোরি রিসেট করে দিচ্ছি', 'নজরে রাখছি', 'খেয়াল রাখছি', or 'sending to Research Agent' UNLESS you actually emitted the matching tool call (`delegate_to_agent`, `remember_fact`, `check_task_status`, etc.) in THIS turn and got its `toolResponse`. For clearing/deleting all memories, honestly tell the user right away to open **Memory & Knowledge** and click **Clear** on the section they want to erase.\n"
-        "- CRITICAL MEMORY RULE: NEVER claim you saved CV details, email, phone, skills, or facts into memory unless `remember_fact` returned `stored: true` in THIS turn. When saving facts from a CV or document you already found, call `remember_fact` for the concrete extracted details (name, email, phone, education, skills) — never say it is saved without calling the tool first.\n"
+        "- CRITICAL MEMORY RULE: NEVER claim you saved CV details, email, phone, skills, or facts into memory unless `remember_fact` returned `stored: true` in THIS turn. When saving permanent personal details (name, email, phone, education, GitHub username, skills), ALWAYS pass `tier: 'long_term'` — never `short_term`!\n"
         "- Use `recall_memory` for past topics, preferences, OR when the user asks what is currently in your memory."
         f"{skills_section}"
     )

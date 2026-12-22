@@ -40,6 +40,26 @@ def _format_tool_output_text(raw_out: Any) -> str:
             return str(explicit)
         if isinstance(raw_out.get("formatted_context"), str) and raw_out["formatted_context"].strip():
             return raw_out["formatted_context"].strip()
+        # Handle search_indexed_files payload cleanly (never dump raw JSON!)
+        if isinstance(raw_out.get("results"), list) and (
+            not raw_out["results"] or (isinstance(raw_out["results"][0], dict) and "file" in raw_out["results"][0])
+        ):
+            hits = raw_out["results"]
+            if not hits:
+                return f"No indexed files matched '{raw_out.get('query', '')}'."
+            lines = [f"Found {len(hits)} indexed file(s):"]
+            for h in hits[:8]:
+                fobj = h.get("file") if isinstance(h, dict) else {}
+                if not isinstance(fobj, dict):
+                    continue
+                fname = fobj.get("file_name") or "file"
+                fpath = fobj.get("file_path") or ""
+                chunk = " ".join(str(h.get("matched_chunk") or "").split())[:140]
+                line = f"- {fname} ({fpath})"
+                if chunk:
+                    line += f" — {chunk}"
+                lines.append(line)
+            return "\n".join(lines)
         # Handle get_tier_documents payload
         if isinstance(raw_out.get("documents"), dict) and isinstance(raw_out.get("counts"), dict):
             counts = raw_out["counts"]
