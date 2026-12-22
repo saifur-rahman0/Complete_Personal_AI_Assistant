@@ -1,0 +1,48 @@
+[2026-12-22 23:50:33] [web-research] INFO:     Started server process [20220]
+[2026-12-22 23:50:33] [web-research] INFO:     Waiting for application startup.
+[2026-12-22 23:50:33] [web-research] INFO:     Application startup complete.
+[2026-12-22 23:50:34] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
+[2026-12-22 23:51:23] [web-research] INFO:     127.0.0.1:3897 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:51:30] [web-research] INFO:     127.0.0.1:3915 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:51:38] [web-research] INFO:     127.0.0.1:3937 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:51:53] [web-research] INFO:     127.0.0.1:3965 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:52:06] [web-research] 2026-12-22 23:52:06,946 [INFO] httpx: HTTP Request: GET https://html.duckduckgo.com/html/?q=Google+computer+vision+models+on+the+web+and+list+their+names. "HTTP/1.1 202 Accepted"
+[2026-12-22 23:52:09] [web-research] 2026-12-22 23:52:09,528 [INFO] httpx: HTTP Request: GET https://en.wikipedia.org/w/api.php?action=opensearch&search=Google+computer+vision+models+on+the+web+and+list+their+names.&limit=3&namespace=0&format=json "HTTP/1.1 403 Forbidden"
+[2026-12-22 23:52:09] [web-research] INFO:     127.0.0.1:3990 - "POST /api/v1/research/search HTTP/1.1" 200 OK
+[2026-12-22 23:52:21] [web-research] INFO:     127.0.0.1:4031 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:53:34] [web-research] INFO:     127.0.0.1:4146 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:53:45] [web-research] INFO:     127.0.0.1:4169 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:00] [web-research] INFO:     127.0.0.1:4210 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:11] [web-research] INFO:     127.0.0.1:4236 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:19] [web-research] INFO:     127.0.0.1:4257 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:31] [web-research] INFO:     127.0.0.1:4286 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:01] [web-research] INFO:     127.0.0.1:4330 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:12] [web-research] INFO:     127.0.0.1:4356 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:19] [web-research] 2026-12-22 23:55:19,864 [INFO] httpx: HTTP Request: GET https://html.duckduckgo.com/html/?q=Research+the+%27Computer+Use%27+documentation+page+within+Google+AI+Studio+and+provide+a+detailed+summary+of+its+contents. "HTTP/1.1 202 Accepted"
+[2026-12-22 23:55:21] [web-research] 2026-12-22 23:55:21,051 [INFO] httpx: HTTP Request: GET https://en.wikipedia.org/w/api.php?action=opensearch&search=Research+the+%27Computer+Use%27+documentation+page+within+Google+AI+Studio+and+provide+a+detailed+summary+of+its+contents.&limit=3&namespace=0&format=json "HTTP/1.1 403 Forbidden"
+[2026-12-22 23:55:21] [web-research] INFO:     127.0.0.1:4372 - "POST /api/v1/research/search HTTP/1.1" 200 OK
+[2026-12-22 23:55:26] [web-research] INFO:     127.0.0.1:4389 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:40] [web-research] INFO:     127.0.0.1:4418 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:52] [web-research] INFO:     127.0.0.1:4441 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:56:01] [web-research] INFO:     127.0.0.1:4462 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:56:21] [web-research] INFO:     127.0.0.1:4504 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:56:28] [web-research] INFO:     127.0.0.1:4525 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:57:00] [web-research] INFO:     127.0.0.1:4568 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:16] [web-research] INFO:     127.0.0.1:2374 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:26] [web-research] INFO:     127.0.0.1:2394 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:34] [web-research] INFO:     127.0.0.1:2412 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:45] [web-research] INFO:     127.0.0.1:2438 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:56] [web-research] INFO:     127.0.0.1:2462 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:18] [web-research] INFO:     127.0.0.1:1076 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:29] [web-research] INFO:     127.0.0.1:1094 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:40] [web-research] INFO:     127.0.0.1:1120 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:48] [web-research] INFO:     127.0.0.1:1139 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:56] [web-research] INFO:     127.0.0.1:1157 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 00:00:15] [web-research] INFO:     127.0.0.1:1204 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 00:00:29] [web-research] INFO:     127.0.0.1:1235 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 00:02:01] [web-research] INFO:     Shutting down
+[2026-12-23 00:17:24] [web-research] INFO:     Started server process [10896]
+[2026-12-23 00:17:24] [web-research] INFO:     Waiting for application startup.
+[2026-12-23 00:17:24] [web-research] INFO:     Application startup complete.
+[2026-12-23 00:17:24] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
+[2026-12-23 00:17:37] [web-research] INFO:     Shutting down

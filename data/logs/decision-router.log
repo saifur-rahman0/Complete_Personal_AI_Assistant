@@ -1,0 +1,98 @@
+[2026-12-22 23:50:33] [decision-router] INFO:     Started server process [740]
+[2026-12-22 23:50:33] [decision-router] INFO:     Waiting for application startup.
+[2026-12-22 23:50:33] [decision-router] INFO:     Application startup complete.
+[2026-12-22 23:50:33] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
+[2026-12-22 23:50:35] [decision-router] INFO:     127.0.0.1:3823 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:51:02] [decision-router] INFO:     127.0.0.1:3852 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.0&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&screen_consent_granted=true&screen_watch_enabled=false" [accepted]
+[2026-12-22 23:51:02] [decision-router] INFO:     connection open
+[2026-12-22 23:51:05] [decision-router] 2026-12-22 23:51:05,558 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-22 23:51:20] [decision-router] 2026-12-22 23:51:20,047 [INFO] decision_router: Periodic MemoryAgent organization: Organized memory: +2 promoted to LTM, 0 archived, 0 merged, 0 stale working expired.
+[2026-12-22 23:51:23] [decision-router] INFO:     127.0.0.1:3894 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:51:23] [decision-router] INFO:     127.0.0.1:3892 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:51:30] [decision-router] INFO:     127.0.0.1:3913 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:51:30] [decision-router] INFO:     127.0.0.1:3918 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:51:37] [decision-router] INFO:     127.0.0.1:3932 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:51:38] [decision-router] INFO:     127.0.0.1:3935 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:51:39] [decision-router] INFO:     127.0.0.1:3939 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:51:53] [decision-router] INFO:     127.0.0.1:3963 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:51:55] [decision-router] INFO:     127.0.0.1:3968 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:52:21] [decision-router] INFO:     127.0.0.1:4029 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:52:23] [decision-router] INFO:     127.0.0.1:4027 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:52:40] [decision-router] INFO:     127.0.0.1:4064 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:53:14] [decision-router] INFO:     127.0.0.1:4105 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.0&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&screen_consent_granted=true&screen_watch_enabled=false" [accepted]
+[2026-12-22 23:53:14] [decision-router] INFO:     connection open
+[2026-12-22 23:53:15] [decision-router] 2026-12-22 23:53:15,802 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-22 23:53:34] [decision-router] INFO:     127.0.0.1:4144 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:53:35] [decision-router] INFO:     127.0.0.1:4142 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:53:42] [decision-router] INFO:     127.0.0.1:4161 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:53:45] [decision-router] INFO:     127.0.0.1:4167 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:53:47] [decision-router] INFO:     127.0.0.1:4171 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:54:00] [decision-router] INFO:     127.0.0.1:4208 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:00] [decision-router] INFO:     127.0.0.1:4212 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:54:11] [decision-router] INFO:     127.0.0.1:4234 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:12] [decision-router] INFO:     127.0.0.1:4239 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:54:19] [decision-router] INFO:     127.0.0.1:4255 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:20] [decision-router] INFO:     127.0.0.1:4259 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:54:31] [decision-router] INFO:     127.0.0.1:4284 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:54:34] [decision-router] INFO:     127.0.0.1:4288 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:55:01] [decision-router] INFO:     127.0.0.1:4325 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:55:01] [decision-router] INFO:     127.0.0.1:4328 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:02] [decision-router] INFO:     127.0.0.1:4332 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:55:05] [decision-router] INFO:     127.0.0.1:4343 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-22 23:55:12] [decision-router] INFO:     127.0.0.1:4354 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:13] [decision-router] INFO:     127.0.0.1:4358 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:55:26] [decision-router] INFO:     127.0.0.1:4387 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:28] [decision-router] INFO:     127.0.0.1:4394 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:55:40] [decision-router] INFO:     127.0.0.1:4416 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:41] [decision-router] INFO:     127.0.0.1:4420 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:55:52] [decision-router] INFO:     127.0.0.1:4439 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:55:53] [decision-router] INFO:     127.0.0.1:4443 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:56:01] [decision-router] INFO:     127.0.0.1:4460 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:56:02] [decision-router] INFO:     127.0.0.1:4464 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:56:06] [decision-router] INFO:     127.0.0.1:4470 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:56:21] [decision-router] INFO:     127.0.0.1:4502 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:56:22] [decision-router] INFO:     127.0.0.1:4500 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:56:28] [decision-router] INFO:     127.0.0.1:4523 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:56:29] [decision-router] INFO:     127.0.0.1:4527 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:57:00] [decision-router] INFO:     127.0.0.1:4566 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:57:01] [decision-router] INFO:     127.0.0.1:4564 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:57:07] [decision-router] INFO:     127.0.0.1:4578 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:58:00] [decision-router] INFO:     127.0.0.1:2333 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.0&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&screen_consent_granted=true&screen_watch_enabled=true" [accepted]
+[2026-12-22 23:58:00] [decision-router] INFO:     connection open
+[2026-12-22 23:58:01] [decision-router] 2026-12-22 23:58:01,752 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-22 23:58:07] [decision-router] 2026-12-22 23:58:07,119 [INFO] comtypes.client._code_cache: Imported existing <module 'comtypes.gen' from 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\.venv\\Lib\\site-packages\\comtypes\\gen\\__init__.py'>
+[2026-12-22 23:58:07] [decision-router] 2026-12-22 23:58:07,119 [INFO] comtypes.client._code_cache: Using writeable comtypes cache directory: 'E:\Programs\Machine Learning\personal_AI_assistant\.venv\Lib\site-packages\comtypes\gen'
+[2026-12-22 23:58:09] [decision-router] INFO:     127.0.0.1:2353 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:58:16] [decision-router] INFO:     127.0.0.1:2372 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:17] [decision-router] INFO:     127.0.0.1:2370 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:58:26] [decision-router] INFO:     127.0.0.1:2392 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:26] [decision-router] INFO:     127.0.0.1:2396 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:58:34] [decision-router] INFO:     127.0.0.1:2410 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:35] [decision-router] INFO:     127.0.0.1:2414 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:58:45] [decision-router] INFO:     127.0.0.1:2436 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:46] [decision-router] INFO:     127.0.0.1:2440 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:58:56] [decision-router] INFO:     127.0.0.1:2460 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:58:56] [decision-router] INFO:     127.0.0.1:2464 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:59:13] [decision-router] INFO:     127.0.0.1:1059 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-22 23:59:18] [decision-router] INFO:     127.0.0.1:1074 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:19] [decision-router] INFO:     127.0.0.1:1072 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:59:29] [decision-router] INFO:     127.0.0.1:1092 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:30] [decision-router] INFO:     127.0.0.1:1096 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:59:40] [decision-router] INFO:     127.0.0.1:1118 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:41] [decision-router] INFO:     127.0.0.1:1122 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:59:48] [decision-router] INFO:     127.0.0.1:1137 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:49] [decision-router] INFO:     127.0.0.1:1141 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-22 23:59:56] [decision-router] INFO:     127.0.0.1:1155 - "GET /health HTTP/1.1" 200 OK
+[2026-12-22 23:59:57] [decision-router] INFO:     127.0.0.1:1159 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 00:00:15] [decision-router] INFO:     127.0.0.1:1202 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 00:00:16] [decision-router] INFO:     127.0.0.1:1200 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 00:00:18] [decision-router] INFO:     127.0.0.1:1214 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 00:00:29] [decision-router] INFO:     127.0.0.1:1233 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 00:00:30] [decision-router] INFO:     127.0.0.1:1237 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 00:01:20] [decision-router] INFO:     127.0.0.1:11013 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 00:02:01] [decision-router] INFO:     Shutting down
+[2026-12-23 00:17:23] [decision-router] INFO:     Started server process [9468]
+[2026-12-23 00:17:23] [decision-router] INFO:     Waiting for application startup.
+[2026-12-23 00:17:23] [decision-router] INFO:     Application startup complete.
+[2026-12-23 00:17:23] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
+[2026-12-23 00:17:26] [decision-router] INFO:     127.0.0.1:12477 - "GET /api/v1/router/character HTTP/1.1" 200 OK
