@@ -119,6 +119,10 @@ class VoiceController extends ChangeNotifier {
   // Gemini 4 Live full-duplex WebSocket session state
   final WindowsPcmPlayer _pcmPlayer = WindowsPcmPlayer();
   bool _isLiveSession = false;
+  bool _screenConsentGranted = false;
+  bool _screenWatchEnabled = false;
+  String _screenMode = 'dry_run';
+  void Function(Map<String, dynamic> event)? onScreenEvent;
   int _liveGeneration = 0;
   WebSocket? _liveWs;
   StreamSubscription<Uint8List>? _micStreamSub;
@@ -390,7 +394,11 @@ class VoiceController extends ChangeNotifier {
       notifyListeners();
 
       WebSocket? connectedWs;
-      for (final uri in apiService.buildLiveVoiceUris(_settings)) {
+      for (final uri in apiService.buildLiveVoiceUris(
+        _settings,
+        screenConsentGranted: _screenConsentGranted,
+        screenWatchEnabled: _screenWatchEnabled,
+      )) {
         try {
           connectedWs = await WebSocket.connect(uri.toString()).timeout(const Duration(seconds: 5));
           break;
@@ -658,6 +666,39 @@ class VoiceController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Pushes live Screen Agent privacy/mode settings to the active Live WebSocket session.
+  void updateLiveScreenConfig({
+    bool? consentGranted,
+    bool? watchEnabled,
+    String? mode,
+    List<String>? excludedApps,
+    String? targetApp,
+  }) {
+    if (consentGranted != null) _screenConsentGranted = consentGranted;
+    if (watchEnabled != null) _screenWatchEnabled = watchEnabled;
+    if (mode != null) _screenMode = mode;
+    if (!_isLiveSession || _liveWs == null) return;
+    final payload = <String, dynamic>{
+      'type': 'screen_watch_config',
+      'screen_consent_granted': _screenConsentGranted,
+      'screen_watch_enabled': _screenWatchEnabled,
+      'mode': _screenMode,
+      'excluded_apps': ?excludedApps,
+      'target_app': ?targetApp,
+    };
+    try {
+      _liveWs!.add(jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  /// Sends a downscaled masked screen frame to Gemini Live when Screen Watch & consent are active.
+  void sendLiveScreenFrame(String base64Data, {String mimeType = 'image/jpeg'}) {
+    if (!_isLiveSession || _liveWs == null || !_screenConsentGranted || !_screenWatchEnabled) return;
+    try {
+      _liveWs!.add(jsonEncode({'type': 'screen_frame', 'mimeType': mimeType, 'data': base64Data}));
+    } catch (_) {}
+  }
+
   /// Signals end-of-utterance on the open Live WebSocket so Gemini responds immediately.
   void flushLiveTurn() {
     if (!_isLiveSession || _liveWs == null) return;
@@ -858,6 +899,8 @@ class VoiceController extends ChangeNotifier {
         unawaited(onStreamCompleted!());
       }
       notifyListeners();
+    } else if (type == 'screen_event' || type == 'panic_stopped' || type == 'screen_watch_state') {
+      onScreenEvent?.call(data);
     } else if (type == 'action_result') {
       _flushLiveUserTranscript();
       final text = (data['text'] as String? ?? '').trim();

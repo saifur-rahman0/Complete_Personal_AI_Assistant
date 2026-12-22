@@ -1051,7 +1051,11 @@ class ApiService {
   }
 
   /// Builds primary Gateway and fallback Router WebSocket URIs for Gemini 4 Live audio.
-  List<Uri> buildLiveVoiceUris(VoiceSettings settings) {
+  List<Uri> buildLiveVoiceUris(
+    VoiceSettings settings, {
+    bool screenConsentGranted = false,
+    bool screenWatchEnabled = false,
+  }) {
     final context = Platform.isAndroid ? 'android' : 'windows';
     final query = {
       'voice_id': settings.voiceId,
@@ -1064,6 +1068,8 @@ class ApiService {
       'live_model': settings.liveModel,
       'device_context': context,
       'device_id': context,
+      'screen_consent_granted': screenConsentGranted ? 'true' : 'false',
+      'screen_watch_enabled': screenWatchEnabled ? 'true' : 'false',
     };
 
     Uri toWsUri(String httpBase, String path) {

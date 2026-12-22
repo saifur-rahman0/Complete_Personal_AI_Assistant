@@ -110,3 +110,15 @@ def test_live_relay_verbal_stop_aborts_active_screen_actions(monkeypatch):
     assert any(m.get("type") == "panic_stopped" for m in sent_to_client)
     assert panic_kill_switch.is_aborted is True
     panic_kill_switch.reset()
+
+
+def test_live_setup_declares_screen_agent_tools():
+    from decision_router.voice.live_relay import build_live_setup_payload
+
+    setup = build_live_setup_payload(model_name="gemini-4-live")
+    decls = setup["setup"]["tools"][0]["functionDeclarations"]
+    names = {d["name"] for d in decls}
+    assert {"inspect_screen", "computer_use_action", "set_computer_use_mode", "panic_stop"}.issubset(names)
+    instr = setup["setup"]["systemInstruction"]["parts"][0]["text"]
+    assert "NEVER say 'no screen agent is connected'" in instr
+

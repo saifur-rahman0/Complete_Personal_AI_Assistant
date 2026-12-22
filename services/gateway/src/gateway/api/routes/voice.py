@@ -130,6 +130,8 @@ async def proxy_live_voice_ws(
     live_model: str = Query(default="auto"),
     device_context: str = Query(default="windows"),
     device_id: str = Query(default="windows"),
+    screen_consent_granted: bool = Query(default=False),
+    screen_watch_enabled: bool = Query(default=False),
 ) -> None:
     """Proxies bidirectional Gemini Live audio WebSocket to decision-router & persists chat turns."""
     await websocket.accept()
@@ -145,6 +147,8 @@ async def proxy_live_voice_ws(
             "expressiveness": expressiveness,
             "live_model": live_model,
             "device_context": device_context,
+            "screen_consent_granted": str(screen_consent_granted).lower(),
+            "screen_watch_enabled": str(screen_watch_enabled).lower(),
         },
     )
 

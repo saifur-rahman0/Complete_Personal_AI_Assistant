@@ -245,7 +245,8 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), desktop app launch/close & CPU/RAM/battery telemetry (`desktop_action`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), desktop app launch/close & CPU/RAM/battery telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
+        "- SCREEN AGENT RULE: You DO have a Screen Agent connected! Whenever the user asks what is on their screen, to look at their screen, click/scroll/type, or guide them on-screen, call `inspect_screen` or `computer_use_action` directly. If `inspect_screen` reports consent/watch is off, tell them warmly to click **Screen Off → Screen On** in the top bar and allow Screen Privacy Consent. NEVER say 'no screen agent is connected'!\n"
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
         "- For content questions, dates ('গত মাসে', 'last month'), cross-drive lookups ('ডি ড্রাইভ', 'D:\\\\'), fuzzy folder names, or specific video/episode names ('One Punch Man Season 1 Episode 9'), call `search_indexed_files` first.\n"
         "- If creating a folder AND copying/moving files into it, call `copy_files` directly with `destination_path` set to that folder (`copy_files` auto-creates the target folder!).\n"
@@ -459,6 +460,64 @@ def build_live_setup_payload(
                                 },
                             },
                         },
+                        {
+                            "name": "inspect_screen",
+                            "description": (
+                                "Inspect the user's Windows screen via the connected Screen Agent (`/mcp/computer_use`): "
+                                "captures a privacy-masked frame (when consent + Screen Watch are enabled) and returns "
+                                "visible window/UI element labels and bounding boxes."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "max_elements": {"type": "INTEGER", "description": "Maximum UI elements to return (default 40)."},
+                                },
+                            },
+                        },
+                        {
+                            "name": "computer_use_action",
+                            "description": (
+                                "Execute an atomic Screen Agent action (`click`, `double_click`, `right_click`, `move`, "
+                                "`drag`, `scroll`, `type_text`, `press_keys`, `focus_window`) in the active Freefall mode "
+                                "(`dry_run`, `guide`, `background`, `drive`) with hardcoded safety confirmation gates."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "action": {"type": "STRING", "description": "click | double_click | right_click | move | drag | scroll | type_text | press_keys | focus_window"},
+                                    "mode": {"type": "STRING", "description": "Optional override: dry_run | guide | background | drive"},
+                                    "x": {"type": "INTEGER"},
+                                    "y": {"type": "INTEGER"},
+                                    "dy": {"type": "INTEGER", "description": "Scroll amount (negative = down, positive = up)."},
+                                    "text": {"type": "STRING"},
+                                    "keys": {"type": "ARRAY", "items": {"type": "STRING"}},
+                                    "target_query": {"type": "STRING"},
+                                    "target_label": {"type": "STRING"},
+                                },
+                                "required": ["action"],
+                            },
+                        },
+                        {
+                            "name": "set_computer_use_mode",
+                            "description": "Switch Screen Agent Freefall mode: dry_run | guide | background | drive.",
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "mode": {"type": "STRING", "description": "dry_run | guide | background | drive"},
+                                },
+                                "required": ["mode"],
+                            },
+                        },
+                        {
+                            "name": "panic_stop",
+                            "description": "Emergency stop: immediately abort active Screen Agent actions and release held modifier keys.",
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "reason": {"type": "STRING"},
+                                },
+                            },
+                        },
                     ]
                 }
             ],
@@ -584,6 +643,7 @@ async def relay_live_voice_session(
     turn_called_tool = False
     session_screen_consent = bool(screen_consent_granted)
     session_screen_watch = bool(screen_watch_enabled)
+    session_screen_mode = "dry_run"
 
     def _abort_active_screen_work(reason: str) -> None:
         """Aborts any running computer-use session when user barges in or says 'stop'/'থামো'."""
@@ -741,7 +801,7 @@ async def relay_live_voice_session(
         })
 
         async def _client_to_gemini() -> None:
-            nonlocal session_screen_consent, session_screen_watch
+            nonlocal session_screen_consent, session_screen_watch, session_screen_mode
             while True:
                 msg = await client_ws.receive()
                 if msg.get("type") == "websocket.disconnect":
@@ -776,10 +836,23 @@ async def relay_live_voice_session(
                             session_screen_consent = bool(ctrl["screen_consent_granted"])
                         if "screen_watch_enabled" in ctrl:
                             session_screen_watch = bool(ctrl["screen_watch_enabled"])
+                        if ctrl.get("mode"):
+                            session_screen_mode = str(ctrl["mode"]).strip().lower()
+                        try:
+                            from windows_agent.actions.screen_stream import screen_stream_service
+
+                            screen_stream_service.set_consent(session_screen_consent)
+                            if isinstance(ctrl.get("excluded_apps"), list):
+                                screen_stream_service.set_excluded_apps(ctrl["excluded_apps"])
+                            if "target_app" in ctrl:
+                                screen_stream_service.set_private_scope(target_app=ctrl.get("target_app") or None)
+                        except Exception:
+                            pass
                         await client_ws.send_json({
                             "type": "screen_watch_state",
                             "screen_consent_granted": session_screen_consent,
                             "screen_watch_enabled": session_screen_watch,
+                            "mode": session_screen_mode,
                         })
                     elif ctype == "screen_frame":
                         if should_forward_live_screen_frame(
@@ -817,7 +890,7 @@ async def relay_live_voice_session(
                         break
 
         async def _gemini_to_client() -> None:
-            nonlocal turn_called_tool
+            nonlocal turn_called_tool, session_screen_mode
             async for msg in gemini_ws:
                 if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
@@ -1388,6 +1461,127 @@ async def relay_live_voice_session(
                                     "name": fn_name,
                                     "response": {"error": str(e), "workflows": list(live_workflows.values())[-5:]},
                                 })
+                        elif fn_name == "inspect_screen":
+                            if not should_forward_live_screen_frame(
+                                screen_consent_granted=session_screen_consent,
+                                screen_watch_enabled=session_screen_watch,
+                            ):
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {
+                                        "ok": False,
+                                        "consent_required": True,
+                                        "message": (
+                                            "Screen Agent IS connected, but Screen Watch is currently OFF or consent has not been granted. "
+                                            "Ask the user to click 'Screen Off' -> 'Screen On' in the top bar and allow Screen Privacy Consent."
+                                        ),
+                                    },
+                                })
+                            else:
+                                max_el = int(args.get("max_elements") or 40)
+                                try:
+                                    from windows_agent.actions.computer_use import inspect_ui_tree
+                                    from windows_agent.actions.screen_stream import screen_stream_service
+
+                                    screen_stream_service.set_consent(True)
+                                    pkt = await asyncio.to_thread(
+                                        screen_stream_service.capture_frame,
+                                        include_unchanged=True,
+                                        include_image=True,
+                                    )
+                                    elems = await asyncio.to_thread(inspect_ui_tree, max_elements=max_el)
+                                    if pkt.image_base64 and pkt.format in ("jpeg", "webp", "png", "bmp") and not gemini_ws.closed:
+                                        mime_t = f"image/{pkt.format}"
+                                        await gemini_ws.send_str(json.dumps({
+                                            "realtimeInput": {
+                                                "mediaChunks": [{"mimeType": mime_t, "data": pkt.image_base64}]
+                                            }
+                                        }))
+                                    elem_lines = [
+                                        f"[{e.control_type}] {e.label} @ ({e.center_x}, {e.center_y})"
+                                        for e in elems[:25]
+                                    ]
+                                    await client_ws.send_json({
+                                        "type": "screen_event",
+                                        "event": "screen_inspected",
+                                        "label": f"Inspected screen ({pkt.width}x{pkt.height}, {len(elems)} elements, masked={len(pkt.masked_rects)})",
+                                    })
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {
+                                            "ok": True,
+                                            "frame_id": pkt.frame_id,
+                                            "backend": pkt.backend,
+                                            "masked_windows": len(pkt.masked_rects),
+                                            "elements": elem_lines,
+                                        },
+                                    })
+                                except Exception as e:
+                                    responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                        elif fn_name == "computer_use_action":
+                            try:
+                                from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode
+                                from windows_agent.actions.computer_use import computer_use_driver
+
+                                eff_mode = ComputerUseMode(str(args.get("mode") or session_screen_mode).strip().lower())
+                                cu_act = ComputerUseAction(
+                                    action=ComputerUseActionType(str(args.get("action") or "click").strip().lower()),
+                                    mode=eff_mode,
+                                    x=int(args["x"]) if args.get("x") is not None else None,
+                                    y=int(args["y"]) if args.get("y") is not None else None,
+                                    dy=int(args.get("dy") or 0),
+                                    text=args.get("text"),
+                                    keys=list(args.get("keys") or []),
+                                    target_query=args.get("target_query"),
+                                    target_label=args.get("target_label"),
+                                )
+                                res = await asyncio.to_thread(computer_use_driver.execute, cu_act)
+                                await client_ws.send_json({
+                                    "type": "screen_event",
+                                    "event": "safety_confirm_required" if res.requires_confirmation else "screen_action_executed",
+                                    "label": res.message,
+                                    "requires_confirmation": res.requires_confirmation,
+                                    "target_x": res.annotation.x if res.annotation else cu_act.x,
+                                    "target_y": res.annotation.y if res.annotation else cu_act.y,
+                                    "guide_label": res.annotation.label if res.annotation else None,
+                                })
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {
+                                        "ok": res.ok,
+                                        "status": res.status,
+                                        "mode": res.mode.value,
+                                        "message": res.message,
+                                        "requires_confirmation": res.requires_confirmation,
+                                    },
+                                })
+                            except Exception as e:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                        elif fn_name == "set_computer_use_mode":
+                            from contracts.desktop.models import ComputerUseMode
+                            from windows_agent.actions.panic_guard import panic_kill_switch
+
+                            try:
+                                new_mode = ComputerUseMode(str(args.get("mode") or "dry_run").strip().lower())
+                                session_screen_mode = new_mode.value
+                                panic_kill_switch.reset()
+                                await client_ws.send_json({
+                                    "type": "screen_event",
+                                    "event": "mode_changed",
+                                    "mode": new_mode.value,
+                                    "label": f"Screen Agent mode set to {new_mode.value}",
+                                })
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": True, "mode": new_mode.value}})
+                            except Exception as e:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                        elif fn_name == "panic_stop":
+                            reason_s = str(args.get("reason") or "voice_panic_stop")
+                            _abort_active_screen_work(reason_s)
+                            await client_ws.send_json({"type": "panic_stopped", "reason": reason_s})
+                            responses.append({"id": fn_id, "name": fn_name, "response": {"ok": True, "aborted": True}})
                     if responses:
                         await gemini_ws.send_str(json.dumps({
                             "toolResponse": {"functionResponses": responses}

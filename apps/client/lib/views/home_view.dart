@@ -102,6 +102,46 @@ class _HomeViewState extends State<HomeView> {
   @override
   void initState() {
     super.initState();
+    voiceController.onScreenEvent = (ev) {
+      if (!mounted) return;
+      final evType = (ev['event'] ?? ev['type'] ?? '').toString();
+      final lbl = (ev['label'] ?? ev['reason'] ?? evType).toString();
+      setState(() {
+        if (evType == 'panic_stopped') {
+          _screenOverlayStatus = 'Stopped';
+          _screenWatchEnabled = false;
+          _guideTargetLabel = null;
+          _guideTargetX = null;
+          _guideTargetY = null;
+        } else if (evType == 'mode_changed' && ev['mode'] != null) {
+          final modeWire = ev['mode'].toString();
+          _screenMode = ComputerUseModeUi.values.firstWhere(
+            (m) => m.wireValue == modeWire,
+            orElse: () => _screenMode,
+          );
+        } else if (evType == 'screen_inspected') {
+          _screenOverlayStatus = 'Listening';
+        } else if (evType == 'screen_action_executed') {
+          _screenOverlayStatus = 'Acting';
+          if (ev['guide_label'] != null) {
+            _guideTargetLabel = ev['guide_label'].toString();
+            _guideTargetX = (ev['target_x'] as num?)?.toInt();
+            _guideTargetY = (ev['target_y'] as num?)?.toInt();
+          }
+        } else if (evType == 'safety_confirm_required') {
+          _screenOverlayStatus = 'Paused';
+        }
+        _screenSteps.add(
+          ScreenCompanionStep(
+            id: 'srv_${DateTime.now().microsecondsSinceEpoch}',
+            event: evType,
+            label: lbl,
+            requiresConfirmation: ev['requires_confirmation'] == true,
+          ),
+        );
+        if (_screenSteps.length > 25) _screenSteps.removeAt(0);
+      });
+    };
     voiceController.onTranscriptReady = (transcript) async {
       await _handleCommand(transcript, voiceMode: true, switchToChat: true);
     };
@@ -1112,6 +1152,11 @@ class _HomeViewState extends State<HomeView> {
   }
 
   void _setScreenMode(ComputerUseModeUi nextMode) {
+    voiceController.updateLiveScreenConfig(
+      consentGranted: _screenConsentGranted,
+      watchEnabled: _screenWatchEnabled,
+      mode: nextMode.wireValue,
+    );
     setState(() {
       _screenMode = nextMode;
       _screenOverlayStatus = nextMode == ComputerUseModeUi.dryRun ? 'Done' : 'Paused';
@@ -1128,6 +1173,7 @@ class _HomeViewState extends State<HomeView> {
 
   Future<void> _toggleScreenWatch() async {
     if (_screenWatchEnabled) {
+      voiceController.updateLiveScreenConfig(watchEnabled: false);
       setState(() {
         _screenWatchEnabled = false;
         _screenOverlayStatus = 'Paused';
@@ -1143,15 +1189,28 @@ class _HomeViewState extends State<HomeView> {
         ),
       );
       if (!mounted || result == null || !result.granted) return;
+      final scope = result.privateSingleApp ? result.targetApp : '';
+      voiceController.updateLiveScreenConfig(
+        consentGranted: true,
+        watchEnabled: true,
+        mode: _screenMode.wireValue,
+        excludedApps: result.excludedApps,
+        targetApp: scope,
+      );
       setState(() {
         _screenConsentGranted = true;
         _excludedApps = result.excludedApps;
-        _privateAppScope = result.privateSingleApp ? result.targetApp : '';
+        _privateAppScope = scope;
         _screenWatchEnabled = true;
         _screenOverlayStatus = 'Listening';
       });
       return;
     }
+    voiceController.updateLiveScreenConfig(
+      consentGranted: true,
+      watchEnabled: true,
+      mode: _screenMode.wireValue,
+    );
     setState(() {
       _screenWatchEnabled = true;
       _screenOverlayStatus = 'Listening';
@@ -1159,6 +1218,7 @@ class _HomeViewState extends State<HomeView> {
   }
 
   void _triggerPanicStop() {
+    voiceController.updateLiveScreenConfig(watchEnabled: false);
     unawaited(voiceController.stopLiveSession());
     setState(() {
       _screenWatchEnabled = false;
