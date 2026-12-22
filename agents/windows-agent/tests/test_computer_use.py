@@ -54,14 +54,37 @@ def test_screen_stream_diff_hashing_and_excluded_app_masking():
     assert f1.changed is True
     assert len(f1.masked_rects) == 1
     assert f1.masked_rects[0]["title"] == "1Password - Vault"
-    # Verify excluded rect pixels were actually blacked out in encoded BMP
-    bmp = base64.b64decode(f1.image_base64)
-    # 24-bit bottom-up BMP: row y=15 in top-down = row 60-1-15=44 from bottom; stride=300
-    pixel_off = 54 + (60 - 1 - 15) * 300 + 20 * 3
-    assert bmp[pixel_off : pixel_off + 3] == b"\x00\x00\x00"
-    # Unmasked pixel (x=70, y=20) keeps color (BGR in BMP)
-    ok_off = 54 + (60 - 1 - 20) * 300 + 70 * 3
-    assert bmp[ok_off : ok_off + 3] == bytes([50, 100, 200])
+    # Verify excluded rect pixels were actually blacked out (JPEG via Pillow OR stdlib PNG fallback)
+    raw_img = base64.b64decode(f1.image_base64)
+    if f1.format == "jpeg":
+        import io
+        from PIL import Image
+
+        im = Image.open(io.BytesIO(raw_img)).convert("RGB")
+        r_m, g_m, b_m = im.getpixel((20, 15))
+        assert max(r_m, g_m, b_m) < 15  # masked black (allowing tiny JPEG compression noise)
+        r_ok, g_ok, b_ok = im.getpixel((70, 20))
+        assert abs(r_ok - 200) < 25 and abs(g_ok - 100) < 25 and abs(b_ok - 50) < 25
+    else:
+        import struct
+        import zlib
+
+        assert raw_img.startswith(b"\x89PNG\r\n\x1a\n")
+        pos = 8
+        idat = b""
+        while pos < len(raw_img):
+            length = struct.unpack(">I", raw_img[pos : pos + 4])[0]
+            tag = raw_img[pos + 4 : pos + 8]
+            data = raw_img[pos + 8 : pos + 8 + length]
+            if tag == b"IDAT":
+                idat += data
+            pos += 12 + length
+        raw_scan = zlib.decompress(idat)
+        stride = 1 + 100 * 3
+        off_mask = 15 * stride + 1 + 20 * 3
+        assert raw_scan[off_mask : off_mask + 3] == b"\x00\x00\x00"
+        off_ok = 20 * stride + 1 + 70 * 3
+        assert raw_scan[off_ok : off_ok + 3] == bytes([200, 100, 50])
 
     # Identical frame skipped via diff hash
     f2 = svc.capture_frame()

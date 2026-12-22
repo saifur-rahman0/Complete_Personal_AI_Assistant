@@ -345,27 +345,28 @@ class AutonomousFileAgent:
         api_key = (settings.GEMINI_API_KEY or "").strip()
         if not api_key or settings.ONLINE_LLM_PROVIDER == "none":
             return None
-        embed_model = "gemini-embedding-001"
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{embed_model}:embedContent?key={api_key}"
-        )
-        payload = {
-            "model": f"models/{embed_model}",
-            "content": {"parts": [{"text": query[:1500]}]},
-            "taskType": "RETRIEVAL_QUERY",
-            "outputDimensionality": 768,
-        }
-        try:
-            with httpx.Client(timeout=2.5) as client:
-                resp = client.post(url, json=payload)
-                if resp.status_code != 200:
-                    return None
-                vals = ((resp.json().get("embedding") or {}).get("values")) or []
-                return [float(v) for v in vals] if vals else None
-        except Exception as e:
-            logger.debug("Query embedding skipped (%s); continuing with Stage 1 FTS5 + 256d.", e)
-            return None
+        headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+        for embed_model in ("gemini-embedding-2", "gemini-embedding-001"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{embed_model}:embedContent"
+            payload = {
+                "model": f"models/{embed_model}",
+                "content": {"parts": [{"text": query[:1500]}]},
+                "taskType": "RETRIEVAL_QUERY",
+                "outputDimensionality": 768,
+            }
+            try:
+                with httpx.Client(timeout=2.5, headers=headers) as client:
+                    resp = client.post(url, json=payload)
+                    if resp.status_code == 404:
+                        continue
+                    if resp.status_code != 200:
+                        return None
+                    vals = ((resp.json().get("embedding") or {}).get("values")) or []
+                    return [float(v) for v in vals] if vals else None
+            except Exception as e:
+                logger.debug("Query embedding skipped (%s); continuing with Stage 1 FTS5 + 256d.", e)
+                return None
+        return None
 
     def search_indexed_files(self, req: FileHybridSearchRequest) -> Optional[FileHybridSearchResponse]:
         if self._search_fn is not None:

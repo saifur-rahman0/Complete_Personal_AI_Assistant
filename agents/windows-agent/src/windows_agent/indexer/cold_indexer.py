@@ -141,7 +141,8 @@ class QuotaSafeCloudEmbedder:
             "x-goog-api-key": settings.GEMINI_API_KEY or "",
         }
         models = list(dict.fromkeys([
-            settings.GEMINI_EMBED_MODEL or "gemini-embedding-001",
+            settings.GEMINI_EMBED_MODEL or "gemini-embedding-2",
+            "gemini-embedding-2",
             "gemini-embedding-001",
             "text-embedding-004",
         ]))
@@ -162,7 +163,11 @@ class QuotaSafeCloudEmbedder:
                 with httpx.Client(timeout=15.0, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (429, 503, 500):
-                        backoff_s = 180.0 if resp.status_code == 429 else 45.0
+                        if resp.status_code == 429:
+                            body_low = (resp.text or "").lower()
+                            backoff_s = 3600.0 if ("quota" in body_low or "billing" in body_low or "perday" in body_low) else 900.0
+                        else:
+                            backoff_s = 60.0
                         with self._lock:
                             self._cooldown_until = time.monotonic() + backoff_s
                             self.last_status.update({

@@ -40,3 +40,54 @@ def connect_sqlite_wal(db_path: Optional[str | Path] = None, *, timeout: float =
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA busy_timeout=15000;")
     return conn
+
+
+def ensure_runtime_logs_table(conn: sqlite3.Connection) -> None:
+    """Creates the persistent `runtime_logs` table inside `data/ai_workforce.db`."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS runtime_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL,
+            service TEXT NOT NULL,
+            level TEXT NOT NULL,
+            message TEXT NOT NULL
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_logs_ts ON runtime_logs(ts DESC);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_logs_service ON runtime_logs(service);")
+
+
+def append_runtime_log(
+    service: str,
+    level: str,
+    message: str,
+    *,
+    db_path: Optional[str | Path] = None,
+    max_rows: int = 10000,
+) -> None:
+    """Safely appends one runtime log line to `runtime_logs` (bounded ring buffer)."""
+    from datetime import datetime, timezone
+
+    msg = (message or "").rstrip()
+    if not msg:
+        return
+    try:
+        conn = connect_sqlite_wal(db_path)
+        try:
+            ensure_runtime_logs_table(conn)
+            ts = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                "INSERT INTO runtime_logs (ts, service, level, message) VALUES (?, ?, ?, ?)",
+                (ts, service, level.upper(), msg[:2000]),
+            )
+            # Light periodic trim so DB stays small
+            row_id = conn.execute("SELECT MAX(id) FROM runtime_logs").fetchone()[0] or 0
+            if row_id > max_rows and row_id % 250 == 0:
+                conn.execute("DELETE FROM runtime_logs WHERE id < ?", (row_id - max_rows,))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass

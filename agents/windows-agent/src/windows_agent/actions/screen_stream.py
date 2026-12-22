@@ -243,34 +243,23 @@ def _encode_rgb(
         except Exception as e:
             logger.debug("Pillow encode failed: %s", e)
 
-    # Pure-stdlib uncompressed 24-bit BMP fallback
-    row_stride = ((width * 3 + 3) // 4) * 4
-    pad = b"\x00" * (row_stride - width * 3)
-    pixel_data = bytearray()
-    for y in range(height - 1, -1, -1):
-        row = rgb[y * width * 3 : (y + 1) * width * 3]
-        bgr = bytearray(len(row))
-        bgr[0::3] = row[2::3]
-        bgr[1::3] = row[1::3]
-        bgr[2::3] = row[0::3]
-        pixel_data.extend(bgr)
-        pixel_data.extend(pad)
-    file_size = 54 + len(pixel_data)
-    bmp_header = (
-        b"BM"
-        + file_size.to_bytes(4, "little")
-        + b"\x00\x00\x00\x00"
-        + (54).to_bytes(4, "little")
-        + (40).to_bytes(4, "little")
-        + width.to_bytes(4, "little", signed=True)
-        + height.to_bytes(4, "little", signed=True)
-        + (1).to_bytes(2, "little")
-        + (24).to_bytes(2, "little")
-        + (0).to_bytes(4, "little")
-        + len(pixel_data).to_bytes(4, "little")
-        + b"\x00" * 16
-    )
-    return bmp_header + bytes(pixel_data), "bmp"
+    # Pure-stdlib zlib-compressed 24-bit RGB PNG fallback (~10x smaller than raw BMP for Live WS!)
+    import struct
+    import zlib
+
+    def _png_chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    raw_rows = bytearray()
+    row_len = width * 3
+    for y in range(height):
+        raw_rows.append(0)  # filter type 0 (None)
+        raw_rows.extend(rgb[y * row_len : (y + 1) * row_len])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(raw_rows), level=4)
+    png = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
+    return png, "png"
 
 
 class ScreenStreamService:

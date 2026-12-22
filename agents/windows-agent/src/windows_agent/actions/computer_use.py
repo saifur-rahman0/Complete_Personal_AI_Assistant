@@ -68,6 +68,28 @@ _VK_MAP: Dict[str, int] = {
 }
 
 
+def _denormalize_coord(val: int, span: int, *, offset: int = 0) -> int:
+    """Converts official Gemini Computer Use normalized coordinate (0..999) to physical pixels."""
+    clamped = max(0, min(999, int(val)))
+    return offset + int(round((clamped / 1000.0) * max(1, span)))
+
+
+def denormalize_point(
+    x: int,
+    y: int,
+    screen_width: int,
+    screen_height: int,
+    *,
+    offset_x: int = 0,
+    offset_y: int = 0,
+) -> Tuple[int, int]:
+    """Maps a normalized (0..999, 0..999) Gemini Computer Use point onto physical screen coordinates."""
+    return (
+        _denormalize_coord(x, screen_width, offset=offset_x),
+        _denormalize_coord(y, screen_height, offset=offset_y),
+    )
+
+
 def inspect_ui_tree(
     *,
     target_hwnd: Optional[int] = None,

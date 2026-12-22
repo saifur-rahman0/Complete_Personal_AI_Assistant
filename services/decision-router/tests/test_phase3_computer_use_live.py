@@ -122,3 +122,88 @@ def test_live_setup_declares_screen_agent_tools():
     instr = setup["setup"]["systemInstruction"]["parts"][0]["text"]
     assert "NEVER say 'no screen agent is connected'" in instr
 
+
+def test_runtime_log_persistence_and_real_web_crawler_no_fake_fallback(tmp_path):
+    import sqlite3
+    from contracts.db import append_runtime_log
+    from web_research.crawler import _unwrap_ddg_url, SafeWebCrawler
+
+    # 1. Runtime logs saved in SQLite
+    db_file = tmp_path / "logs_test.db"
+    append_runtime_log("decision-router", "WARNING", "Test runtime warning line", db_path=db_file)
+    conn = sqlite3.connect(str(db_file))
+    row = conn.execute("SELECT service, level, message FROM runtime_logs").fetchone()
+    conn.close()
+    assert row == ("decision-router", "WARNING", "Test runtime warning line")
+
+    # 2. DDG redirect unwrap works cleanly
+    unwrapped = _unwrap_ddg_url("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fdocs")
+    assert unwrapped == "https://example.com/docs"
+
+    # 3. Crawler returns honest error instead of fake "Documentation & Reference" placeholders
+    c = SafeWebCrawler()
+    c._search_gemini_grounded = lambda *a, **kw: []
+    c._search_duckduckgo = lambda *a, **kw: []
+    c._search_wikipedia_api = lambda *a, **kw: []
+    res = c.search_and_crawl("nonexistent topic xyz 123")
+    assert len(res) == 1
+    assert res[0].status == "error"
+    assert "Documentation & Reference" not in res[0].title
+
+    # 4. Official Gemini Computer Use 1000x1000 normalized coordinate denormalization
+    from windows_agent.actions.computer_use import denormalize_point
+
+    assert denormalize_point(500, 250, 1920, 1080) == (960, 270)
+    assert denormalize_point(100, 500, 1280, 720, offset_x=1920, offset_y=0) == (2048, 360)
+
+
+def test_gemini_interrupted_does_not_trip_panic_kill_switch(monkeypatch):
+    import decision_router.voice.live_relay as lr
+
+    panic_kill_switch.reset()
+    sent_to_client = []
+
+    class _FakeGeminiWS:
+        closed = False
+
+        def __init__(self):
+            self._items = iter([
+                MagicMock(
+                    type=lr.aiohttp.WSMsgType.TEXT,
+                    data=json.dumps({"serverContent": {"interrupted": True}}),
+                )
+            ])
+
+        async def send_str(self, s):
+            pass
+
+        async def close(self):
+            self.closed = True
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(self._items)
+            except StopIteration:
+                raise StopAsyncIteration
+
+    fake_client = MagicMock()
+    fake_client.accept = AsyncMock()
+    fake_client.close = AsyncMock()
+    fake_client.receive = AsyncMock(return_value={"type": "websocket.disconnect"})
+    fake_client.send_json = AsyncMock(side_effect=lambda p: sent_to_client.append(p))
+    fake_client.send_bytes = AsyncMock()
+
+    async def _fake_connect(*args, **kwargs):
+        return _FakeGeminiWS(), "gemini-4-live"
+
+    monkeypatch.setattr(lr, "_connect_gemini_live", _fake_connect)
+    monkeypatch.setattr(lr.memory_coordinator, "recall_for_prompt", lambda *a, **kw: "")
+
+    asyncio.run(relay_live_voice_session(fake_client, dispatch_fn=lambda r: None))
+    # Normal Gemini VAD interruption MUST NOT latch the global panic kill switch!
+    assert panic_kill_switch.is_aborted is False
+
+

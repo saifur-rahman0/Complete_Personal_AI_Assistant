@@ -221,8 +221,61 @@ def main():
     signal.signal(signal.SIGTERM, shutdown)
 
     import secrets
+    import threading
+    from datetime import datetime
+
+    sys.path.insert(0, str(ROOT_DIR / "packages" / "contracts" / "src"))
+    from contracts.db import append_runtime_log
+
     shared_confirm_secret = os.environ.get("CONFIRM_TOKEN_SECRET") or os.environ.get("GATEWAY_AUTH_SECRET") or secrets.token_hex(32)
     unified_db_path = os.environ.get("UNIFIED_DB_PATH") or str(ROOT_DIR / "data" / "ai_workforce.db")
+    logs_dir = ROOT_DIR / "data" / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    combined_log_path = logs_dir / "combined.log"
+    log_lock = threading.Lock()
+
+    def _infer_level(line: str) -> str:
+        up = line.upper()
+        if "ERROR" in up or "TRACEBACK" in up or "EXCEPTION" in up:
+            return "ERROR"
+        if "WARNING" in up or "WARN" in up:
+            return "WARNING"
+        return "INFO"
+
+    def _pipe_service_logs(proc: subprocess.Popen, svc_name: str) -> None:
+        svc_log_path = logs_dir / f"{svc_name}.log"
+        # Cap individual log files at 5 MB on startup
+        for p in (svc_log_path, combined_log_path):
+            try:
+                if p.exists() and p.stat().st_size > 5 * 1024 * 1024:
+                    p.write_text("", encoding="utf-8")
+            except Exception:
+                pass
+        if proc.stdout is None:
+            return
+        try:
+            with open(svc_log_path, "a", encoding="utf-8", errors="replace") as sf:
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip("\r\n")
+                    if not line:
+                        continue
+                    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    formatted = f"[{ts}] [{svc_name}] {line}"
+                    print(formatted, flush=True)
+                    sf.write(formatted + "\n")
+                    sf.flush()
+                    with log_lock:
+                        try:
+                            with open(combined_log_path, "a", encoding="utf-8", errors="replace") as cf:
+                                cf.write(formatted + "\n")
+                        except Exception:
+                            pass
+                    # Skip noisy per-second health/poll access logs inside SQLite runtime_logs
+                    if "/health " not in line and "/api/v1/tasks?status=pending" not in line:
+                        lvl = _infer_level(line)
+                        append_runtime_log(svc_name, lvl, line, db_path=unified_db_path)
+        except Exception:
+            pass
 
     for svc in SERVICES:
         name = svc["name"]
@@ -230,13 +283,22 @@ def main():
         env.update(svc["env"])
         env.setdefault("CONFIRM_TOKEN_SECRET", shared_confirm_secret)
         env.setdefault("UNIFIED_DB_PATH", unified_db_path)
+        env["PYTHONUNBUFFERED"] = "1"
         print(f"--> Starting {name}...")
 
         proc = subprocess.Popen(
             svc["cmd"],
             cwd=str(svc["cwd"]),
             env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
         )
+        t = threading.Thread(target=_pipe_service_logs, args=(proc, name), daemon=True, name=f"log-{name}")
+        t.start()
         processes.append((proc, name))
         time.sleep(1.0)
 

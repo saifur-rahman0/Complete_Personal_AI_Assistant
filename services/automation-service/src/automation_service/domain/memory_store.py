@@ -652,24 +652,35 @@ class ContextualMemoryStore:
 
         # Gemini multilingual embedding (Bangla + English) if online and configured
         if vec is None and settings.GEMINI_API_KEY and settings.EMBEDDING_PROVIDER in ("auto", "gemini") and now_m >= self._gemini_embed_down_until:
-            try:
-                url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent"
-                headers = {"Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY}
-                payload = {
-                    "model": "models/gemini-embedding-001",
-                    "content": {"parts": [{"text": text[:1000]}]},
-                    "outputDimensionality": 256,
-                }
-                with httpx.Client(timeout=2.5, headers=headers) as client:
-                    res = client.post(url, json=payload)
-                    if res.status_code == 200:
-                        emb = (res.json().get("embedding") or {}).get("values")
-                        if emb:
-                            vec = [float(x) for x in emb]
-                    elif res.status_code in (400, 404, 429, 503):
-                        self._gemini_embed_down_until = now_m + 180.0
-            except Exception:
-                self._gemini_embed_down_until = now_m + 120.0
+            headers = {"Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY}
+            embed_candidates = list(dict.fromkeys([
+                settings.EMBEDDING_MODEL or "gemini-embedding-2",
+                "gemini-embedding-2",
+                "gemini-embedding-001",
+            ]))
+            for model_name in embed_candidates:
+                try:
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:embedContent"
+                    payload = {
+                        "model": f"models/{model_name}",
+                        "content": {"parts": [{"text": text[:1000]}]},
+                        "outputDimensionality": 256,
+                    }
+                    with httpx.Client(timeout=2.5, headers=headers) as client:
+                        res = client.post(url, json=payload)
+                        if res.status_code == 200:
+                            emb = (res.json().get("embedding") or {}).get("values")
+                            if emb:
+                                vec = [float(x) for x in emb]
+                                break
+                        elif res.status_code == 404:
+                            continue
+                        elif res.status_code in (400, 429, 503):
+                            self._gemini_embed_down_until = now_m + (900.0 if res.status_code == 429 else 180.0)
+                            break
+                except Exception:
+                    self._gemini_embed_down_until = now_m + 120.0
+                    break
 
         if vec is None:
             vec = local_semantic_embedding(text, dim=128)
