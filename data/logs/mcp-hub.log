@@ -48,3 +48,8 @@
 [2026-12-23 00:17:25] [mcp-hub] 2026-12-23 00:17:25,649 [INFO] mcp_hub: MCP Hub ready on port 8005 with namespaces: ['computer_use', 'desktop', 'filesystem', 'memory', 'tasks', 'web', 'workflows']
 [2026-12-23 00:17:25] [mcp-hub] INFO:     Application startup complete.
 [2026-12-23 00:17:25] [mcp-hub] INFO:     Uvicorn running on http://127.0.0.1:8005 (Press CTRL+C to quit)
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Started server process [8996]
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Waiting for application startup.
+[2026-12-23 00:22:59] [mcp-hub] 2026-12-23 00:22:59,485 [INFO] mcp_hub: MCP Hub ready on port 8005 with namespaces: ['computer_use', 'desktop', 'filesystem', 'memory', 'tasks', 'web', 'workflows']
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Application startup complete.
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Uvicorn running on http://127.0.0.1:8005 (Press CTRL+C to quit)

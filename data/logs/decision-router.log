@@ -96,3 +96,8 @@
 [2026-12-23 00:17:23] [decision-router] INFO:     Application startup complete.
 [2026-12-23 00:17:23] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
 [2026-12-23 00:17:26] [decision-router] INFO:     127.0.0.1:12477 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 00:22:55] [decision-router] INFO:     Started server process [13068]
+[2026-12-23 00:22:55] [decision-router] INFO:     Waiting for application startup.
+[2026-12-23 00:22:55] [decision-router] INFO:     Application startup complete.
+[2026-12-23 00:22:55] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
+[2026-12-23 00:22:59] [decision-router] INFO:     127.0.0.1:1707 - "GET /api/v1/router/character HTTP/1.1" 200 OK

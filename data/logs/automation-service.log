@@ -262,3 +262,10 @@
 [2026-12-23 00:17:24] [automation-service] INFO:     Application startup complete.
 [2026-12-23 00:17:24] [automation-service] INFO:     Uvicorn running on http://127.0.0.1:8003 (Press CTRL+C to quit)
 [2026-12-23 00:17:32] [automation-service] INFO:     127.0.0.1:12480 - "POST /api/v1/files/index/fingerprints HTTP/1.1" 200 OK
+[2026-12-23 00:22:55] [automation-service] INFO:     Started server process [16204]
+[2026-12-23 00:22:55] [automation-service] INFO:     Waiting for application startup.
+[2026-12-23 00:22:55] [automation-service] 2026-12-23 00:22:55,503 [INFO] automation_service: Starting automation-service on port 8003...
+[2026-12-23 00:22:55] [automation-service] INFO:     Application startup complete.
+[2026-12-23 00:22:55] [automation-service] INFO:     Uvicorn running on http://127.0.0.1:8003 (Press CTRL+C to quit)
+[2026-12-23 00:23:09] [automation-service] INFO:     127.0.0.1:1748 - "GET /api/v1/files/index/stats HTTP/1.1" 200 OK
+[2026-12-23 00:23:10] [automation-service] INFO:     127.0.0.1:1762 - "GET /api/v1/files/index/stats HTTP/1.1" 200 OK

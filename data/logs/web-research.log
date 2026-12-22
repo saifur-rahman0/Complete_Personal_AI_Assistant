@@ -46,3 +46,7 @@
 [2026-12-23 00:17:24] [web-research] INFO:     Application startup complete.
 [2026-12-23 00:17:24] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
 [2026-12-23 00:17:37] [web-research] INFO:     Shutting down
+[2026-12-23 00:22:57] [web-research] INFO:     Started server process [16244]
+[2026-12-23 00:22:57] [web-research] INFO:     Waiting for application startup.
+[2026-12-23 00:22:57] [web-research] INFO:     Application startup complete.
+[2026-12-23 00:22:57] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)

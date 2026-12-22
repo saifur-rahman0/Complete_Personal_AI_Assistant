@@ -170,3 +170,9 @@
 [2026-12-23 00:17:21] [task-service] INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
 [2026-12-23 00:17:25] [task-service] INFO:     127.0.0.1:12474 - "WebSocket /api/v1/tasks/ws" [accepted]
 [2026-12-23 00:17:25] [task-service] INFO:     connection open
+[2026-12-23 00:22:51] [task-service] INFO:     Started server process [16408]
+[2026-12-23 00:22:51] [task-service] INFO:     Waiting for application startup.
+[2026-12-23 00:22:51] [task-service] INFO:     Application startup complete.
+[2026-12-23 00:22:52] [task-service] INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+[2026-12-23 00:22:58] [task-service] INFO:     127.0.0.1:1700 - "WebSocket /api/v1/tasks/ws" [accepted]
+[2026-12-23 00:22:58] [task-service] INFO:     connection open

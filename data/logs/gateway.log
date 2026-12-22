@@ -350,3 +350,8 @@
 [2026-12-23 00:17:22] [gateway] INFO:     Application startup complete.
 [2026-12-23 00:17:22] [gateway] INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
 [2026-12-23 00:17:27] [gateway] INFO:     127.0.0.1:12478 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 00:22:50] [gateway] INFO:     Started server process [18028]
+[2026-12-23 00:22:50] [gateway] INFO:     Waiting for application startup.
+[2026-12-23 00:22:50] [gateway] INFO:     Application startup complete.
+[2026-12-23 00:22:50] [gateway] INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+[2026-12-23 00:23:00] [gateway] INFO:     127.0.0.1:1711 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK

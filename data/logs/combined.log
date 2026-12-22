@@ -1012,3 +1012,41 @@
 [2026-12-23 00:17:32] [automation-service] INFO:     127.0.0.1:12480 - "POST /api/v1/files/index/fingerprints HTTP/1.1" 200 OK
 [2026-12-23 00:17:37] [windows-agent] 2026-12-23 00:17:37,745 [INFO] windows_agent: Stopping Windows Agent worker...
 [2026-12-23 00:17:37] [web-research] INFO:     Shutting down
+[2026-12-23 00:22:50] [gateway] INFO:     Started server process [18028]
+[2026-12-23 00:22:50] [gateway] INFO:     Waiting for application startup.
+[2026-12-23 00:22:50] [gateway] INFO:     Application startup complete.
+[2026-12-23 00:22:50] [gateway] INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+[2026-12-23 00:22:51] [task-service] INFO:     Started server process [16408]
+[2026-12-23 00:22:51] [task-service] INFO:     Waiting for application startup.
+[2026-12-23 00:22:51] [task-service] INFO:     Application startup complete.
+[2026-12-23 00:22:52] [task-service] INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)
+[2026-12-23 00:22:55] [automation-service] INFO:     Started server process [16204]
+[2026-12-23 00:22:55] [automation-service] INFO:     Waiting for application startup.
+[2026-12-23 00:22:55] [automation-service] 2026-12-23 00:22:55,503 [INFO] automation_service: Starting automation-service on port 8003...
+[2026-12-23 00:22:55] [decision-router] INFO:     Started server process [13068]
+[2026-12-23 00:22:55] [automation-service] INFO:     Application startup complete.
+[2026-12-23 00:22:55] [decision-router] INFO:     Waiting for application startup.
+[2026-12-23 00:22:55] [automation-service] INFO:     Uvicorn running on http://127.0.0.1:8003 (Press CTRL+C to quit)
+[2026-12-23 00:22:55] [decision-router] INFO:     Application startup complete.
+[2026-12-23 00:22:55] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
+[2026-12-23 00:22:57] [web-research] INFO:     Started server process [16244]
+[2026-12-23 00:22:57] [web-research] INFO:     Waiting for application startup.
+[2026-12-23 00:22:57] [web-research] INFO:     Application startup complete.
+[2026-12-23 00:22:57] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
+[2026-12-23 00:22:57] [windows-agent] <frozen runpy>:128: RuntimeWarning: 'windows_agent.worker' found in sys.modules after import of package 'windows_agent', but prior to execution of 'windows_agent.worker'; this may result in unpredictable behaviour
+[2026-12-23 00:22:57] [windows-agent] 2026-12-23 00:22:57,917 [INFO] windows_agent: Windows Agent parallel worker pool (workers=3) started (device_id='windows-laptop-01')
+[2026-12-23 00:22:57] [windows-agent] 2026-12-23 00:22:57,917 [INFO] windows_agent: Connected to backend (event-driven): http://127.0.0.1:8001
+[2026-12-23 00:22:58] [windows-agent] 2026-12-23 00:22:58,005 [INFO] windows_agent: Allowed roots: ['C:\\Users\\Saifu\\Downloads', 'C:\\Users\\Saifu\\Documents', 'C:\\Users\\Saifu\\Desktop', 'C:\\Users\\Saifu\\Videos', 'C:\\Users\\Saifu\\Pictures', 'C:\\Users\\Saifu\\Music', 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\agents\\windows-agent', 'D:\\', 'E:\\', 'F:\\', 'H:\\', 'I:\\', 'J:\\']
+[2026-12-23 00:22:58] [windows-agent] 2026-12-23 00:22:58,034 [INFO] windows_agent.indexer: Background Cold File Indexer + independent 768d embedder started.
+[2026-12-23 00:22:58] [task-service] INFO:     127.0.0.1:1700 - "WebSocket /api/v1/tasks/ws" [accepted]
+[2026-12-23 00:22:58] [windows-agent] 2026-12-23 00:22:58,196 [INFO] windows_agent: Listening for tasks via WebSocket push (zero idle polling).
+[2026-12-23 00:22:58] [task-service] INFO:     connection open
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Started server process [8996]
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Waiting for application startup.
+[2026-12-23 00:22:59] [mcp-hub] 2026-12-23 00:22:59,485 [INFO] mcp_hub: MCP Hub ready on port 8005 with namespaces: ['computer_use', 'desktop', 'filesystem', 'memory', 'tasks', 'web', 'workflows']
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Application startup complete.
+[2026-12-23 00:22:59] [mcp-hub] INFO:     Uvicorn running on http://127.0.0.1:8005 (Press CTRL+C to quit)
+[2026-12-23 00:22:59] [decision-router] INFO:     127.0.0.1:1707 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 00:23:00] [gateway] INFO:     127.0.0.1:1711 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 00:23:09] [automation-service] INFO:     127.0.0.1:1748 - "GET /api/v1/files/index/stats HTTP/1.1" 200 OK
+[2026-12-23 00:23:10] [automation-service] INFO:     127.0.0.1:1762 - "GET /api/v1/files/index/stats HTTP/1.1" 200 OK
