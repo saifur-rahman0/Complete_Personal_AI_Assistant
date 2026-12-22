@@ -236,8 +236,10 @@ async def voice_live_ws(
     expressiveness: float = Query(default=0.75, ge=0.0, le=1.0),
     live_model: str = Query(default="auto"),
     device_context: str = Query(default="windows"),
+    screen_consent_granted: bool = Query(default=False),
+    screen_watch_enabled: bool = Query(default=False),
 ) -> None:
-    """Bidirectional Stonic-style Gemini Live (gemini-4-live / gemini-live-1) audio relay."""
+    """Bidirectional Stonic-style Gemini Live (gemini-4-live / gemini-live-1) audio + optional screen relay."""
     await relay_live_voice_session(
         websocket,
         dispatch_fn=dispatch_prompt,
@@ -250,4 +252,6 @@ async def voice_live_ws(
         expressiveness=expressiveness,
         live_model=live_model,
         device_context=device_context,
+        screen_consent_granted=screen_consent_granted,
+        screen_watch_enabled=screen_watch_enabled,
     )

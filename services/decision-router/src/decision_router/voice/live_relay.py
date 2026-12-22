@@ -89,6 +89,15 @@ _LIVE_RUNNING_CLAIM_RE = re.compile(
 )
 
 
+def should_forward_live_screen_frame(
+    *,
+    screen_consent_granted: bool,
+    screen_watch_enabled: bool,
+) -> bool:
+    """Only forwards live screen frames when BOTH explicit privacy consent and watch toggle are on."""
+    return bool(screen_consent_granted and screen_watch_enabled)
+
+
 def detect_missed_live_action(
     user_text: str,
     assistant_text: str,
@@ -553,6 +562,8 @@ async def relay_live_voice_session(
     expressiveness: float = 0.75,
     live_model: Optional[str] = None,
     device_context: str = "windows",
+    screen_consent_granted: bool = False,
+    screen_watch_enabled: bool = False,
 ) -> None:
     """Runs bidirectional audio + tool-calling relay between client WebSocket and Gemini Live."""
     await client_ws.accept()
@@ -571,6 +582,20 @@ async def relay_live_voice_session(
     bg_tasks: set[asyncio.Task[Any]] = set()
     live_workflows: Dict[str, Dict[str, Any]] = {}
     turn_called_tool = False
+    session_screen_consent = bool(screen_consent_granted)
+    session_screen_watch = bool(screen_watch_enabled)
+
+    def _abort_active_screen_work(reason: str) -> None:
+        """Aborts any running computer-use session when user barges in or says 'stop'/'থামো'."""
+        try:
+            from windows_agent.actions.panic_guard import panic_kill_switch
+
+            panic_kill_switch.trigger_abort(reason=reason)
+        except Exception:
+            pass
+        for bt in list(bg_tasks):
+            if not bt.done():
+                bt.cancel()
 
     def _launch_bg_delegate(role: str, task_goal: str, wid: str) -> None:
         from contracts.gateway.models import GatewayEventType
@@ -716,6 +741,7 @@ async def relay_live_voice_session(
         })
 
         async def _client_to_gemini() -> None:
+            nonlocal session_screen_consent, session_screen_watch
             while True:
                 msg = await client_ws.receive()
                 if msg.get("type") == "websocket.disconnect":
@@ -724,6 +750,7 @@ async def relay_live_voice_session(
                 if pcm_bytes:
                     drop, barged_in = echo_guard.should_drop_mic_frame(pcm_bytes)
                     if barged_in:
+                        _abort_active_screen_work("voice_barge_in")
                         await client_ws.send_json({"type": "barge_in"})
                     if drop:
                         continue
@@ -744,8 +771,40 @@ async def relay_live_voice_session(
                     ctype = ctrl.get("type")
                     if ctype == "audio_end":
                         await gemini_ws.send_str(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))
+                    elif ctype == "screen_watch_config":
+                        if "screen_consent_granted" in ctrl:
+                            session_screen_consent = bool(ctrl["screen_consent_granted"])
+                        if "screen_watch_enabled" in ctrl:
+                            session_screen_watch = bool(ctrl["screen_watch_enabled"])
+                        await client_ws.send_json({
+                            "type": "screen_watch_state",
+                            "screen_consent_granted": session_screen_consent,
+                            "screen_watch_enabled": session_screen_watch,
+                        })
+                    elif ctype == "screen_frame":
+                        if should_forward_live_screen_frame(
+                            screen_consent_granted=session_screen_consent,
+                            screen_watch_enabled=session_screen_watch,
+                        ):
+                            b64_img = str(ctrl.get("data") or "").strip()
+                            mime = str(ctrl.get("mimeType") or "image/jpeg").strip()
+                            if b64_img:
+                                await gemini_ws.send_str(json.dumps({
+                                    "realtimeInput": {
+                                        "mediaChunks": [{"mimeType": mime, "data": b64_img}]
+                                    }
+                                }))
+                        else:
+                            await client_ws.send_json({"type": "screen_frame_dropped", "reason": "consent_or_watch_disabled"})
                     elif ctype == "text" and ctrl.get("text"):
                         typed = str(ctrl["text"])
+                        from decision_router.classifiers.instant_grammar import instant_grammar
+
+                        inst = instant_grammar.parse(typed)
+                        if inst and inst.kind == "panic_stop":
+                            _abort_active_screen_work("verbal_stop")
+                            await client_ws.send_json({"type": "panic_stopped", "reason": "verbal_stop"})
+                            continue
                         turn_user_buf.append(typed)
                         await gemini_ws.send_str(json.dumps({
                             "clientContent": {
@@ -754,6 +813,7 @@ async def relay_live_voice_session(
                             }
                         }))
                     elif ctype == "stop":
+                        _abort_active_screen_work("client_stop")
                         break
 
         async def _gemini_to_client() -> None:
@@ -782,6 +842,11 @@ async def relay_live_voice_session(
                         if echo_guard.is_echo_transcript(in_tx):
                             logger.debug("SelfEchoGuard suppressed echo transcript: %s", in_tx[:80])
                         else:
+                            from decision_router.classifiers.instant_grammar import instant_grammar
+
+                            if (inst_tx := instant_grammar.parse(in_tx)) and inst_tx.kind == "panic_stop":
+                                _abort_active_screen_work("verbal_stop")
+                                await client_ws.send_json({"type": "panic_stopped", "reason": "verbal_stop"})
                             turn_user_buf.append(in_tx)
                             await client_ws.send_json({"type": "input_transcript", "text": in_tx})
 
@@ -802,6 +867,7 @@ async def relay_live_voice_session(
 
                     if sc.get("interrupted"):
                         echo_guard.mark_ai_stopped()
+                        _abort_active_screen_work("gemini_interrupted")
                         await client_ws.send_json({"type": "interrupted"})
                     if sc.get("turnComplete"):
                         echo_guard.mark_ai_stopped()

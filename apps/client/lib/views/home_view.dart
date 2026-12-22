@@ -19,6 +19,7 @@ import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
 import 'package:personal_ai_assistant_apps/widgets/mini_hud_overlay.dart';
 import 'package:personal_ai_assistant_apps/widgets/right_context_panel.dart';
+import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_bar_widget.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_controls_sheet.dart';
 
@@ -69,6 +70,18 @@ class _HomeViewState extends State<HomeView> {
   bool _isQuietMode = false;
   bool _isSleepMode = false;
   bool _isMiniHudMode = false;
+
+  // Freefall / Skydive Screen Computer-Use state
+  ComputerUseModeUi _screenMode = ComputerUseModeUi.dryRun;
+  bool _screenConsentGranted = false;
+  bool _screenWatchEnabled = false;
+  List<String> _excludedApps = List<String>.from(kDefaultExcludedApps);
+  String _privateAppScope = '';
+  String _screenOverlayStatus = 'Done';
+  final List<ScreenCompanionStep> _screenSteps = [];
+  String? _guideTargetLabel;
+  int? _guideTargetX;
+  int? _guideTargetY;
 
   int _selectedTab = 0;
 
@@ -826,6 +839,11 @@ class _HomeViewState extends State<HomeView> {
               cpuPercent: _cpuPercent,
               ramPercent: _ramPercent,
               isOnline: _isBackendOnline,
+              screenMode: _screenMode,
+              screenWatchEnabled: _screenWatchEnabled,
+              onScreenModeChanged: _setScreenMode,
+              onToggleScreenWatch: _toggleScreenWatch,
+              onPanicStop: _triggerPanicStop,
               onExpand: () => setState(() => _isMiniHudMode = false),
               onSubmitCommand: (cmd) => _handleCommand(cmd, switchToChat: false),
             ),
@@ -893,6 +911,30 @@ class _HomeViewState extends State<HomeView> {
                 child: Column(
                   children: [
                     if (isMedium) _buildDesktopTopBar(),
+                    if (_screenWatchEnabled || _screenSteps.isNotEmpty || _guideTargetLabel != null)
+                      ScreenCompanionOverlay(
+                        mode: _screenMode,
+                        status: _screenOverlayStatus,
+                        screenWatchEnabled: _screenWatchEnabled,
+                        steps: _screenSteps,
+                        guideLabel: _guideTargetLabel,
+                        guideX: _guideTargetX,
+                        guideY: _guideTargetY,
+                        onStopPanic: _triggerPanicStop,
+                        onModeChanged: _setScreenMode,
+                        onConfirmStep: (step) {
+                          setState(() {
+                            _screenSteps.removeWhere((s) => s.id == step.id);
+                            _screenOverlayStatus = 'Acting';
+                          });
+                        },
+                        onDenyStep: (step) {
+                          setState(() {
+                            _screenSteps.removeWhere((s) => s.id == step.id);
+                            _screenOverlayStatus = 'Paused';
+                          });
+                        },
+                      ),
                     if (_pendingApprovals.isNotEmpty && _selectedTab != 2) _buildApprovalBanner(),
                     Expanded(child: _buildActiveCenterView()),
                   ],
@@ -1024,6 +1066,23 @@ class _HomeViewState extends State<HomeView> {
                   ),
                   const SizedBox(width: 6),
                   _StatusBadgePill(
+                    icon: _screenMode.icon,
+                    dotColor: _screenMode.color,
+                    label: _screenMode.label,
+                    onTap: () {
+                      final nextIdx = (_screenMode.index + 1) % ComputerUseModeUi.values.length;
+                      _setScreenMode(ComputerUseModeUi.values[nextIdx]);
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  _StatusBadgePill(
+                    icon: _screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
+                    dotColor: _screenWatchEnabled ? const Color(0xFF22D3EE) : Colors.grey,
+                    label: _screenWatchEnabled ? 'Screen On' : 'Screen Off',
+                    onTap: _toggleScreenWatch,
+                  ),
+                  const SizedBox(width: 6),
+                  _StatusBadgePill(
                     icon: Icons.picture_in_picture_alt_rounded,
                     dotColor: const Color(0xFF22D3EE),
                     label: 'Mini-HUD',
@@ -1050,6 +1109,71 @@ class _HomeViewState extends State<HomeView> {
         ],
       ),
     );
+  }
+
+  void _setScreenMode(ComputerUseModeUi nextMode) {
+    setState(() {
+      _screenMode = nextMode;
+      _screenOverlayStatus = nextMode == ComputerUseModeUi.dryRun ? 'Done' : 'Paused';
+      _screenSteps.add(
+        ScreenCompanionStep(
+          id: 'mode_${DateTime.now().microsecondsSinceEpoch}',
+          event: 'mode_changed',
+          label: 'Mode switched to ${nextMode.label}',
+        ),
+      );
+      if (_screenSteps.length > 20) _screenSteps.removeAt(0);
+    });
+  }
+
+  Future<void> _toggleScreenWatch() async {
+    if (_screenWatchEnabled) {
+      setState(() {
+        _screenWatchEnabled = false;
+        _screenOverlayStatus = 'Paused';
+      });
+      return;
+    }
+    if (!_screenConsentGranted) {
+      final result = await showDialog<ScreenPrivacyConsentResult>(
+        context: context,
+        builder: (_) => ScreenPrivacyConsentDialog(
+          initialExcludedApps: _excludedApps,
+          initialTargetApp: _privateAppScope,
+        ),
+      );
+      if (!mounted || result == null || !result.granted) return;
+      setState(() {
+        _screenConsentGranted = true;
+        _excludedApps = result.excludedApps;
+        _privateAppScope = result.privateSingleApp ? result.targetApp : '';
+        _screenWatchEnabled = true;
+        _screenOverlayStatus = 'Listening';
+      });
+      return;
+    }
+    setState(() {
+      _screenWatchEnabled = true;
+      _screenOverlayStatus = 'Listening';
+    });
+  }
+
+  void _triggerPanicStop() {
+    unawaited(voiceController.stopLiveSession());
+    setState(() {
+      _screenWatchEnabled = false;
+      _screenOverlayStatus = 'Stopped';
+      _guideTargetLabel = null;
+      _guideTargetX = null;
+      _guideTargetY = null;
+      _screenSteps.add(
+        ScreenCompanionStep(
+          id: 'panic_${DateTime.now().microsecondsSinceEpoch}',
+          event: 'panic_stopped',
+          label: 'Panic stop engaged (Esc ×2) — held keys released.',
+        ),
+      );
+    });
   }
 
   Widget _buildApprovalBanner() {

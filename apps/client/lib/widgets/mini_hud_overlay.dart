@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
+import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 
 /// Optional compact Roamies-style Mini-HUD mode for low-distraction companion interaction.
 class MiniHudOverlay extends StatefulWidget {
@@ -11,6 +12,11 @@ class MiniHudOverlay extends StatefulWidget {
   final bool isOnline;
   final VoidCallback onExpand;
   final ValueChanged<String> onSubmitCommand;
+  final ComputerUseModeUi screenMode;
+  final bool screenWatchEnabled;
+  final ValueChanged<ComputerUseModeUi>? onScreenModeChanged;
+  final VoidCallback? onToggleScreenWatch;
+  final VoidCallback? onPanicStop;
 
   const MiniHudOverlay({
     super.key,
@@ -22,6 +28,11 @@ class MiniHudOverlay extends StatefulWidget {
     required this.isOnline,
     required this.onExpand,
     required this.onSubmitCommand,
+    this.screenMode = ComputerUseModeUi.dryRun,
+    this.screenWatchEnabled = false,
+    this.onScreenModeChanged,
+    this.onToggleScreenWatch,
+    this.onPanicStop,
   });
 
   @override
@@ -122,6 +133,61 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                         onPressed: widget.onExpand,
                         icon: const Icon(Icons.open_in_full_rounded, color: Colors.white70, size: 18),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      for (final m in ComputerUseModeUi.values) ...[
+                        InkWell(
+                          onTap: () => widget.onScreenModeChanged?.call(m),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: widget.screenMode == m ? m.color.withValues(alpha: 0.22) : Colors.transparent,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: widget.screenMode == m
+                                    ? m.color.withValues(alpha: 0.8)
+                                    : Colors.white.withValues(alpha: 0.08),
+                              ),
+                            ),
+                            child: Text(
+                              m.label,
+                              style: TextStyle(
+                                color: widget.screenMode == m ? m.color : Colors.grey.shade400,
+                                fontSize: 10.5,
+                                fontWeight: widget.screenMode == m ? FontWeight.w700 : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: widget.onToggleScreenWatch,
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        icon: Icon(
+                          widget.screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
+                          size: 14,
+                          color: widget.screenWatchEnabled ? const Color(0xFF22D3EE) : Colors.grey.shade400,
+                        ),
+                        label: Text(
+                          widget.screenWatchEnabled ? 'Watch On' : 'Watch',
+                          style: TextStyle(
+                            color: widget.screenWatchEnabled ? const Color(0xFF22D3EE) : Colors.grey.shade400,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                      ),
+                      if (widget.onPanicStop != null)
+                        IconButton(
+                          tooltip: 'Stop (Esc ×2)',
+                          onPressed: widget.onPanicStop,
+                          icon: const Icon(Icons.stop_circle_rounded, color: Colors.redAccent, size: 20),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 14),

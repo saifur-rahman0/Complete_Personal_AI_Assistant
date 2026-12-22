@@ -26,6 +26,7 @@ def test_mcp_hub_lists_all_six_namespaces_and_tools():
         "web",
         "memory",
         "workflows",
+        "computer_use",
     }
 
     expected_min_tools = {
@@ -35,6 +36,7 @@ def test_mcp_hub_lists_all_six_namespaces_and_tools():
         "web": {"web_search", "extract_page", "get_report"},
         "memory": {"recall_memory", "remember_fact", "memory_stats"},
         "workflows": {"start_subagent_workflow", "get_workflow_status", "cancel_workflow"},
+        "computer_use": {"capture_screen", "inspect_ui_tree", "run_computer_action", "run_screen_goal", "set_computer_use_mode", "set_excluded_apps", "panic_stop"},
     }
     for ns, req_tools in expected_min_tools.items():
         res = client.post(f"/mcp/{ns}", json={"jsonrpc": "2.0", "id": "1", "method": "tools/list", "params": {}})
@@ -141,3 +143,71 @@ def test_mcp_workflow_tools_and_sse_events():
     recent = mcp_event_hub.recent(limit=10)
     assert any(e["event_type"] == "workflow_updated" for e in recent)
     assert any(e["event_type"] == "tool_completed" for e in recent)
+
+
+def test_mcp_computer_use_consent_modes_safety_and_panic():
+    from mcp_hub.namespaces import computer_use_hub_state
+    from windows_agent.actions.panic_guard import panic_kill_switch
+    from windows_agent.actions.screen_stream import screen_stream_service
+
+    client = TestClient(app)
+    panic_kill_switch.reset()
+    with computer_use_hub_state._lock:
+        computer_use_hub_state.screen_consent_granted = False
+    screen_stream_service.set_consent(False)
+
+    # 1. capture_screen blocked before explicit privacy consent
+    r_denied = client.post(
+        "/mcp/computer_use",
+        json={"jsonrpc": "2.0", "id": "cu-1", "method": "tools/call", "params": {"name": "capture_screen", "arguments": {}}},
+    )
+    assert r_denied.status_code == 200
+    assert "error" in r_denied.json()
+    assert "consent" in r_denied.json()["error"]["message"].lower()
+
+    # 2. Switch mode & configure excluded apps + private scope
+    r_mode = client.post(
+        "/mcp/computer_use",
+        json={"jsonrpc": "2.0", "id": "cu-2", "method": "tools/call", "params": {"name": "set_computer_use_mode", "arguments": {"mode": "guide"}}},
+    )
+    assert r_mode.json()["result"]["data"]["mode"] == "guide"
+
+    r_excl = client.post(
+        "/mcp/computer_use",
+        json={
+            "jsonrpc": "2.0",
+            "id": "cu-3",
+            "method": "tools/call",
+            "params": {"name": "set_excluded_apps", "arguments": {"excluded_apps": ["bitwarden", "keepass"], "target_app": "VS Code"}},
+        },
+    )
+    assert r_excl.json()["result"]["data"]["target_app"] == "VS Code"
+
+    # 3. Guide action emits guide_highlight SSE event cleanly
+    r_guide = client.post(
+        "/mcp/computer_use",
+        json={
+            "jsonrpc": "2.0",
+            "id": "cu-4",
+            "method": "tools/call",
+            "params": {"name": "run_computer_action", "arguments": {"action": "click", "x": 300, "y": 150, "target_label": "Run"}},
+        },
+    )
+    assert r_guide.json()["result"]["data"]["status"] == "guided"
+
+    # 4. Panic stop aborts and emits panic_stopped SSE event
+    r_panic = client.post(
+        "/mcp/computer_use",
+        json={"jsonrpc": "2.0", "id": "cu-5", "method": "tools/call", "params": {"name": "panic_stop", "arguments": {"reason": "unit_test"}}},
+    )
+    assert r_panic.json()["result"]["data"]["aborted"] is True
+    assert panic_kill_switch.is_aborted is True
+    recent_types = {e["event_type"] for e in mcp_event_hub.recent(limit=25)}
+    assert "guide_highlight" in recent_types
+    assert "panic_stopped" in recent_types
+    # Restore clean state for sibling tests
+    panic_kill_switch.reset()
+    client.post(
+        "/mcp/computer_use",
+        json={"jsonrpc": "2.0", "id": "cu-6", "method": "tools/call", "params": {"name": "set_computer_use_mode", "arguments": {"mode": "dry_run"}}},
+    )

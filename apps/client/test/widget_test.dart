@@ -5,6 +5,7 @@ import 'package:personal_ai_assistant_apps/main.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
+import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/device_pairing.dart';
@@ -584,6 +585,65 @@ void main() {
     vc.recordAiPhraseForEchoTest('I have checked your Downloads folder and found three PDF files.');
     expect(vc.isLikelySelfEcho('checked your downloads folder and found three pdf', forceCheck: true), isTrue);
     expect(vc.isLikelySelfEcho('open the second resume file please', forceCheck: true), isFalse);
+  });
+
+  testWidgets('ScreenPrivacyConsentDialog and ScreenCompanionOverlay render controls', (WidgetTester tester) async {
+    ScreenPrivacyConsentResult? consentResult;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () async {
+              consentResult = await showDialog<ScreenPrivacyConsentResult>(
+                context: context,
+                builder: (_) => const ScreenPrivacyConsentDialog(),
+              );
+            },
+            child: const Text('Open Consent'),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('Open Consent'));
+    await tester.pumpAndSettle();
+    expect(find.text('Screen Privacy Consent'), findsOneWidget);
+    expect(find.text('Single-App Private Mode'), findsOneWidget);
+    expect(find.text('bitwarden'), findsOneWidget);
+    await tester.tap(find.text('Allow Screen Watch'));
+    await tester.pumpAndSettle();
+    expect(consentResult?.granted, isTrue);
+
+    bool panicClicked = false;
+    ComputerUseModeUi currentMode = ComputerUseModeUi.guide;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ScreenCompanionOverlay(
+          mode: currentMode,
+          status: 'Acting',
+          screenWatchEnabled: true,
+          guideLabel: 'Settings Button',
+          guideX: 420,
+          guideY: 180,
+          steps: [
+            ScreenCompanionStep(
+              id: 's1',
+              event: 'safety_confirm_required',
+              label: 'Confirm: Send Email',
+              requiresConfirmation: true,
+            ),
+          ],
+          onStopPanic: () => panicClicked = true,
+          onModeChanged: (m) => currentMode = m,
+        ),
+      ),
+    ));
+    expect(find.text('Screen Agent • Acting'), findsOneWidget);
+    expect(find.text('Ctrl+Space'), findsOneWidget);
+    expect(find.text('Guide target: Settings Button (420, 180)'), findsOneWidget);
+    expect(find.text('Allow'), findsOneWidget);
+    await tester.tap(find.text('Stop (Esc ×2)'));
+    expect(panicClicked, isTrue);
   });
 }
 

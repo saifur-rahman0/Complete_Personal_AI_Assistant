@@ -10,6 +10,112 @@ class DesktopActionType(str, Enum):
     APP_CLOSE = "app_close"
     LIST_WINDOWS = "list_windows"
     RUN_ALLOWLISTED_COMMAND = "run_allowlisted_command"
+    COMPUTER_USE = "computer_use"
+
+
+class ComputerUseMode(str, Enum):
+    DRY_RUN = "dry_run"
+    GUIDE = "guide"
+    BACKGROUND = "background"
+    DRIVE = "drive"
+
+
+class ComputerUseActionType(str, Enum):
+    CLICK = "click"
+    DOUBLE_CLICK = "double_click"
+    RIGHT_CLICK = "right_click"
+    MOVE = "move"
+    DRAG = "drag"
+    SCROLL = "scroll"
+    TYPE_TEXT = "type_text"
+    PRESS_KEYS = "press_keys"
+    FOCUS_WINDOW = "focus_window"
+
+
+class UIElementBox(BaseModel):
+    label: str
+    control_type: str = "window"
+    left: int
+    top: int
+    right: int
+    bottom: int
+    hwnd: Optional[int] = None
+    is_password: bool = False
+    source: str = "win32_window"
+
+    @property
+    def center_x(self) -> int:
+        return self.left + max(0, self.right - self.left) // 2
+
+    @property
+    def center_y(self) -> int:
+        return self.top + max(0, self.bottom - self.top) // 2
+
+
+class GuideAnnotation(BaseModel):
+    id: str
+    label: str
+    x: int
+    y: int
+    width: int = 0
+    height: int = 0
+    kind: str = "highlight"  # "highlight" | "click_target" | "callout" | "dry_run"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ScreenFramePacket(BaseModel):
+    frame_id: str
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    width: int
+    height: int
+    source_width: int
+    source_height: int
+    monitor_index: int = 1
+    offset_x: int = 0
+    offset_y: int = 0
+    format: str = "jpeg"  # "jpeg" | "webp" | "bmp" | "png" | "metadata"
+    quality: int = 75
+    frame_hash: str = ""
+    changed: bool = True
+    masked_rects: List[Dict[str, Any]] = Field(default_factory=list)
+    scoped_app: Optional[str] = None
+    scoped_hwnd: Optional[int] = None
+    backend: str = "win32_metadata_only"
+    image_base64: Optional[str] = None
+    elements: List[UIElementBox] = Field(default_factory=list)
+
+
+class ComputerUseAction(BaseModel):
+    action: ComputerUseActionType
+    mode: ComputerUseMode = ComputerUseMode.DRY_RUN
+    x: Optional[int] = None
+    y: Optional[int] = None
+    x2: Optional[int] = None
+    y2: Optional[int] = None
+    button: str = "left"  # "left" | "right" | "middle"
+    dx: int = 0
+    dy: int = 0
+    text: Optional[str] = None
+    keys: List[str] = Field(default_factory=list)
+    target_query: Optional[str] = None
+    target_hwnd: Optional[int] = None
+    target_label: Optional[str] = None
+    is_password_field: bool = False
+    approval_id: Optional[str] = None
+    confirm_token: Optional[str] = None
+
+
+class ComputerUseResult(BaseModel):
+    ok: bool
+    mode: ComputerUseMode
+    action: ComputerUseActionType
+    status: str  # "preview" | "guided" | "executed" | "paused_user_input" | "requires_drive_mode" | "confirmation_required" | "aborted" | "failed"
+    message: str
+    planned_events: List[Dict[str, Any]] = Field(default_factory=list)
+    annotation: Optional[GuideAnnotation] = None
+    safety_reason: Optional[str] = None
+    requires_confirmation: bool = False
+    data: Dict[str, Any] = Field(default_factory=dict)
 
 
 class AllowlistedCommandType(str, Enum):

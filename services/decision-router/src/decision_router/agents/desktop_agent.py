@@ -1,10 +1,11 @@
-"""DesktopAgent: independent MCP-scoped specialist targeting `/mcp/desktop`."""
+"""DesktopAgent: independent MCP-scoped specialist targeting `/mcp/desktop` and `/mcp/computer_use`."""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 from contracts.tasks.models import AgentRole
 from decision_router.agents.base_agent import BaseSpecialistAgent
+from decision_router.classifiers.instant_grammar import instant_grammar
 from decision_router.classifiers.system_one import system_one_classifier
 from mcp_core import ToolDefinition
 
@@ -12,12 +13,13 @@ from mcp_core import ToolDefinition
 class DesktopAgent(BaseSpecialistAgent):
     role = AgentRole.DESKTOP_AGENT.value
     label = "Desktop & Telemetry Agent"
-    allowed_namespaces = {"desktop"}
+    allowed_namespaces = {"desktop", "computer_use"}
     system_prompt = (
         "You are DesktopAgent. You manage allowlisted Windows apps (chrome, notepad, calculator, vscode, "
-        "terminal, explorer, edge), read system telemetry (CPU/RAM/battery), and list visible windows "
-        "strictly through the `/mcp/desktop` namespace. Never fabricate status or claim an app launched "
-        "unless the MCP tool returned ok=True."
+        "terminal, explorer, edge), read system telemetry (CPU/RAM/battery), list visible windows via "
+        "`/mcp/desktop`, and perform safe screen computer-use (`capture_screen`, `inspect_ui_tree`, "
+        "`run_computer_action`, `run_screen_goal`, `set_computer_use_mode`, `panic_stop`) via "
+        "`/mcp/computer_use`. Never fabricate status or bypass safety confirmations."
     )
 
     def _fallback_plan(
@@ -27,6 +29,27 @@ class DesktopAgent(BaseSpecialistAgent):
         *,
         correlation_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        # 1. Check <2ms instant screen grammar first (stop, scroll, click, tab nav, etc.)
+        inst = instant_grammar.parse(goal)
+        if inst is not None:
+            if inst.kind == "panic_stop":
+                return {
+                    "thought": "Emergency verbal stop detected — firing computer_use.panic_stop",
+                    "action": "call_tool",
+                    "namespace": "computer_use",
+                    "tool": "panic_stop",
+                    "arguments": {"reason": "verbal_stop"},
+                }
+            if inst.action is not None:
+                return {
+                    "thought": f"Instant screen grammar matched '{inst.matched_rule}'",
+                    "action": "call_tool",
+                    "namespace": "computer_use",
+                    "tool": "run_computer_action",
+                    "arguments": inst.action.model_dump(mode="json", exclude_none=True),
+                }
+
+        # 2. Classic quick desktop launch/telemetry
         hit = system_one_classifier._match_quick_desktop(goal)
         if not hit:
             return None

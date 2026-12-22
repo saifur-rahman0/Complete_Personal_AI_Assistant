@@ -1,0 +1,220 @@
+"""Hardcoded safety gate and global double-Esc panic kill switch for Computer Use."""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import re
+import sys
+import threading
+import time
+from typing import Callable, List, Optional, Tuple
+
+from contracts.desktop.models import ComputerUseAction, ComputerUseActionType
+
+logger = logging.getLogger("windows_agent.panic_guard")
+
+# Virtual key codes for Windows panic polling & modifier release
+_VK_ESCAPE = 0x1B
+_MODIFIER_VKS: Tuple[int, ...] = (0x11, 0x12, 0x10, 0x5B, 0x5C)  # Ctrl, Alt, Shift, LWin, RWin
+
+_RISKY_LABEL_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"\b(?:send|send email|send message|reply all|post publicly|publish)\b", re.IGNORECASE),
+        "sending_message_or_email",
+    ),
+    (
+        re.compile(r"\b(?:delete|remove permanently|empty trash|empty recycle|format drive|erase all|uninstall)\b", re.IGNORECASE),
+        "deleting_files_or_data",
+    ),
+    (
+        re.compile(r"\b(?:checkout|pay now|place order|purchase|buy now|confirm payment|transfer money|billing|card number|cvv|cvc)\b", re.IGNORECASE),
+        "checkout_or_payment",
+    ),
+    (
+        re.compile(r"\b(?:password|passwd|passphrase|pin code|otp|secret key|api key|private key|seed phrase)\b", re.IGNORECASE),
+        "password_or_credential_field",
+    ),
+    (
+        re.compile(r"\b(?:quit|exit app|close app|shut down|shutdown|restart pc|sign out|log off|close tab)\b", re.IGNORECASE),
+        "quitting_or_closing_app",
+    ),
+)
+
+_RISKY_TEXT_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:rm\s+-rf|del\s+/|format\s+[a-z]:|remove-item)\b", re.IGNORECASE), "destructive_command_text"),
+)
+
+_RISKY_KEY_COMBOS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+    (("alt", "f4"), "closing_window_alt_f4"),
+    (("ctrl", "q"), "quitting_app_ctrl_q"),
+    (("ctrl", "w"), "closing_tab_ctrl_w"),
+    (("shift", "delete"), "permanent_delete_shift_del"),
+    (("ctrl", "shift", "delete"), "clear_data_shortcut"),
+)
+
+
+def release_held_modifiers() -> List[str]:
+    """Releases Ctrl, Alt, Shift, and Win keys on Windows so nothing stays stuck after panic abort."""
+    names = ["ctrl", "alt", "shift", "lwin", "rwin"]
+    if sys.platform != "win32":
+        return names
+    try:
+        user32 = ctypes.windll.user32
+        KEYEVENTF_KEYUP = 0x0002
+        for vk in _MODIFIER_VKS:
+            user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+    except Exception as e:
+        logger.debug("Modifier release failed: %s", e)
+    return names
+
+
+class PanicKillSwitch:
+    """
+    Global abort latch triggered by pressing Esc twice within `double_esc_window_s`
+    (default 1.0 s) OR by verbal stop ("stop" / "থামো") OR UI Stop button.
+    """
+
+    def __init__(
+        self,
+        *,
+        double_esc_window_s: float = 1.0,
+        release_fn: Optional[Callable[[], List[str]]] = None,
+    ) -> None:
+        self._window_s = max(0.2, float(double_esc_window_s))
+        self._release_fn = release_fn or release_held_modifiers
+        self._lock = threading.Lock()
+        self._last_esc_ts: float = -1e9
+        self._aborted: bool = False
+        self._abort_reason: Optional[str] = None
+        self._callbacks: List[Callable[[str], None]] = []
+        self._poll_thread: Optional[threading.Thread] = None
+        self._stop_polling = threading.Event()
+
+    @property
+    def is_aborted(self) -> bool:
+        with self._lock:
+            return self._aborted
+
+    @property
+    def abort_reason(self) -> Optional[str]:
+        with self._lock:
+            return self._abort_reason
+
+    def register_callback(self, cb: Callable[[str], None]) -> None:
+        with self._lock:
+            self._callbacks.append(cb)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._aborted = False
+            self._abort_reason = None
+            self._last_esc_ts = -1e9
+
+    def trigger_abort(self, reason: str = "manual_stop") -> List[str]:
+        with self._lock:
+            self._aborted = True
+            self._abort_reason = reason
+            cbs = list(self._callbacks)
+        released = self._release_fn()
+        logger.warning("PANIC ABORT triggered (%s); released modifiers=%s", reason, released)
+        for cb in cbs:
+            try:
+                cb(reason)
+            except Exception as e:
+                logger.debug("Panic callback error: %s", e)
+        return released
+
+    def record_esc_press(self, *, now: Optional[float] = None) -> bool:
+        """
+        Records a single Escape key press. Returns True and fires abort if a second
+        Escape occurs within `double_esc_window_s` (1.0 s).
+        """
+        ts = time.monotonic() if now is None else float(now)
+        should_abort = False
+        with self._lock:
+            if (ts - self._last_esc_ts) <= self._window_s:
+                should_abort = True
+                self._last_esc_ts = -1e9
+            else:
+                self._last_esc_ts = ts
+        if should_abort:
+            self.trigger_abort(reason="double_esc_panic")
+            return True
+        return False
+
+    def start_background_listener(self, poll_interval_s: float = 0.03) -> bool:
+        """Starts a lightweight Windows polling loop watching `VK_ESCAPE` transitions."""
+        if sys.platform != "win32":
+            return False
+        with self._lock:
+            if self._poll_thread and self._poll_thread.is_alive():
+                return True
+            self._stop_polling.clear()
+
+        def _loop() -> None:
+            user32 = ctypes.windll.user32
+            was_down = False
+            while not self._stop_polling.is_set():
+                try:
+                    is_down = bool(user32.GetAsyncKeyState(_VK_ESCAPE) & 0x8000)
+                    if is_down and not was_down:
+                        self.record_esc_press()
+                    was_down = is_down
+                except Exception:
+                    pass
+                time.sleep(poll_interval_s)
+
+        t = threading.Thread(target=_loop, daemon=True, name="panic-esc-guard")
+        with self._lock:
+            self._poll_thread = t
+        t.start()
+        return True
+
+    def stop_background_listener(self) -> None:
+        self._stop_polling.set()
+        t = self._poll_thread
+        if t and t.is_alive():
+            t.join(timeout=0.5)
+
+
+class HardcodedSafetyGate:
+    """
+    Deterministic Python policy gate (never left to an LLM).
+    Blocks risky computer-use actions unless backed by a valid single-use
+    `core_security.confirm_tokens` token.
+    """
+
+    @staticmethod
+    def evaluate(action: ComputerUseAction) -> Tuple[bool, Optional[str]]:
+        """Returns (requires_confirmation, reason)."""
+        if action.is_password_field:
+            return True, "password_or_credential_field"
+
+        # Inspect target label and query
+        label_blob = " ".join(
+            part for part in (action.target_label or "", action.target_query or "") if part
+        ).strip()
+        if label_blob:
+            for pat, reason in _RISKY_LABEL_PATTERNS:
+                if pat.search(label_blob):
+                    return True, reason
+
+        # Inspect typed text for destructive shell patterns
+        if action.action == ComputerUseActionType.TYPE_TEXT and action.text:
+            for pat, reason in _RISKY_TEXT_PATTERNS:
+                if pat.search(action.text):
+                    return True, reason
+
+        # Inspect key combinations (Ctrl+Q, Alt+F4, Ctrl+W, Shift+Delete, etc.)
+        if action.action == ComputerUseActionType.PRESS_KEYS and action.keys:
+            norm = {k.strip().lower().replace("control", "ctrl") for k in action.keys if k.strip()}
+            for combo, reason in _RISKY_KEY_COMBOS:
+                if all(k in norm for k in combo):
+                    return True, reason
+
+        return False, None
+
+
+panic_kill_switch = PanicKillSwitch()
+safety_gate = HardcodedSafetyGate()

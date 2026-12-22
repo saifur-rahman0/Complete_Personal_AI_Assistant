@@ -4,12 +4,14 @@ from typing import Any, Dict, Optional
 from contracts.approvals.models import ApprovalResponse, ApprovalStatus
 from contracts.desktop.models import (
     AllowlistedCommandType,
+    ComputerUseAction,
     DesktopActionType,
 )
 from contracts.execution import VerificationStatus
 from contracts.files.models import FileActionType
 from contracts.tasks.models import TaskResponse, TaskStatus
 from core_security.confirm_tokens import ConfirmTokenManager, confirm_token_manager
+from windows_agent.actions.computer_use import ComputerUseDriver, computer_use_driver
 from windows_agent.client import TaskServiceClient, task_client
 from windows_agent.tools.app_tools import AppTools, app_tools
 from windows_agent.tools.file_tools import FileTools, file_tools
@@ -125,6 +127,8 @@ class TaskExecutor:
                     self._handle_list_windows(task, payload)
                 elif action == DesktopActionType.RUN_ALLOWLISTED_COMMAND:
                     self._handle_allowlisted_command(task, payload)
+                elif action == DesktopActionType.COMPUTER_USE:
+                    self._handle_computer_use(task, payload)
                 else:
                     raise NotImplementedError(f"Desktop action '{action}' is not implemented.")
 
@@ -689,6 +693,29 @@ class TaskExecutor:
             task.id,
             status=status,
             result_summary=res.message,
+        )
+
+    def _handle_computer_use(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
+        raw_cu = payload.get("computer_use") or {
+            k: v for k, v in payload.items() if k != "action"
+        }
+        cu_action = ComputerUseAction(**raw_cu)
+        driver: ComputerUseDriver = getattr(self, "computer_use", computer_use_driver)
+        res = driver.execute(cu_action)
+        if res.requires_confirmation and res.status == "confirmation_required":
+            self.client.update_task(
+                task.id,
+                status=TaskStatus.AWAITING_APPROVAL,
+                result_summary=res.message,
+                result_data={"type": "computer_use_result", **res.model_dump(mode="json")},
+            )
+            return
+        self.client.update_task(
+            task.id,
+            status=TaskStatus.COMPLETED if res.ok else TaskStatus.FAILED,
+            result_summary=res.message,
+            error_message=None if res.ok else res.message,
+            result_data={"type": "computer_use_result", **res.model_dump(mode="json")},
         )
 
 

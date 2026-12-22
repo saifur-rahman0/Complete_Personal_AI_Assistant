@@ -721,4 +721,223 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
         "web": web,
         "memory": mem,
         "workflows": wfs,
+        "computer_use": _build_computer_use_namespace(on_ev=on_ev),
     }
+
+
+# ----------------------------- /mcp/computer_use -----------------------------
+
+class _SetModeArgs(BaseModel):
+    mode: str = Field(..., description="dry_run | guide | background | drive")
+
+
+class _SetExcludedAppsArgs(BaseModel):
+    excluded_apps: List[str] = Field(default_factory=list)
+    title_patterns: Optional[List[str]] = None
+    target_hwnd: Optional[int] = None
+    target_app: Optional[str] = None
+
+
+class _CaptureScreenArgs(BaseModel):
+    monitor_index: int = Field(default=1, ge=1, le=8)
+    grant_consent: Optional[bool] = None
+    include_unchanged: bool = False
+    include_image: bool = True
+
+
+class _InspectUIArgs(BaseModel):
+    target_hwnd: Optional[int] = None
+    max_elements: int = Field(default=60, ge=5, le=200)
+
+
+class _ComputerActionArgs(BaseModel):
+    action: str
+    mode: Optional[str] = None
+    x: Optional[int] = None
+    y: Optional[int] = None
+    x2: Optional[int] = None
+    y2: Optional[int] = None
+    button: str = "left"
+    dx: int = 0
+    dy: int = 0
+    text: Optional[str] = None
+    keys: List[str] = Field(default_factory=list)
+    target_query: Optional[str] = None
+    target_hwnd: Optional[int] = None
+    target_label: Optional[str] = None
+    is_password_field: bool = False
+    approval_id: Optional[str] = None
+    confirm_token: Optional[str] = None
+
+
+class _ScreenGoalArgs(BaseModel):
+    goal: str = Field(..., min_length=1)
+    mode: Optional[str] = None
+    model_selector: Optional[str] = None
+    target_hwnd: Optional[int] = None
+
+
+class _PanicStopArgs(BaseModel):
+    reason: str = "mcp_panic_stop"
+
+
+class ComputerUseHubState:
+    """Thread-safe shared state for `/mcp/computer_use` mode, privacy scope, and panic flag."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.mode: str = "dry_run"
+        self.screen_consent_granted: bool = False
+        self.excluded_apps: List[str] = [
+            "1password", "bitwarden", "keepass", "lastpass", "dashlane", "incognito", "inprivate", "private browsing",
+        ]
+        self.title_patterns: List[str] = []
+        self.target_hwnd: Optional[int] = None
+        self.target_app: Optional[str] = None
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "mode": self.mode,
+                "screen_consent_granted": self.screen_consent_granted,
+                "excluded_apps": list(self.excluded_apps),
+                "title_patterns": list(self.title_patterns),
+                "target_hwnd": self.target_hwnd,
+                "target_app": self.target_app,
+            }
+
+
+computer_use_hub_state = ComputerUseHubState()
+
+
+def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
+    from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode
+    from windows_agent.actions.computer_use import computer_use_driver, inspect_ui_tree
+    from windows_agent.actions.panic_guard import HardcodedSafetyGate, panic_kill_switch
+    from windows_agent.actions.screen_stream import screen_stream_service
+
+    cu = MCPNamespaceServer(
+        "computer_use",
+        description="Freefall/Skydive-style voice + screen computer use with 4 modes, privacy masking, hardcoded safety gate & double-Esc panic stop.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+
+    def _emit_cu(event_type: str, tool: str, correlation_id: Optional[str], payload: Dict[str, Any]) -> None:
+        on_ev(MCPStreamEvent(event_type=event_type, namespace="computer_use", tool=tool, correlation_id=correlation_id, payload=payload))
+
+    def _set_mode(a: _SetModeArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        validated = ComputerUseMode(a.mode.strip().lower())
+        with computer_use_hub_state._lock:
+            computer_use_hub_state.mode = validated.value
+        panic_kill_switch.reset()
+        _emit_cu("computer_use_mode_changed", "set_computer_use_mode", correlation_id, {"mode": validated.value})
+        return {"ok": True, "mode": validated.value, "message": f"Computer use mode set to '{validated.value}'."}
+
+    def _set_excluded(a: _SetExcludedAppsArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        with computer_use_hub_state._lock:
+            computer_use_hub_state.excluded_apps = [x.strip().lower() for x in a.excluded_apps if x.strip()]
+            if a.title_patterns is not None:
+                computer_use_hub_state.title_patterns = list(a.title_patterns)
+            computer_use_hub_state.target_hwnd = a.target_hwnd
+            computer_use_hub_state.target_app = a.target_app
+        screen_stream_service.set_excluded_apps(
+            computer_use_hub_state.excluded_apps,
+            title_patterns=computer_use_hub_state.title_patterns,
+        )
+        screen_stream_service.set_private_scope(target_hwnd=a.target_hwnd, target_app=a.target_app)
+        return {"ok": True, **computer_use_hub_state.snapshot()}
+
+    def _capture(a: _CaptureScreenArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        if a.grant_consent is not None:
+            with computer_use_hub_state._lock:
+                computer_use_hub_state.screen_consent_granted = bool(a.grant_consent)
+            screen_stream_service.set_consent(bool(a.grant_consent))
+        if not computer_use_hub_state.screen_consent_granted:
+            raise PermissionError("Screen privacy consent is required before calling capture_screen.")
+        pkt = screen_stream_service.capture_frame(
+            monitor_index=a.monitor_index,
+            include_unchanged=a.include_unchanged,
+            include_image=a.include_image,
+        )
+        return {
+            "message": f"Captured frame {pkt.frame_id} ({pkt.width}x{pkt.height}, changed={pkt.changed}, masked={len(pkt.masked_rects)})",
+            **pkt.model_dump(mode="json"),
+        }
+
+    def _inspect(a: _InspectUIArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        elems = inspect_ui_tree(target_hwnd=a.target_hwnd, max_elements=a.max_elements)
+        return {
+            "message": f"Inspected {len(elems)} UI element(s).",
+            "count": len(elems),
+            "elements": [e.model_dump(mode="json") for e in elems],
+        }
+
+    def _run_action(a: _ComputerActionArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        eff_mode = ComputerUseMode((a.mode or computer_use_hub_state.mode).strip().lower())
+        act = ComputerUseAction(
+            action=ComputerUseActionType(a.action.strip().lower()),
+            mode=eff_mode,
+            x=a.x,
+            y=a.y,
+            x2=a.x2,
+            y2=a.y2,
+            button=a.button,
+            dx=a.dx,
+            dy=a.dy,
+            text=a.text,
+            keys=a.keys,
+            target_query=a.target_query,
+            target_hwnd=a.target_hwnd or computer_use_hub_state.target_hwnd,
+            target_label=a.target_label,
+            is_password_field=a.is_password_field,
+            approval_id=a.approval_id,
+            confirm_token=a.confirm_token,
+        )
+        _emit_cu("screen_action_planned", "run_computer_action", correlation_id, {"action": act.action.value, "mode": act.mode.value})
+        risky, reason = HardcodedSafetyGate.evaluate(act)
+        if risky and eff_mode in (ComputerUseMode.BACKGROUND, ComputerUseMode.DRIVE) and not act.confirm_token:
+            _emit_cu("safety_confirm_required", "run_computer_action", correlation_id, {"action": act.action.value, "reason": reason})
+        res = computer_use_driver.execute(act)
+        if res.annotation is not None:
+            _emit_cu("guide_highlight", "run_computer_action", correlation_id, res.annotation.model_dump(mode="json"))
+        _emit_cu("screen_action_executed", "run_computer_action", correlation_id, {"status": res.status, "ok": res.ok})
+        return {"message": res.message, **res.model_dump(mode="json")}
+
+    def _run_goal(a: _ScreenGoalArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        eff_mode = ComputerUseMode((a.mode or computer_use_hub_state.mode).strip().lower())
+        _emit_cu("screen_action_planned", "run_screen_goal", correlation_id, {"goal": a.goal, "mode": eff_mode.value})
+        task_res = _enqueue_and_wait(
+            f"Screen Goal: {a.goal[:60]}",
+            a.goal,
+            DesktopActionType.COMPUTER_USE.value,
+            {
+                "computer_use": {
+                    "action": "focus_window",
+                    "mode": eff_mode.value,
+                    "target_query": a.goal,
+                    "target_hwnd": a.target_hwnd or computer_use_hub_state.target_hwnd,
+                },
+                "model_selector": a.model_selector,
+            },
+            agent_role="desktop_agent",
+            wait_seconds=2.5,
+            correlation_id=correlation_id,
+        )
+        _emit_cu("screen_action_executed", "run_screen_goal", correlation_id, {"goal": a.goal, "mode": eff_mode.value})
+        return {"message": f"Dispatched screen goal in '{eff_mode.value}' mode: {a.goal[:80]}", "task": task_res}
+
+    def _panic(a: _PanicStopArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+        released = panic_kill_switch.trigger_abort(reason=a.reason)
+        _emit_cu("panic_stopped", "panic_stop", correlation_id, {"reason": a.reason, "released": released})
+        return {"ok": True, "aborted": True, "reason": a.reason, "released_modifiers": released, "message": "Panic stop engaged; held modifiers released."}
+
+    cu.register_tool("capture_screen", "Capture a downscaled, privacy-masked screen frame (requires screen_consent_granted).", _capture, args_model=_CaptureScreenArgs, read_only=True)
+    cu.register_tool("inspect_ui_tree", "Inspect clickable UI Automation elements + bounding boxes.", _inspect, args_model=_InspectUIArgs, read_only=True)
+    cu.register_tool("run_computer_action", "Execute one atomic computer-use action in active Freefall mode with safety gate.", _run_action, args_model=_ComputerActionArgs)
+    cu.register_tool("run_screen_goal", "Dispatch a visual screen goal in the configured Freefall mode.", _run_goal, args_model=_ScreenGoalArgs)
+    cu.register_tool("set_computer_use_mode", "Switch Freefall mode: dry_run | guide | background | drive.", _set_mode, args_model=_SetModeArgs)
+    cu.register_tool("set_excluded_apps", "Configure excluded privacy apps/title patterns and optional single-app private scope.", _set_excluded, args_model=_SetExcludedAppsArgs)
+    cu.register_tool("panic_stop", "Emergency stop: abort computer-use actions and release all held modifiers.", _panic, args_model=_PanicStopArgs)
+
+    return cu
