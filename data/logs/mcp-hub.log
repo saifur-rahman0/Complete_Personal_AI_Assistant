@@ -488,3 +488,34 @@
 [2026-12-23 18:32:18] [mcp-hub] INFO:     127.0.0.1:5148 - "GET /health HTTP/1.1" 200 OK
 [2026-12-23 18:32:37] [mcp-hub] INFO:     127.0.0.1:5197 - "GET /health HTTP/1.1" 200 OK
 [2026-12-23 18:32:39] [mcp-hub] INFO:     127.0.0.1:5216 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:33:10] [mcp-hub] INFO:     127.0.0.1:7169 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:33:47] [mcp-hub] INFO:     127.0.0.1:7225 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:33:50] [mcp-hub] INFO:     127.0.0.1:7242 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:00] [mcp-hub] INFO:     127.0.0.1:8378 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:02] [mcp-hub] INFO:     127.0.0.1:8392 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:04] [mcp-hub] INFO:     127.0.0.1:8408 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:07] [mcp-hub] INFO:     127.0.0.1:8428 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:12] [mcp-hub] INFO:     127.0.0.1:8447 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:14] [mcp-hub] INFO:     127.0.0.1:8464 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:22] [mcp-hub] INFO:     127.0.0.1:8490 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:34:24] [mcp-hub] INFO:     127.0.0.1:8507 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:36:48] [mcp-hub] INFO:     127.0.0.1:8660 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:36:51] [mcp-hub] INFO:     127.0.0.1:8676 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:36:58] [mcp-hub] INFO:     127.0.0.1:8709 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:37:01] [mcp-hub] INFO:     127.0.0.1:8724 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:37:06] [mcp-hub] INFO:     127.0.0.1:8747 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:37:08] [mcp-hub] INFO:     127.0.0.1:8764 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:37:15] [mcp-hub] INFO:     127.0.0.1:8794 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:37:18] [mcp-hub] INFO:     127.0.0.1:8815 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:37:34] [mcp-hub] INFO:     127.0.0.1:8855 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:37:37] [mcp-hub] INFO:     127.0.0.1:8873 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:39:48] [mcp-hub] INFO:     127.0.0.1:9012 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:39:51] [mcp-hub] INFO:     127.0.0.1:9031 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:39:54] [mcp-hub] INFO:     127.0.0.1:9045 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 18:41:12] [mcp-hub] INFO:     Shutting down
+[2026-12-23 18:41:12] [mcp-hub] INFO:     Waiting for application shutdown.
+[2026-12-23 20:31:17] [mcp-hub] INFO:     Started server process [10668]
+[2026-12-23 20:31:17] [mcp-hub] INFO:     Waiting for application startup.
+[2026-12-23 20:31:17] [mcp-hub] 2026-12-23 20:31:17,090 [INFO] mcp_hub: MCP Hub ready on port 8005 with namespaces: ['computer_use', 'desktop', 'filesystem', 'memory', 'tasks', 'web', 'workflows']
+[2026-12-23 20:31:17] [mcp-hub] INFO:     Application startup complete.
+[2026-12-23 20:31:17] [mcp-hub] INFO:     Uvicorn running on http://127.0.0.1:8005 (Press CTRL+C to quit)

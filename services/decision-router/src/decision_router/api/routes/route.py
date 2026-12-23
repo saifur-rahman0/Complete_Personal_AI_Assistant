@@ -21,6 +21,7 @@ from decision_router.classifiers.laya_classifier import neural_laya_classifier
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
+from decision_router.desktop_tool import build_desktop_payload
 from decision_router.visuals import SHOW_VISUAL, build_visual, is_visual_request, publish_visual
 from decision_router.memory_coordinator import memory_coordinator
 
@@ -33,6 +34,9 @@ _INTENT_TO_AGENT_ROLE: Dict[IntentType, str] = {
 }
 
 logger = logging.getLogger("decision_router.api")
+
+# Opening an application is only reported once its window is there, which can take a few seconds.
+_DESKTOP_WAIT_SECONDS = 9.0
 router = APIRouter(prefix="/api/v1/router", tags=["router"])
 
 
@@ -500,21 +504,16 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
         )
 
     if name == "desktop_action":
-        act = str(args.get("action") or "system_telemetry")
-        payload: Dict[str, Any] = {"action": act}
-        if args.get("app_name"):
-            if act == "app_close":
-                payload["target"] = args["app_name"]
-                payload["require_approval"] = True
-            else:
-                payload["app_name"] = args["app_name"]
+        payload = build_desktop_payload(args)
+        if payload is None:
+            return None
         return RouteDecision(
             intent=IntentType.DESKTOP_AUTOMATION,
             confidence=0.95,
             target_service="windows-agent",
             agent_role=AgentRole.DESKTOP_AGENT.value,
             priority=prio,
-            structured_action=act,
+            structured_action=payload["action"],
             structured_payload=payload,
         )
 
@@ -841,7 +840,7 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                 created_task = TaskResponse(**resp.json())
 
                 # Await quick task completion for instant telemetry/status results in chat
-                completed = _wait_for_task_completion(created_task.id, timeout_seconds=3.0)
+                completed = _wait_for_task_completion(created_task.id, timeout_seconds=_DESKTOP_WAIT_SECONDS)
                 if completed and completed.status == TaskStatus.COMPLETED:
                     agent_orchestrator.mark_worker_finished(
                         AgentRole.DESKTOP_AGENT.value, summary=completed.result_summary

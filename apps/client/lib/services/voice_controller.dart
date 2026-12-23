@@ -121,7 +121,9 @@ class VoiceController extends ChangeNotifier {
   bool _isLiveSession = false;
   bool _screenConsentGranted = false;
   bool _screenWatchEnabled = false;
-  String _screenMode = 'dry_run';
+  String _screenMode = 'drive';
+  List<String>? _screenExcludedApps;
+  String? _screenTargetApp;
   void Function(Map<String, dynamic> event)? onScreenEvent;
   int _liveGeneration = 0;
   static const int _liveConnectAttempts = 2;
@@ -454,6 +456,8 @@ class VoiceController extends ChangeNotifier {
                 if (!readyCompleter.isCompleted) readyCompleter.complete(true);
                 _state = VoiceSessionState.listening;
                 _statusMessage = 'Live (${data['model'] ?? 'gemini-4-live'}) • Speak naturally';
+                // A new session starts in preview, so it has to be told what the user chose.
+                updateLiveScreenConfig();
                 notifyListeners();
               } else if (type == 'fallback') {
                 if (!readyCompleter.isCompleted) readyCompleter.complete(false);
@@ -710,18 +714,31 @@ class VoiceController extends ChangeNotifier {
     if (consentGranted != null) _screenConsentGranted = consentGranted;
     if (watchEnabled != null) _screenWatchEnabled = watchEnabled;
     if (mode != null) _screenMode = mode;
+    if (excludedApps != null) _screenExcludedApps = excludedApps;
+    if (targetApp != null) _screenTargetApp = targetApp;
     if (!_isLiveSession || _liveWs == null) return;
     final payload = <String, dynamic>{
       'type': 'screen_watch_config',
       'screen_consent_granted': _screenConsentGranted,
       'screen_watch_enabled': _screenWatchEnabled,
       'mode': _screenMode,
-      'excluded_apps': ?excludedApps,
-      'target_app': ?targetApp,
+      'excluded_apps': ?_screenExcludedApps,
+      'target_app': ?_screenTargetApp,
     };
     try {
       _liveWs!.add(jsonEncode(payload));
     } catch (_) {}
+  }
+
+  /// Sends the user's answer to a risky screen action. Returns false when the session is gone.
+  bool answerScreenConfirmation(String confirmId, {required bool allow}) {
+    if (!_isLiveSession || _liveWs == null) return false;
+    try {
+      _liveWs!.add(jsonEncode({'type': 'screen_confirm', 'confirm_id': confirmId, 'allow': allow}));
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Sends a downscaled masked screen frame to Gemini Live when Screen Watch & consent are active.
@@ -939,6 +956,7 @@ class VoiceController extends ChangeNotifier {
       }
       notifyListeners();
     } else if (type == 'screen_event' || type == 'panic_stopped' || type == 'screen_watch_state') {
+      if (data['event'] == 'mode_changed' && data['mode'] is String) _screenMode = data['mode'] as String;
       onScreenEvent?.call(data);
     } else if (type == 'action_result') {
       _flushLiveUserTranscript();

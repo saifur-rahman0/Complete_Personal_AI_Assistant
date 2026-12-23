@@ -20,6 +20,7 @@ from contracts.desktop.models import (
 )
 from core_security.confirm_tokens import ConfirmTokenManager, confirm_token_manager
 from windows_agent.actions.gui_grounding import WindowBox, ground_target, list_visible_windows
+from windows_agent.actions import ui_elements
 from windows_agent.actions.panic_guard import (
     HardcodedSafetyGate,
     PanicKillSwitch,
@@ -52,25 +53,31 @@ _VK_MAP: Dict[str, int] = {
     "end": 0x23,
     "pageup": 0x21,
     "pagedown": 0x22,
-    "t": 0x54,
-    "w": 0x57,
-    "q": 0x51,
-    "l": 0x4C,
-    "f": 0x46,
-    "c": 0x43,
-    "v": 0x56,
-    "a": 0x41,
-    "z": 0x5A,
+    "insert": 0x2D,
+    "printscreen": 0x2C,
+    "capslock": 0x14,
+    "menu": 0x5D,
     "plus": 0xBB,
     "minus": 0xBD,
-    "f4": 0x73,
-    "f5": 0x74,
+    ",": 0xBC,
+    ".": 0xBE,
+    "/": 0xBF,
+    **{chr(code + 32): code for code in range(0x41, 0x5B)},
+    **{str(digit): 0x30 + digit for digit in range(10)},
+    **{f"f{n}": 0x6F + n for n in range(1, 13)},
 }
 
 
 _POINTER_SETTLE_S = 0.04
+_KEY_INTERVAL_S = 0.004
 # Drive mode yields only while the user is really using the mouse or keyboard.
 _USER_ACTIVE_WINDOW_MS = 1500
+
+
+_CLICK_ACTIONS = {ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK}
+_POINTER_ACTIONS = _CLICK_ACTIONS | {ComputerUseActionType.MOVE}
+_KEYBOARD_ACTIONS = {ComputerUseActionType.TYPE_TEXT, ComputerUseActionType.PRESS_KEYS}
+_COMMAND_TYPES = {"button", "splitbutton", "menuitem", "hyperlink"}
 
 
 def _denormalize_coord(val: int, span: int, *, offset: int = 0) -> int:
@@ -244,6 +251,16 @@ def _child_at_point(hwnd: int, x: int, y: int) -> Tuple[int, int, int]:
     return current, int(pt.x), int(pt.y)
 
 
+def confirmation_details(action: ComputerUseAction) -> Dict[str, Any]:
+    """What a confirmation token is bound to, so that it only unlocks the action the user saw."""
+    return {
+        "action": action.action.value,
+        "target_label": action.target_label,
+        "target_query": action.target_query,
+        "keys": action.keys,
+    }
+
+
 def _plan_events(action: ComputerUseAction) -> List[Dict[str, Any]]:
     a = action.action
     if a in (ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK):
@@ -314,6 +331,39 @@ def _default_post_message_bg(action: ComputerUseAction, hwnd: int) -> Tuple[bool
         return False, f"Background PostMessage failed: {e}"
 
 
+def _send_unicode_text(text: str) -> None:
+    """Types any script, including Bangla and capital letters, whatever keyboard layout is active."""
+    from ctypes import wintypes
+
+    class _KeyInput(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.c_size_t),
+        ]
+
+    class _InputUnion(ctypes.Union):
+        # Windows checks the size of the whole union, whose largest member is the 32-byte mouse input.
+        _fields_ = [("ki", _KeyInput), ("padding", ctypes.c_byte * 32)]
+
+    class _Input(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("union", _InputUnion)]
+
+    key_up, unicode_key, enter = 0x0002, 0x0004, 0x0D
+    data = text.replace("\r\n", "\n").encode("utf-16-le")
+    for unit in (int.from_bytes(data[i : i + 2], "little") for i in range(0, len(data), 2)):
+        press = (enter, 0, 0) if unit == 0x0A else (0, unit, unicode_key)
+        events = (_Input * 2)()
+        for event, extra in zip(events, (0, key_up)):
+            event.type = 1
+            event.union.ki = _KeyInput(press[0], press[1], press[2] | extra, 0, 0)
+        if ctypes.windll.user32.SendInput(2, events, ctypes.sizeof(_Input)) != 2:
+            raise OSError("Windows did not accept the typed text")
+        time.sleep(_KEY_INTERVAL_S)
+
+
 def _default_send_input_drive(action: ComputerUseAction) -> Tuple[bool, str]:
     """Injects real Win32 mouse/keyboard input during `drive` mode."""
     if sys.platform != "win32":
@@ -359,15 +409,12 @@ def _default_send_input_drive(action: ComputerUseAction) -> Tuple[bool, str]:
                 user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
             return True, f"Pressed keys {action.keys}"
         if action.action == ComputerUseActionType.TYPE_TEXT and action.text:
-            for ch in action.text:
-                vk = user32.VkKeyScanW(ord(ch)) & 0xFF
-                if vk != 0xFF:
-                    user32.keybd_event(vk, 0, 0, 0)
-                    user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+            _send_unicode_text(action.text)
             return True, f"Typed {len(action.text)} char(s)"
         if action.action == ComputerUseActionType.FOCUS_WINDOW and action.target_hwnd:
-            user32.SetForegroundWindow(int(action.target_hwnd))
-            return True, f"Focused hwnd={action.target_hwnd}"
+            if ui_elements.bring_to_front(int(action.target_hwnd)):
+                return True, f"Brought '{action.target_query or action.target_hwnd}' to the front"
+            return False, "Windows did not let the window come to the front"
         return False, f"Action '{action.action.value}' missing required parameters"
     except Exception as e:
         return False, f"SendInput execution failed: {e}"
@@ -394,6 +441,10 @@ class ComputerUseDriver:
         last_input_fn: Optional[Callable[[], Optional[int]]] = None,
         window_provider: Optional[Callable[[], List[WindowBox]]] = None,
         now_tick_fn: Optional[Callable[[], Optional[int]]] = None,
+        element_finder: Optional[Callable[[str], Optional[UIElementBox]]] = None,
+        element_at_fn: Optional[Callable[[int, int], Optional[UIElementBox]]] = None,
+        focus_fn: Optional[Callable[[], ui_elements.FocusInfo]] = None,
+        raise_window_fn: Optional[Callable[[int], bool]] = None,
     ) -> None:
         self.panic = panic
         self.gate = gate
@@ -405,6 +456,12 @@ class ComputerUseDriver:
         self._window_provider = window_provider or list_visible_windows
         # Only meaningful together with the real input clock, so injected clocks must supply their own.
         self._now_tick_fn = now_tick_fn or (_win32_now_tick if last_input_fn is None else (lambda: None))
+        # A driver with an injected executor never touches the real desktop, so it only sees what it is given.
+        self._is_live = drive_executor is None and bg_executor is None
+        self._find_element = element_finder or (ui_elements.find_element if self._is_live else (lambda _q: None))
+        self._element_at = element_at_fn or (ui_elements.element_at if self._is_live else (lambda _x, _y: None))
+        self._focus = focus_fn or (ui_elements.focused_control if self._is_live else ui_elements.FocusInfo)
+        self._raise_window = raise_window_fn or (ui_elements.bring_to_front if self._is_live else (lambda _h: True))
         self._expected_cursor: Optional[Tuple[int, int]] = None
         self._expected_input_tick: Optional[int] = None
         self._last_user_drift_check_ts: float = 0.0
@@ -442,7 +499,40 @@ class ComputerUseDriver:
                 return res.target.hwnd
         return None
 
+    def _locate(self, action: ComputerUseAction) -> Tuple[ComputerUseAction, Optional[str]]:
+        """Turns a named target into its real position. Returns the action and an error when it is not on screen."""
+        named_only = bool(action.target_query) and (action.x is None or action.y is None)
+        if action.action == ComputerUseActionType.FOCUS_WINDOW and not action.target_hwnd:
+            hwnd = self._resolve_target_hwnd(action)
+            return action.model_copy(update={"target_hwnd": hwnd}), None if hwnd else (
+                f"No open window matches '{action.target_query}'."
+            )
+        if not named_only or action.action not in _POINTER_ACTIONS:
+            return action, None
+        element = self._find_element(str(action.target_query))
+        if element is None:
+            return action, f"Nothing named '{action.target_query}' is visible on the screen."
+        update = {"x": element.center_x, "y": element.center_y, "target_hwnd": action.target_hwnd or element.hwnd}
+        return action.model_copy(update=update), None
+
+    def _evaluate_risk(self, action: ComputerUseAction) -> Tuple[bool, Optional[str]]:
+        """Checks the request and also what is really on screen, because the model may mislabel its target."""
+        risky, reason = self.gate.evaluate(action)
+        if risky:
+            return risky, reason
+        if action.action in _CLICK_ACTIONS and action.x is not None and action.y is not None:
+            element = self._element_at(action.x, action.y)
+            if element and element.control_type in _COMMAND_TYPES and len(element.label) <= 60:
+                return self.gate.evaluate(action.model_copy(update={"target_label": element.label}))
+        if action.action in _KEYBOARD_ACTIONS:
+            return self.gate.evaluate_focus(action, self._focus())
+        return False, None
+
     def execute(self, action: ComputerUseAction) -> ComputerUseResult:
+        requested = action
+        located_error: Optional[str] = None
+        if not self.panic.is_aborted:
+            action, located_error = self._locate(action)
         planned = _plan_events(action)
 
         # 1. Global double-Esc / verbal panic kill switch
@@ -453,6 +543,16 @@ class ComputerUseDriver:
                 action=action.action,
                 status="aborted",
                 message=f"Aborted by panic kill switch ({self.panic.abort_reason or 'panic'}).",
+                planned_events=planned,
+            )
+
+        if located_error:
+            return ComputerUseResult(
+                ok=False,
+                mode=action.mode,
+                action=action.action,
+                status="not_found",
+                message=located_error,
                 planned_events=planned,
             )
 
@@ -498,16 +598,23 @@ class ComputerUseDriver:
             )
 
         # 4. Hardcoded safety gate for background & drive modes
-        is_risky, reason = self.gate.evaluate(action)
+        if self._is_live:
+            self.panic.start_background_listener()  # double Esc has to work whenever input can be sent
+        if action.action in _KEYBOARD_ACTIONS and self.gate.is_command_prompt(self._focus()):
+            return ComputerUseResult(
+                ok=False,
+                mode=action.mode,
+                action=action.action,
+                status="blocked",
+                message="Typing into a terminal or the Run box is not allowed. Ask the user to type the command.",
+                planned_events=planned,
+                safety_reason="command_prompt",
+            )
+        is_risky, reason = self._evaluate_risk(action)
         if is_risky:
             tok = (action.confirm_token or "").strip()
             aid = (action.approval_id or "").strip()
-            details = {
-                "action": action.action.value,
-                "target_label": action.target_label,
-                "target_query": action.target_query,
-                "keys": action.keys,
-            }
+            details = confirmation_details(requested)
             if not tok or not aid:
                 return ComputerUseResult(
                     ok=False,
@@ -573,6 +680,9 @@ class ComputerUseDriver:
                 message=f"Drive mode paused because the user is active ({interference}). Nothing was clicked; try again in a moment.",
                 planned_events=planned,
             )
+
+        if action.target_hwnd and action.action != ComputerUseActionType.FOCUS_WINDOW:
+            self._raise_window(action.target_hwnd)
 
         ok_drv, msg_drv = self._drive_exec(action)
         if self._drive_exec is _default_send_input_drive:

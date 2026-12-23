@@ -11,6 +11,37 @@ class DesktopActionType(str, Enum):
     LIST_WINDOWS = "list_windows"
     RUN_ALLOWLISTED_COMMAND = "run_allowlisted_command"
     COMPUTER_USE = "computer_use"
+    OPEN_URL = "open_url"
+    WINDOW_CONTROL = "window_control"
+    MEDIA_CONTROL = "media_control"
+    POWER_CONTROL = "power_control"
+
+
+class WindowOperation(str, Enum):
+    FOCUS = "focus"
+    MINIMIZE = "minimize"
+    MAXIMIZE = "maximize"
+    RESTORE = "restore"
+    SHOW_DESKTOP = "show_desktop"
+
+
+class MediaCommand(str, Enum):
+    PLAY_PAUSE = "play_pause"
+    NEXT = "next"
+    PREVIOUS = "previous"
+    VOLUME_UP = "volume_up"
+    VOLUME_DOWN = "volume_down"
+    VOLUME_SET = "volume_set"
+    MUTE = "mute"
+
+
+class PowerCommand(str, Enum):
+    LOCK = "lock"
+    SLEEP = "sleep"
+    SIGN_OUT = "sign_out"
+    RESTART = "restart"
+    SHUTDOWN = "shutdown"
+    CANCEL_SHUTDOWN = "cancel_shutdown"
 
 
 class ComputerUseMode(str, Enum):
@@ -109,7 +140,7 @@ class ComputerUseResult(BaseModel):
     ok: bool
     mode: ComputerUseMode
     action: ComputerUseActionType
-    status: str  # "preview" | "guided" | "executed" | "paused_user_input" | "requires_drive_mode" | "confirmation_required" | "aborted" | "failed"
+    status: str  # "preview" | "guided" | "executed" | "paused_user_input" | "requires_drive_mode" | "confirmation_required" | "not_found" | "blocked" | "aborted" | "failed"
     message: str
     planned_events: List[Dict[str, Any]] = Field(default_factory=list)
     annotation: Optional[GuideAnnotation] = None
@@ -143,7 +174,7 @@ class SystemTelemetry(BaseModel):
 
 
 class AppLaunchRequest(BaseModel):
-    app_name: str = Field(description="Allowlisted application identifier (e.g. notepad, calc, code)")
+    app_name: str = Field(description="Name of an installed application (e.g. notepad, calc, code)")
     arguments: List[str] = Field(default_factory=list, description="Safe arguments to pass to the application")
 
 

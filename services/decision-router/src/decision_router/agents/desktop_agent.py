@@ -15,8 +15,7 @@ class DesktopAgent(BaseSpecialistAgent):
     label = "Desktop & Telemetry Agent"
     allowed_namespaces = {"desktop", "computer_use"}
     system_prompt = (
-        "You are DesktopAgent. You manage allowlisted Windows apps (chrome, notepad, calculator, vscode, "
-        "terminal, explorer, edge), read system telemetry (CPU/RAM/battery), list visible windows via "
+        "You are DesktopAgent. You open and close installed Windows apps by name, read system telemetry (CPU/RAM/battery), list visible windows via "
         "`/mcp/desktop`, and perform safe screen computer-use (`capture_screen`, `inspect_ui_tree`, "
         "`run_computer_action`, `run_screen_goal`, `set_computer_use_mode`, `panic_stop`) via "
         "`/mcp/computer_use`. Never fabricate status or bypass safety confirmations."

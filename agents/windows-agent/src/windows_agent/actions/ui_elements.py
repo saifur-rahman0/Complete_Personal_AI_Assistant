@@ -1,0 +1,251 @@
+"""Finds buttons, icons and fields by name through Windows UI Automation, and brings windows to the front."""
+
+from __future__ import annotations
+
+import ctypes
+from dataclasses import dataclass
+import importlib.util
+import logging
+import re
+import sys
+import time
+from typing import Any, Callable, List, Optional, Tuple
+
+from contracts.desktop.models import UIElementBox
+from windows_agent.actions.gui_grounding import WindowBox, list_visible_windows
+
+logger = logging.getLogger("windows_agent.ui_elements")
+
+_TASKBAR_CLASSES = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+_ASSISTANT_TITLES = ("personal_ai_assistant_apps", "jarvis ai")
+_SHELL_TITLES = {"program manager", "windows input experience"}
+_CLICKABLE_TYPES = {
+    "button", "splitbutton", "menuitem", "hyperlink", "tabitem", "listitem", "treeitem", "checkbox", "radiobutton",
+    "combobox", "edit", "dataitem",
+}
+_MIN_SCORE = 0.6
+_FIND_BUDGET_S = 2.5
+_MAX_DEPTH = 28
+
+
+@dataclass
+class FocusInfo:
+    """The control that would receive typed text."""
+
+    name: str = ""
+    control_type: str = ""
+    is_password: bool = False
+    window_title: str = ""
+    window_class: str = ""
+
+
+def _available() -> bool:
+    return sys.platform == "win32" and importlib.util.find_spec("uiautomation") is not None
+
+
+def _with_automation(work: Callable[[Any], Any], default: Any) -> Any:
+    """Runs UI Automation work on the current thread. COM has to be initialised once for every worker thread."""
+    if not _available():
+        return default
+    try:
+        import uiautomation as auto
+
+        with auto.UIAutomationInitializerInThread():
+            return work(auto)
+    except Exception as e:
+        logger.warning("UI Automation request failed: %s", e)
+        return default
+
+
+def is_assistant_window(title: str) -> bool:
+    low = (title or "").lower()
+    return any(name in low for name in _ASSISTANT_TITLES)
+
+
+def _is_really_visible(hwnd: int) -> bool:
+    """Skips minimized windows and the hidden store-app windows that Windows still reports as visible."""
+    if sys.platform != "win32":
+        return True
+    if ctypes.windll.user32.IsIconic(hwnd):
+        return False
+    cloaked = ctypes.c_int(0)
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(ctypes.c_void_p(hwnd), 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+    return cloaked.value == 0
+
+
+def user_windows() -> List[WindowBox]:
+    """Windows the user can see, front to back, without the desktop itself. The assistant's own window comes last."""
+    seen = [
+        w for w in list_visible_windows() if w.title.lower() not in _SHELL_TITLES and _is_really_visible(w.hwnd)
+    ]
+    return sorted(seen, key=lambda w: is_assistant_window(w.title))
+
+
+def _words(text: str) -> List[str]:
+    return re.findall(r"[^\W_]+", (text or "").lower())
+
+
+def match_score(query: str, label: str) -> float:
+    """How well an on-screen label answers the requested name, from 0 to 1."""
+    wanted, have = _words(query), _words(label)
+    if not wanted or not have:
+        return 0.0
+    if wanted == have:
+        return 1.0
+    if have[: len(wanted)] == wanted:
+        return 0.95
+    padded = f" {' '.join(have)} "
+    if f" {' '.join(wanted)} " in padded:
+        return 0.85
+    return 0.75 * sum(w in have for w in wanted) / len(wanted)
+
+
+def _to_box(ctrl: Any, hwnd: Optional[int]) -> Optional[UIElementBox]:
+    rect = ctrl.BoundingRectangle
+    name = (ctrl.Name or "").strip()
+    if not name or rect.width() <= 4 or rect.height() <= 4:
+        return None
+    return UIElementBox(
+        label=" ".join(name.split())[:120],
+        control_type=(ctrl.ControlTypeName or "control").replace("Control", "").lower(),
+        left=int(rect.left),
+        top=int(rect.top),
+        right=int(rect.right),
+        bottom=int(rect.bottom),
+        hwnd=hwnd,
+        is_password=bool(getattr(ctrl, "IsPassword", False)),
+        source="uiautomation",
+    )
+
+
+def _walk(auto: Any, root: Any, hwnd: Optional[int], deadline: float) -> List[UIElementBox]:
+    found: List[UIElementBox] = []
+    if root is None:
+        return found
+    for ctrl, _depth in auto.WalkControl(root, includeTop=False, maxDepth=_MAX_DEPTH):
+        if time.monotonic() > deadline:
+            break
+        try:
+            box = _to_box(ctrl, hwnd)
+        except Exception:  # the control disappeared while it was being read
+            continue
+        if box:
+            found.append(box)
+    return found
+
+
+def _taskbar(auto: Any, deadline: float) -> List[UIElementBox]:
+    buttons: List[UIElementBox] = []
+    for class_name in _TASKBAR_CLASSES:
+        hwnd = ctypes.windll.user32.FindWindowW(class_name, None)
+        if hwnd:
+            # No window handle: the taskbar is always on top, so it never has to be brought to the front.
+            elements = _walk(auto, auto.ControlFromHandle(hwnd), None, deadline)
+            buttons.extend(b for b in elements if b.control_type == "button")
+    return buttons
+
+
+def taskbar_elements() -> List[UIElementBox]:
+    """The taskbar buttons, which show pinned and running applications by name."""
+    return _with_automation(lambda auto: _taskbar(auto, time.monotonic() + _FIND_BUDGET_S), [])
+
+
+def visible_elements(max_elements: int = 40) -> List[UIElementBox]:
+    """What the user can act on: the taskbar plus the controls of the window they are looking at."""
+    windows = user_windows()
+
+    def work(auto: Any) -> List[UIElementBox]:
+        deadline = time.monotonic() + _FIND_BUDGET_S
+        bar = _taskbar(auto, deadline)
+        if not windows:
+            return bar
+        front = _walk(auto, auto.ControlFromHandle(windows[0].hwnd), windows[0].hwnd, deadline)
+        usable = [e for e in front if e.control_type in _CLICKABLE_TYPES]
+        return bar + usable[: max(5, max_elements - len(bar))]
+
+    return _with_automation(work, [])
+
+
+def find_element(query: str) -> Optional[UIElementBox]:
+    """
+    Finds the control with this name, looking at the front window, then the taskbar, then other windows.
+    A name that includes the word "taskbar" is only looked for there.
+    """
+    name = re.sub(r"\b(?:taskbar|icon)\b", " ", query, flags=re.IGNORECASE).strip() or query
+    windows = [] if re.search(r"\btaskbar\b", query, re.IGNORECASE) else user_windows()
+
+    def work(auto: Any) -> Optional[UIElementBox]:
+        deadline = time.monotonic() + _FIND_BUDGET_S
+        best: Tuple[float, Optional[UIElementBox]] = (0.0, None)
+
+        def consider(elements: List[UIElementBox]) -> None:
+            nonlocal best
+            for element in elements:
+                score = match_score(name, element.label)
+                if element.control_type not in _CLICKABLE_TYPES:
+                    score -= 0.2
+                if score > best[0]:
+                    best = (score, element)
+
+        bar = _taskbar(auto, deadline)
+        if windows:
+            consider(_walk(auto, auto.ControlFromHandle(windows[0].hwnd), windows[0].hwnd, deadline))
+        consider(bar)
+        for window in windows[1:4]:
+            if best[0] >= 0.85 or time.monotonic() > deadline:
+                break
+            consider(_walk(auto, auto.ControlFromHandle(window.hwnd), window.hwnd, deadline))
+        return best[1] if best[0] >= _MIN_SCORE else None
+
+    return _with_automation(work, None)
+
+
+def element_at(x: int, y: int) -> Optional[UIElementBox]:
+    """The control that is really under a screen point."""
+
+    def work(auto: Any) -> Optional[UIElementBox]:
+        ctrl = auto.ControlFromPoint(int(x), int(y))
+        return _to_box(ctrl, None) if ctrl else None
+
+    return _with_automation(work, None)
+
+
+def focused_control() -> FocusInfo:
+    """Describes where typed text would go."""
+
+    def work(auto: Any) -> FocusInfo:
+        ctrl = auto.GetFocusedControl()
+        window = auto.ControlFromHandle(auto.GetForegroundWindow())
+        return FocusInfo(
+            name=(ctrl.Name or "") if ctrl else "",
+            control_type=(ctrl.ControlTypeName or "").replace("Control", "").lower() if ctrl else "",
+            is_password=bool(getattr(ctrl, "IsPassword", False)) if ctrl else False,
+            window_title=(window.Name or "") if window else "",
+            window_class=(window.ClassName or "") if window else "",
+        )
+
+    return _with_automation(work, FocusInfo())
+
+
+def foreground_window() -> int:
+    return int(ctypes.windll.user32.GetForegroundWindow() or 0) if sys.platform == "win32" else 0
+
+
+def bring_to_front(hwnd: int) -> bool:
+    """Shows a window and gives it the keyboard. Returns whether Windows really did so."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    if foreground_window() == hwnd:
+        return True
+    # Windows only lets the process with the latest input change the front window; 0xE8 is an unassigned key.
+    user32.keybd_event(0xE8, 0, 0, 0)
+    user32.keybd_event(0xE8, 0, 2, 0)
+    user32.SetForegroundWindow(hwnd)
+    for _ in range(10):
+        if foreground_window() == hwnd:
+            return True
+        time.sleep(0.03)
+    return False

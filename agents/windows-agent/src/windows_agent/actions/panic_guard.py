@@ -8,9 +8,12 @@ import re
 import sys
 import threading
 import time
-from typing import Callable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
 
 from contracts.desktop.models import ComputerUseAction, ComputerUseActionType
+
+if TYPE_CHECKING:
+    from windows_agent.actions.ui_elements import FocusInfo
 
 logger = logging.getLogger("windows_agent.panic_guard")
 
@@ -51,6 +54,15 @@ _RISKY_KEY_COMBOS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
     (("ctrl", "w"), "closing_tab_ctrl_w"),
     (("shift", "delete"), "permanent_delete_shift_del"),
     (("ctrl", "shift", "delete"), "clear_data_shortcut"),
+)
+
+
+# Typing here would run whatever the model wrote as a command.
+_COMMAND_WINDOW_CLASSES = {"cascadia_hosting_window_class", "consolewindowclass", "mintty", "virtualconsoleclass"}
+_COMMAND_FOCUS_RE = re.compile(r"^terminal\b|\bterminal input\b", re.IGNORECASE)
+_MESSAGING_WINDOW_RE = re.compile(
+    r"\b(?:whatsapp|telegram|messenger|discord|slack|teams|signal|gmail|outlook|inbox|instagram|facebook|linkedin)\b",
+    re.IGNORECASE,
 )
 
 
@@ -213,6 +225,26 @@ class HardcodedSafetyGate:
                 if all(k in norm for k in combo):
                     return True, reason
 
+        return False, None
+
+    @staticmethod
+    def is_command_prompt(focus: "FocusInfo") -> bool:
+        """True when typed text would be run as a command (a terminal or the Windows Run box)."""
+        window_class, title = focus.window_class.lower(), focus.window_title.strip().lower()
+        return (
+            window_class in _COMMAND_WINDOW_CLASSES
+            or (window_class == "#32770" and title == "run")
+            or bool(_COMMAND_FOCUS_RE.search(focus.name))
+        )
+
+    @staticmethod
+    def evaluate_focus(action: ComputerUseAction, focus: "FocusInfo") -> Tuple[bool, Optional[str]]:
+        """Checks where the typing goes: password fields, and Enter in a messaging app, which sends the message."""
+        if focus.is_password and action.action == ComputerUseActionType.TYPE_TEXT:
+            return True, "password_or_credential_field"
+        presses_enter = "\n" in (action.text or "") or any(k.strip().lower() in ("enter", "return") for k in action.keys)
+        if presses_enter and _MESSAGING_WINDOW_RE.search(focus.window_title):
+            return True, "sending_message_or_email"
         return False, None
 
 

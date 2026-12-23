@@ -5,11 +5,13 @@ import subprocess
 from typing import Dict, List, Optional, Set
 from contracts.desktop.models import DesktopActionResult, DesktopActionType
 from contracts.execution import VerificationStatus
+from windows_agent.tools.installed_apps import InstalledAppCatalog, installed_apps
+from windows_agent.tools.window_tools import WindowTools, window_tools
 from windows_agent.verification.verifier import ActionVerifier, action_verifier
 
 logger = logging.getLogger("windows_agent.tools.app")
 
-# Strict, non-negotiable application allowlist
+# Short names that map straight to a program. Every other name is looked up among the installed applications.
 APPROVED_APPLICATIONS: Dict[str, List[str]] = {
     "notepad": ["notepad.exe"],
     "calculator": ["calc.exe"],
@@ -43,8 +45,8 @@ PROTECTED_SELF_TITLE_KEYWORDS: Set[str] = {
 
 class AppTools:
     """
-    Safely launches and controls desktop applications from a strictly verified allowlist.
-    Prevents command injection, execution of arbitrary binaries, and self-termination.
+    Launches and closes applications that are installed on this PC (known short names or the Start menu).
+    Never runs a path or command given by a model, and never closes the assistant itself.
     """
 
     def __init__(
@@ -52,8 +54,12 @@ class AppTools:
         allowlist: Optional[Dict[str, List[str]]] = None,
         verifier: ActionVerifier = action_verifier,
         protected_pids: Optional[Set[int]] = None,
+        catalog: InstalledAppCatalog = installed_apps,
+        windows: WindowTools = window_tools,
     ) -> None:
         self.allowlist = allowlist or APPROVED_APPLICATIONS
+        self._catalog = catalog
+        self._windows = windows
         self._verifier = verifier
         self._protected_pids: Set[int] = set(protected_pids or set()) | {os.getpid()}
 
@@ -124,36 +130,24 @@ class AppTools:
         return candidates[0]
 
     def launch_app(self, app_name: str, arguments: Optional[List[str]] = None) -> DesktopActionResult:
-        """Launches an approved desktop application safely without shell interpretation and verifies PID."""
-        binary_path = self.resolve_application_binary(app_name)
+        """Opens an installed application without a shell, then checks that its window is really there."""
         safe_args = arguments or []
-
         for arg in safe_args:
             if ";" in arg or "&" in arg or "|" in arg:
                 raise ValueError(f"Dangerous character in application argument: '{arg}'")
 
-        cmd = [binary_path] + safe_args
-        logger.info(f"Launching approved application: {cmd}")
+        name = app_name.strip().lower()
+        if name in self.allowlist:
+            label, cmd = app_name.strip(), [self.resolve_application_binary(name), *safe_args]
+        else:
+            app = self._catalog.find(app_name)
+            label, cmd = app.name, ["explorer.exe", f"shell:AppsFolder\\{app.app_id}"]
+        logger.info("Launching application: %s", cmd)
 
+        before = self._windows.open_handles()
         try:
-            proc = subprocess.Popen(
-                cmd,
-                shell=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            verified = self._verifier.verify_process_running("app_launch", proc.pid, app_name)
-            return DesktopActionResult(
-                action=DesktopActionType.APP_LAUNCH,
-                status="failed" if verified.status == VerificationStatus.FAILED else "success",
-                message=verified.message,
-                data={
-                    "pid": proc.pid,
-                    "executable": binary_path,
-                    "verification_status": verified.status.value,
-                },
-            )
-        except Exception as e:
+            proc = subprocess.Popen(cmd, shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
             logger.error(f"Failed to launch '{app_name}': {e}")
             return DesktopActionResult(
                 action=DesktopActionType.APP_LAUNCH,
@@ -161,10 +155,27 @@ class AppTools:
                 message=f"Failed to launch application '{app_name}': {str(e)}",
                 data={"verification_status": VerificationStatus.FAILED.value},
             )
+        # Chrome, store apps and others hand over to another process and exit, so the window is the proof, not the PID.
+        window = self._windows.wait_for_app_window(label, before)
+        return DesktopActionResult(
+            action=DesktopActionType.APP_LAUNCH,
+            status="success",
+            message=(
+                f"Opened {label}. Its window is on the screen."
+                if window
+                else f"Started {label}. Windows accepted it, and its window may take a few more seconds to appear."
+            ),
+            data={
+                "pid": proc.pid,
+                "executable": cmd[0],
+                "window_title": window.title if window else None,
+                "verification_status": (VerificationStatus.DONE if window else VerificationStatus.UNVERIFIED).value,
+            },
+        )
 
     def close_app(self, target: str, force: bool = False) -> DesktopActionResult:
         """
-        Safely closes an approved desktop application by process name.
+        Asks an application to close, by process name or by its open windows.
         Strictly refuses self/protected assistant processes and verifies process exit afterward.
         """
         normalized_target = target.strip().lower()
@@ -174,20 +185,12 @@ class AppTools:
                 f"Refused to close protected assistant process or window '{target}'."
             )
 
-        is_approved = any(
-            normalized_target in key or any(normalized_target in c.lower() for c in candidates)
-            for key, candidates in self.allowlist.items()
-        )
+        known = next((c for key, c in self.allowlist.items() if normalized_target in (key, *map(str.lower, c))), None)
+        # Ending explorer.exe would take the taskbar with it, so File Explorer is closed by its windows instead.
+        if not known or "explorer.exe" in known:
+            return self._windows.close_windows(target, is_protected=self.is_self_or_protected_target)
 
-        if not is_approved:
-            raise ValueError(
-                f"Target application '{target}' is not an approved controllable app. "
-                f"Allowed applications: {list(self.allowlist.keys())}"
-            )
-
-        image_name = (
-            normalized_target if normalized_target.endswith(".exe") else f"{normalized_target}.exe"
-        )
+        image_name = next((c for c in known if c.endswith(".exe")), known[0])
         cmd = ["taskkill", "/IM", image_name]
         if force:
             cmd.append("/F")

@@ -1,7 +1,8 @@
 import html as html_lib
 import logging
 import re
-from typing import List, Optional
+import time
+from typing import Dict, List, Optional
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 import httpx
 from core_security.http_tls import shared_ssl_context
@@ -9,6 +10,7 @@ from contracts.research.models import WebSourceResult
 from web_research.config import settings
 from web_research.extractor import extract_clean_markdown
 from web_research.github_source import github_source, guess_github_owner, parse_github_target
+from web_research.news_feeds import news_feed_search
 from web_research.security import is_safe_url
 
 logger = logging.getLogger("web_research.crawler")
@@ -21,6 +23,10 @@ _DDG_SNIPPET_RE = re.compile(
     r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>|<div[^>]+class="result__snippet"[^>]*>(.*?)</div>',
     re.IGNORECASE | re.DOTALL,
 )
+
+
+# After a "too many requests" answer, asking again right away only wastes the user's time.
+_LIMITED_PAUSE_SECONDS = 900.0
 
 
 class UnsafeRedirectError(Exception):
@@ -54,6 +60,13 @@ def _unwrap_ddg_url(href: str) -> str:
 class SafeWebCrawler:
     def __init__(self, timeout: float = settings.REQUEST_TIMEOUT_SECONDS) -> None:
         self.timeout = timeout
+        self._paused_until: Dict[str, float] = {}
+
+    def _pause(self, provider: str) -> None:
+        self._paused_until[provider] = time.monotonic() + _LIMITED_PAUSE_SECONDS
+
+    def _is_paused(self, provider: str) -> bool:
+        return time.monotonic() < self._paused_until.get(provider, 0.0)
 
     def _headers(self) -> dict:
         return {
@@ -119,7 +132,7 @@ class SafeWebCrawler:
         """Zero-API-key real web search via DuckDuckGo HTML endpoint."""
         search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
         is_safe, _ = is_safe_url(search_url)
-        if not is_safe:
+        if not is_safe or self._is_paused("duckduckgo"):
             return []
         out: List[WebSourceResult] = []
         try:
@@ -132,6 +145,8 @@ class SafeWebCrawler:
             ) as client:
                 r = client.get(search_url)
                 if r.status_code != 200:
+                    logger.warning("DuckDuckGo is limiting automated searches (HTTP %s).", r.status_code)
+                    self._pause("duckduckgo")
                     return []
                 body = r.text
                 links = _DDG_LINK_RE.findall(body)
@@ -208,7 +223,7 @@ class SafeWebCrawler:
         (no scraping, no anti-bot issues, works for any topic/language/website).
         """
         api_key = (settings.GEMINI_API_KEY or "").strip()
-        if not api_key:
+        if not api_key or self._is_paused("gemini"):
             return []
         model_name = settings.GEMINI_MODEL or "gemini-flash-lite-latest"
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
@@ -228,6 +243,8 @@ class SafeWebCrawler:
                 )
                 if r.status_code != 200:
                     logger.warning("Gemini Google Search grounding HTTP %s: %s", r.status_code, r.text[:160])
+                    if r.status_code == 429:
+                        self._pause("gemini")
                     return []
                 data = r.json()
                 cand = (data.get("candidates") or [{}])[0]
@@ -272,7 +289,7 @@ class SafeWebCrawler:
         target_urls: Optional[List[str]] = None,
         max_sources: int = 3,
     ) -> List[WebSourceResult]:
-        """Crawls explicit URLs OR runs real generic SSRF-safe search (Gemini Grounding / DDG / Wikipedia API)."""
+        """Crawls explicit URLs OR runs real generic SSRF-safe search (Gemini Grounding / DDG / news feeds / Wikipedia API)."""
         q = (query or "").strip()
         if not q and not target_urls:
             return []
@@ -317,7 +334,11 @@ class SafeWebCrawler:
                     if len(results) >= max_sources:
                         break
 
-        # 4. Wikipedia full-text search fallback (never fabricates fake placeholder sources!)
+        # 4. Public news and search feeds
+        if not results:
+            results.extend(news_feed_search.search(q, max_sources, self.fetch_page))
+
+        # 5. Wikipedia full-text search fallback (never fabricates fake placeholder sources!)
         if not results:
             results.extend(self._search_wikipedia_api(q, max_results=max_sources))
 
@@ -329,7 +350,7 @@ class SafeWebCrawler:
                     content_markdown="",
                     snippet="",
                     status="error",
-                    error_message="Web search is not answering right now (the free search services are rate-limited). Try again in a few minutes.",
+                    error_message="No search source had anything about this. Try other words, or give the address of a page to read.",
                 )
             )
         return results[:max_sources]

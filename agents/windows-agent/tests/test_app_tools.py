@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from contracts.desktop.models import DesktopActionType
 from windows_agent.tools.app_tools import AppTools
+from windows_agent.tools.window_tools import WindowTools
 
 
 def test_resolve_application_binary_approved():
@@ -32,23 +33,25 @@ def test_launch_app_blocks_dangerous_arguments():
 
 
 def test_launch_app_success_mocked():
-    tools = AppTools()
+    windows = MagicMock()
+    windows.wait_for_app_window.return_value = None
     mock_proc = MagicMock()
     mock_proc.pid = 9999
 
     with patch("subprocess.Popen", return_value=mock_proc):
-        result = tools.launch_app("notepad", arguments=["test.txt"])
-        assert result.action == DesktopActionType.APP_LAUNCH
-        assert result.status == "success"
-        assert result.data["pid"] == 9999
-        assert "launched" in result.message.lower()
-        assert result.data["verification_status"] in ("done", "unverified")
+        result = AppTools(windows=windows).launch_app("notepad", arguments=["test.txt"])
+    assert result.action == DesktopActionType.APP_LAUNCH
+    assert result.status == "success"
+    assert result.data["pid"] == 9999
+    assert result.message.startswith("Started notepad")
+    assert result.data["verification_status"] == "unverified"
 
 
-def test_close_app_unapproved_raises():
-    tools = AppTools()
-    with pytest.raises(ValueError, match="not an approved controllable app"):
-        tools.close_app("critical_system_service")
+def test_close_app_without_a_window_fails():
+    windows = WindowTools(window_provider=lambda: [], visible_provider=lambda: [])
+    result = AppTools(windows=windows).close_app("critical_system_service")
+    assert result.status == "failed"
+    assert "No open window" in result.message
 
 
 def test_close_app_success_mocked():

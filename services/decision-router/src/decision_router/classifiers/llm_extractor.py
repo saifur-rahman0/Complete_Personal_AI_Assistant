@@ -14,6 +14,7 @@ from decision_router.engines import (
     OpenAICompatibleEngine,
     engine_telemetry,
 )
+from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
 from decision_router.visuals import SHOW_VISUAL_TOOL
 
 logger = logging.getLogger("decision_router.llm")
@@ -163,18 +164,7 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                     "required": ["action"],
                 },
             },
-            {
-                "name": "desktop_action",
-                "description": "Inspect CPU/RAM/battery/open windows telemetry or launch/close Windows applications.",
-                "parameters": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "action": {"type": "STRING", "description": "One of: system_telemetry, app_launch, app_close"},
-                        "app_name": {"type": "STRING", "description": "App name for launch/close (notepad, calculator, vscode, terminal, explorer, edge)."},
-                    },
-                    "required": ["action"],
-                },
-            },
+            DESKTOP_ACTION_TOOL,
             {
                 "name": "web_research",
                 "description": "Search the web and summarize live online articles/facts.",

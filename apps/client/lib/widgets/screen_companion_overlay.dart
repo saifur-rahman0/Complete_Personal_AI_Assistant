@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 
 enum ComputerUseModeUi {
-  dryRun('dry_run', 'Dry-run', Color(0xFF94A3B8), Icons.visibility_outlined),
+  dryRun('dry_run', 'Preview', Color(0xFF94A3B8), Icons.visibility_outlined),
   guide('guide', 'Guide', HudColors.teal, Icons.ads_click_rounded),
   background('background', 'Background', HudColors.sky, Icons.layers_outlined),
-  drive('drive', 'Drive', Color(0xFFF59E0B), Icons.mouse_outlined);
+  drive('drive', 'Control', Color(0xFFF59E0B), Icons.mouse_outlined);
 
   final String wireValue;
   final String label;
@@ -34,6 +34,9 @@ class ScreenCompanionStep {
   final int? targetX;
   final int? targetY;
   final bool requiresConfirmation;
+
+  /// Identifies the waiting action when the user presses Allow or Deny.
+  final String? confirmId;
   final DateTime timestamp;
 
   ScreenCompanionStep({
@@ -44,6 +47,7 @@ class ScreenCompanionStep {
     this.targetX,
     this.targetY,
     this.requiresConfirmation = false,
+    this.confirmId,
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 }
@@ -129,7 +133,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Before capturing your first screen frame, confirm how changed screenshots may be shared.',
+                'Before capturing your first screen frame, confirm how changed screenshots may be shared. In Control mode the assistant can also click and type for you; risky actions ask first.',
                 style: TextStyle(color: Colors.grey.shade300, fontSize: 13),
               ),
               const SizedBox(height: 12),

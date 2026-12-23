@@ -83,7 +83,7 @@ class _HomeViewState extends State<HomeView> {
   bool _isMiniHudMode = false;
 
   // Freefall / Skydive Screen Computer-Use state
-  ComputerUseModeUi _screenMode = ComputerUseModeUi.dryRun;
+  ComputerUseModeUi _screenMode = ComputerUseModeUi.drive;
   bool _screenConsentGranted = false;
   bool _screenWatchEnabled = false;
   List<String> _excludedApps = List<String>.from(kDefaultExcludedApps);
@@ -154,6 +154,7 @@ class _HomeViewState extends State<HomeView> {
             event: evType,
             label: lbl,
             requiresConfirmation: ev['requires_confirmation'] == true,
+            confirmId: ev['confirm_id'] as String?,
           ),
         );
         if (_screenSteps.length > 25) _screenSteps.removeAt(0);
@@ -1043,18 +1044,8 @@ class _HomeViewState extends State<HomeView> {
       guideY: _guideTargetY,
       onStopPanic: _triggerPanicStop,
       onModeChanged: _setScreenMode,
-      onConfirmStep: (step) {
-        setState(() {
-          _screenSteps.removeWhere((s) => s.id == step.id);
-          _screenOverlayStatus = 'Acting';
-        });
-      },
-      onDenyStep: (step) {
-        setState(() {
-          _screenSteps.removeWhere((s) => s.id == step.id);
-          _screenOverlayStatus = 'Paused';
-        });
-      },
+      onConfirmStep: (step) => _answerScreenStep(step, allow: true),
+      onDenyStep: (step) => _answerScreenStep(step, allow: false),
     );
   }
 
@@ -1137,6 +1128,24 @@ class _HomeViewState extends State<HomeView> {
     } else {
       voiceController.stopSpeaking();
     }
+  }
+
+  void _answerScreenStep(ScreenCompanionStep step, {required bool allow}) {
+    final confirmId = step.confirmId;
+    final sent = confirmId != null && voiceController.answerScreenConfirmation(confirmId, allow: allow);
+    setState(() {
+      _screenSteps.removeWhere((s) => s.id == step.id);
+      _screenOverlayStatus = allow && sent ? 'Acting' : 'Paused';
+      if (!sent) {
+        _screenSteps.add(
+          ScreenCompanionStep(
+            id: 'late_${DateTime.now().microsecondsSinceEpoch}',
+            event: 'confirm_expired',
+            label: 'The voice session has ended, so nothing was done. Ask again.',
+          ),
+        );
+      }
+    });
   }
 
   void _setScreenMode(ComputerUseModeUi nextMode) {

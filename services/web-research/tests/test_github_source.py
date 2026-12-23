@@ -55,9 +55,10 @@ def test_search_without_any_source_is_a_failure(monkeypatch):
     crawler = SafeWebCrawler()
     for name in ("_search_gemini_grounded", "_search_duckduckgo", "_search_wikipedia_api"):
         monkeypatch.setattr(crawler, name, lambda *a, **k: [])
+    monkeypatch.setattr("web_research.crawler.news_feed_search.search", lambda *a, **k: [])
     report = ResearchSynthesizer().synthesize_report("anything", crawler.search_and_crawl("anything"))
     assert report.status == "failed"
-    assert "rate-limited" in report.summary
+    assert "No search source" in report.summary
 
 
 def test_redirect_to_a_private_address_is_blocked():

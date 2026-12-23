@@ -5,7 +5,11 @@ from contracts.approvals.models import ApprovalResponse, ApprovalStatus
 from contracts.desktop.models import (
     AllowlistedCommandType,
     ComputerUseAction,
+    DesktopActionResult,
     DesktopActionType,
+    MediaCommand,
+    PowerCommand,
+    WindowOperation,
 )
 from contracts.execution import VerificationStatus
 from contracts.files.models import FileActionType
@@ -16,11 +20,19 @@ from windows_agent.client import TaskServiceClient, task_client
 from windows_agent.tools.app_tools import AppTools, app_tools
 from windows_agent.tools.file_tools import FileTools, file_tools
 from windows_agent.tools.script_tools import ScriptTools, script_tools
+from windows_agent.tools.system_tools import POWER_NEEDS_APPROVAL, SystemTools, system_tools
 from windows_agent.tools.telemetry_tools import TelemetryTools, telemetry_tools
+from windows_agent.tools.window_tools import WindowTools, window_tools
 from windows_agent.verification.undo_stack import UndoStack, undo_stack
 from windows_agent.verification.verifier import ActionVerifier, action_verifier
 
 logger = logging.getLogger("windows_agent.executor")
+
+# Opening one of these runs a program instead of showing a document.
+_RUNNABLE_SUFFIXES = {
+    ".exe", ".msi", ".msix", ".appx", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+    ".hta", ".scr", ".pif", ".reg", ".jar", ".lnk", ".url", ".py", ".pyw", ".cpl", ".msc",
+}
 
 
 class TaskExecutor:
@@ -34,7 +46,11 @@ class TaskExecutor:
         verifier: ActionVerifier = action_verifier,
         undo: UndoStack = undo_stack,
         tokens: ConfirmTokenManager = confirm_token_manager,
+        windows: WindowTools = window_tools,
+        system: SystemTools = system_tools,
     ) -> None:
+        self.windows = windows
+        self.system = system
         self.client = client
         self.tools = tools
         self.telemetry = telemetry
@@ -65,6 +81,38 @@ class TaskExecutor:
         )
         return None if ok else reason
 
+
+    def _ask_approval(self, task: TaskResponse, action_type: str, description: str, details: Dict[str, Any]) -> bool:
+        """Waits for the user's decision. When it is not a yes, the task is closed as failed."""
+        approval = self.client.request_approval(
+            task_id=task.id, action_type=action_type, description=description, details=details
+        )
+        resolved = self.client.poll_approval(approval.id, timeout_seconds=300.0)
+        error: Optional[str] = None
+        if resolved.status != ApprovalStatus.APPROVED:
+            error = resolved.rejection_reason or "Not approved by the user."
+        else:
+            error = self._verify_approval_token(resolved, action_type, details)
+        if error:
+            self.client.update_task(task.id, status=TaskStatus.FAILED, error_message=error)
+        return error is None
+
+    def _finish_desktop(self, task: TaskResponse, result: DesktopActionResult) -> None:
+        ok = result.status == "success"
+        self.client.update_task(
+            task.id,
+            status=TaskStatus.COMPLETED if ok else TaskStatus.FAILED,
+            result_summary=result.message,
+            error_message=None if ok else result.message,
+        )
+
+    def _handle_power(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
+        command = PowerCommand(str(payload.get("command") or ""))
+        if command in POWER_NEEDS_APPROVAL and not self._ask_approval(
+            task, "power_control", f"{command.value.replace('_', ' ').capitalize()} this PC", {"command": command.value}
+        ):
+            return
+        self._finish_desktop(task, self.system.power(command))
 
     def execute(self, task: TaskResponse) -> None:
         """Executes a single task dispatched to this Windows worker."""
@@ -131,6 +179,16 @@ class TaskExecutor:
                     self._handle_allowlisted_command(task, payload)
                 elif action == DesktopActionType.COMPUTER_USE:
                     self._handle_computer_use(task, payload)
+                elif action == DesktopActionType.OPEN_URL:
+                    self._finish_desktop(task, self.system.open_url(str(payload.get("url") or "")))
+                elif action == DesktopActionType.WINDOW_CONTROL:
+                    operation = WindowOperation(str(payload.get("operation") or "focus"))
+                    self._finish_desktop(task, self.windows.control(operation, str(payload.get("target") or "")))
+                elif action == DesktopActionType.MEDIA_CONTROL:
+                    command = MediaCommand(str(payload.get("command") or ""))
+                    self._finish_desktop(task, self.system.media(command, payload.get("level")))
+                elif action == DesktopActionType.POWER_CONTROL:
+                    self._handle_power(task, payload)
                 else:
                     raise NotImplementedError(f"Desktop action '{action}' is not implemented.")
 
@@ -530,6 +588,10 @@ class TaskExecutor:
         if not file_path:
             raise ValueError("Missing required 'file_path' or 'path' parameter.")
         reveal = payload.get("reveal", False)
+        if not reveal and Path(str(file_path).rstrip(". ")).suffix.lower() in _RUNNABLE_SUFFIXES and not self._ask_approval(
+            task, "run_program", f"Run the program '{file_path}'", {"path": str(file_path)}
+        ):
+            return
         result = self.tools.open_file(file_path, reveal=reveal)
         self.client.update_task(
             task.id,
@@ -642,13 +704,7 @@ class TaskExecutor:
         if not app_name:
             raise ValueError("Missing required 'app_name' parameter.")
 
-        res = self.apps.launch_app(app_name, arguments=args)
-        status = TaskStatus.COMPLETED if res.status == "success" else TaskStatus.FAILED
-        self.client.update_task(
-            task.id,
-            status=status,
-            result_summary=res.message,
-        )
+        self._finish_desktop(task, self.apps.launch_app(app_name, arguments=args))
 
     def _handle_app_close(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
         target = payload.get("target")
@@ -690,6 +746,7 @@ class TaskExecutor:
             task.id,
             status=status,
             result_summary=res.message,
+            error_message=None if res.status == "success" else res.message,
             result_data=res.data or {},
         )
 

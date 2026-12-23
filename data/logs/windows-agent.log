@@ -150,3 +150,10 @@
 [2026-12-23 18:30:17] [windows-agent] 2026-12-23 18:30:17,065 [INFO] windows_agent: Claiming task 2af37521-e598-4d0e-986e-356c59cb9c6c [priority=normal]: Desktop Action: App Launch
 [2026-12-23 18:30:17] [windows-agent] 2026-12-23 18:30:17,067 [INFO] windows_agent.executor: Starting execution of task 2af37521-e598-4d0e-986e-356c59cb9c6c: 'Desktop Action: App Launch'
 [2026-12-23 18:30:17] [windows-agent] 2026-12-23 18:30:17,115 [INFO] windows_agent.tools.app: Launching approved application: ['C:\\WINDOWS\\system32\\notepad.exe']
+[2026-12-23 18:41:12] [windows-agent] 2026-12-23 18:41:12,117 [INFO] windows_agent: Stopping Windows Agent worker...
+[2026-12-23 20:31:15] [windows-agent] <frozen runpy>:128: RuntimeWarning: 'windows_agent.worker' found in sys.modules after import of package 'windows_agent', but prior to execution of 'windows_agent.worker'; this may result in unpredictable behaviour
+[2026-12-23 20:31:15] [windows-agent] 2026-12-23 20:31:15,163 [INFO] windows_agent: Windows Agent parallel worker pool (workers=3) started (device_id='windows-laptop-01')
+[2026-12-23 20:31:15] [windows-agent] 2026-12-23 20:31:15,163 [INFO] windows_agent: Connected to backend (event-driven): http://127.0.0.1:8001
+[2026-12-23 20:31:15] [windows-agent] 2026-12-23 20:31:15,634 [INFO] windows_agent: Allowed roots: ['C:\\Users\\Saifu\\Downloads', 'C:\\Users\\Saifu\\Documents', 'C:\\Users\\Saifu\\Desktop', 'C:\\Users\\Saifu\\Videos', 'C:\\Users\\Saifu\\Pictures', 'C:\\Users\\Saifu\\Music', 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\agents\\windows-agent', 'D:\\', 'E:\\', 'F:\\', 'H:\\', 'I:\\', 'J:\\']
+[2026-12-23 20:31:15] [windows-agent] 2026-12-23 20:31:15,662 [INFO] windows_agent.indexer: Background Cold File Indexer + independent 768d embedder started.
+[2026-12-23 20:31:16] [windows-agent] 2026-12-23 20:31:16,864 [INFO] windows_agent: Listening for tasks via WebSocket push (zero idle polling).

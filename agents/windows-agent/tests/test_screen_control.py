@@ -1,0 +1,114 @@
+"""Clicking by name, and the checks that look at what is really on the screen."""
+
+import pytest
+
+from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode, UIElementBox
+from core_security.confirm_tokens import ConfirmTokenManager
+from windows_agent.actions import ui_elements
+from windows_agent.actions.computer_use import _VK_MAP, ComputerUseDriver, confirmation_details
+from windows_agent.actions.gui_grounding import WindowBox
+from windows_agent.actions.panic_guard import PanicKillSwitch
+from windows_agent.actions.ui_elements import FocusInfo, match_score
+
+CLAUDE = UIElementBox(label="Claude - 1 running window", control_type="button", left=1060, top=1040, right=1098, bottom=1080)
+
+
+class Desktop:
+    """A pretend desktop that records what a driver does to it."""
+
+    def __init__(self, **driver_args) -> None:
+        self.done: list[ComputerUseAction] = []
+        self.raised: list[int] = []
+        self.tokens = ConfirmTokenManager(secret="unit-test-secret")
+        self.driver = ComputerUseDriver(
+            panic=PanicKillSwitch(release_fn=lambda: []),
+            tokens=self.tokens,
+            drive_executor=lambda a: (self.done.append(a) or True, "ok"),
+            cursor_pos_fn=lambda: (0, 0),
+            last_input_fn=lambda: 1,
+            raise_window_fn=lambda hwnd: self.raised.append(hwnd) or True,
+            **driver_args,
+        )
+
+    def run(self, action: ComputerUseActionType, **fields):
+        return self.driver.execute(ComputerUseAction(action=action, mode=ComputerUseMode.DRIVE, **fields))
+
+
+def test_click_by_name_goes_to_the_middle_of_the_button():
+    desktop = Desktop(element_finder=lambda q: CLAUDE.model_copy(update={"hwnd": 7}) if q == "Claude" else None)
+    result = desktop.run(ComputerUseActionType.CLICK, target_query="Claude")
+    assert result.status == "executed"
+    assert (desktop.done[0].x, desktop.done[0].y) == (1079, 1060)
+    assert desktop.raised == [7]
+
+
+def test_unknown_name_clicks_nothing():
+    desktop = Desktop()
+    result = desktop.run(ComputerUseActionType.CLICK, target_query="Claude")
+    assert result.status == "not_found" and "Claude" in result.message
+    assert desktop.done == []
+
+
+def test_real_button_name_decides_whether_to_ask():
+    delete = UIElementBox(label="Delete", control_type="button", left=0, top=0, right=20, bottom=20)
+    desktop = Desktop(element_at_fn=lambda x, y: delete)
+    result = desktop.run(ComputerUseActionType.CLICK, x=10, y=10, target_label="Open settings")
+    assert result.status == "confirmation_required" and desktop.done == []
+
+
+def test_approved_click_by_name_runs_once():
+    delete = CLAUDE.model_copy(update={"label": "Delete"})
+    desktop = Desktop(element_finder=lambda q: delete, element_at_fn=lambda x, y: delete)
+    action = ComputerUseAction(action=ComputerUseActionType.CLICK, mode=ComputerUseMode.DRIVE, target_query="Delete")
+    token, _, _ = desktop.tokens.mint(approval_id="a", action_type="computer_use", details=confirmation_details(action))
+    approved = action.model_copy(update={"approval_id": "a", "confirm_token": token})
+    assert desktop.driver.execute(approved).status == "executed"
+    assert desktop.driver.execute(approved).status == "confirmation_required"
+    assert len(desktop.done) == 1
+
+
+@pytest.mark.parametrize(
+    "focus",
+    [
+        FocusInfo(window_class="CASCADIA_HOSTING_WINDOW_CLASS"),
+        FocusInfo(window_class="ConsoleWindowClass"),
+        FocusInfo(window_class="#32770", window_title="Run"),
+        FocusInfo(window_class="Chrome_WidgetWin_1", window_title="main.py - Code", name="Terminal 1, pwsh"),
+    ],
+)
+def test_never_types_commands(focus):
+    desktop = Desktop(focus_fn=lambda: focus)
+    assert desktop.run(ComputerUseActionType.TYPE_TEXT, text="dir").status == "blocked"
+    assert desktop.run(ComputerUseActionType.PRESS_KEYS, keys=["enter"]).status == "blocked"
+    assert desktop.done == []
+
+
+def test_asks_before_sending_a_message_or_filling_a_password():
+    chat = Desktop(focus_fn=lambda: FocusInfo(window_title="WhatsApp", window_class="ApplicationFrameWindow"))
+    assert chat.run(ComputerUseActionType.TYPE_TEXT, text="hello").status == "executed"
+    assert chat.run(ComputerUseActionType.PRESS_KEYS, keys=["Enter"]).status == "confirmation_required"
+    assert chat.run(ComputerUseActionType.TYPE_TEXT, text="hello\n").status == "confirmation_required"
+    login = Desktop(focus_fn=lambda: FocusInfo(is_password=True, window_title="Sign in"))
+    assert login.run(ComputerUseActionType.TYPE_TEXT, text="secret").status == "confirmation_required"
+
+
+def test_names_are_matched_like_a_person_would():
+    assert match_score("claude", "Claude - 1 running window") > match_score("claude", "Ask Claude anything")
+    assert match_score("google chrome", "Google Chrome pinned") >= 0.95
+    assert match_score("chrome", "Notepad") == 0
+    assert match_score("", "Notepad") == 0
+
+
+def test_assistant_window_is_looked_at_last(monkeypatch):
+    windows = [
+        WindowBox(1, "personal_ai_assistant_apps", 0, 0, 900, 900),
+        WindowBox(2, "Program Manager", 0, 0, 900, 900),
+        WindowBox(3, "Notes", 0, 0, 900, 900),
+    ]
+    monkeypatch.setattr(ui_elements, "list_visible_windows", lambda: windows)
+    monkeypatch.setattr(ui_elements, "_is_really_visible", lambda hwnd: True)
+    assert [w.hwnd for w in ui_elements.user_windows()] == [3, 1]
+
+
+def test_whole_keyboard_is_available():
+    assert _VK_MAP["b"] == 0x42 and _VK_MAP["t"] == 0x54 and _VK_MAP["7"] == 0x37 and _VK_MAP["f12"] == 0x7B

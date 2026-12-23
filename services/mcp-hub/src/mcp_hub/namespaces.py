@@ -488,7 +488,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     )
     desk.register_tool(
         "app_launch",
-        "Launch an allowlisted Windows application (e.g. chrome, notepad, calculator, vscode, terminal, explorer, edge).",
+        "Open any installed Windows application by name (e.g. chrome, notepad, WhatsApp).",
         lambda a, correlation_id=None: _run_agent_task(
             f"Desktop Action: App Launch ({a.app_name})",
             f"Launch {a.app_name}",
