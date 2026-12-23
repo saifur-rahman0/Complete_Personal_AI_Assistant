@@ -172,7 +172,7 @@ void main() {
       expect(tester.takeException(), isNull);
       if (size.width < 750) return;
 
-      for (final page in ['CHAT', 'TASKS', 'FILES', 'SYSTEM', 'TOOLS', 'HOME']) {
+      for (final page in ['CHAT', 'TASKS', 'AGENTS', 'FILES', 'SYSTEM', 'TOOLS', 'HOME']) {
         await tester.tap(find.text(page).first);
         await tester.pump(const Duration(milliseconds: 100));
         expect(tester.takeException(), isNull, reason: page);

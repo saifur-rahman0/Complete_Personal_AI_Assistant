@@ -4,7 +4,9 @@ from contracts.reminders.models import (
     ReminderCreateRequest,
     ReminderListResponse,
     ReminderResponse,
+    ReminderSnoozeRequest,
     ReminderStatus,
+    ReminderUpdateRequest,
 )
 from automation_service.domain.scheduler import reminder_scheduler
 from automation_service.repository.in_memory import reminder_repo
@@ -50,6 +52,33 @@ def get_due_reminders() -> List[ReminderResponse]:
 )
 def get_reminder(reminder_id: str) -> ReminderResponse:
     item = reminder_repo.get(reminder_id)
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Reminder '{reminder_id}' not found")
+    return item
+
+
+@router.patch("/{reminder_id}", response_model=ReminderResponse, summary="Change the fields that are sent")
+def update_reminder(reminder_id: str, req: ReminderUpdateRequest) -> ReminderResponse:
+    item = reminder_scheduler.update_reminder(reminder_id, req)
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Reminder '{reminder_id}' not found")
+    return item
+
+
+@router.post("/{reminder_id}/snooze", response_model=ReminderResponse, summary="Ring again later")
+def snooze_reminder(reminder_id: str, req: ReminderSnoozeRequest) -> ReminderResponse:
+    try:
+        item = reminder_scheduler.snooze_reminder(reminder_id, req)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Reminder '{reminder_id}' not found")
+    return item
+
+
+@router.post("/{reminder_id}/restore", response_model=ReminderResponse, summary="Bring back a deleted reminder")
+def restore_reminder(reminder_id: str) -> ReminderResponse:
+    item = reminder_scheduler.restore_reminder(reminder_id)
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Reminder '{reminder_id}' not found")
     return item

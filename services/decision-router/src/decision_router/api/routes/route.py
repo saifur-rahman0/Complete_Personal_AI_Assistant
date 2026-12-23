@@ -22,6 +22,7 @@ from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
 from decision_router.desktop_tool import build_desktop_payload
+from decision_router.planner_tool import MANAGE_PLANNER, fix_bangla, is_planner_request, repeat_label, repeat_rule, run_planner, without_ids
 from decision_router.visuals import SHOW_VISUAL, build_visual, is_visual_request, publish_visual
 from decision_router.memory_coordinator import memory_coordinator
 
@@ -103,8 +104,9 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
             latency_ms=0.01,
         )
 
-    # Requests for a drawing go to the model, whatever the drawing is about ("a chart of my folders" is not a file search)
-    if is_visual_request(prompt_clean):
+    # Requests for a drawing go to the model, whatever the drawing is about ("a chart of my folders" is not a file search).
+    # So does everything about reminders and tasks beyond setting one simple reminder.
+    if is_visual_request(prompt_clean) or is_planner_request(prompt_clean):
         return RouteDecision(
             intent=IntentType.GENERAL_QUERY,
             confidence=0.9,
@@ -399,7 +401,7 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
     prio = base_decision.priority or "normal"
 
     if name == "create_reminder":
-        title = str(args.get("title") or "Reminder").strip()
+        title = fix_bangla(str(args.get("title") or "Reminder").strip())
         raw_iso = str(args.get("trigger_at_iso") or "").strip()
         trigger_iso: Optional[str] = None
         if raw_iso:
@@ -419,7 +421,20 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
             agent_role=AgentRole.SCHEDULER_AGENT.value,
             priority=prio,
             structured_action="create_reminder",
-            structured_payload={"title": title, "trigger_at": trigger_iso, "parsed_time_explicit": True},
+            structured_payload={
+                "title": title, "trigger_at": trigger_iso, "parsed_time_explicit": True, "repeat": repeat_rule(args),
+            },
+        )
+
+    if name == MANAGE_PLANNER:
+        return RouteDecision(
+            intent=IntentType.REMINDER,
+            confidence=0.96,
+            target_service="mcp-hub",
+            agent_role=AgentRole.SCHEDULER_AGENT.value,
+            priority=prio,
+            structured_action=MANAGE_PLANNER,
+            structured_payload=dict(args),
         )
 
     if name == SHOW_VISUAL:
@@ -719,6 +734,10 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                 message=f"Classified successfully, but task-service is unreachable: {e}",
             )
 
+    if decision.structured_action == MANAGE_PLANNER:
+        outcome = run_planner(decision.structured_payload or {})
+        return DispatchResponse(decision=decision, task=None, message=without_ids(outcome["message"]))
+
     # If it is a reminder, dispatch to automation-service
     if decision.intent == IntentType.REMINDER:
         reminder_payload = decision.structured_payload or {}
@@ -726,6 +745,7 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
             "title": reminder_payload.get("title", req.prompt),
             "description": req.prompt,
             "trigger_at": reminder_payload.get("trigger_at"),
+            "repeat": reminder_payload.get("repeat"),
             "target_device": "any",
         }
 
@@ -741,7 +761,8 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                     local_label = dt_local.strftime("%I:%M %p, %b %d (%Z)").lstrip("0")
                 except Exception:
                     pass
-                msg = f"Scheduled reminder: '{data['title']}' (triggers at {local_label})"
+                repeats = f", repeats {repeat_label(data['repeat'])}" if data.get("repeat") else ""
+                msg = f"Scheduled reminder: '{data['title']}' (triggers at {local_label}{repeats})"
                 agent_orchestrator.mark_worker_finished(AgentRole.SCHEDULER_AGENT.value, summary=msg)
                 return DispatchResponse(
                     decision=decision,

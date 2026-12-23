@@ -129,6 +129,7 @@ class _TodayCard extends StatelessWidget {
       case TodayItemKind.runningTask:
         return HudColors.green;
       case TodayItemKind.reminder:
+      case TodayItemKind.todo:
         return HudColors.teal;
       case TodayItemKind.memory:
         return HudColors.steel;

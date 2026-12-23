@@ -112,3 +112,19 @@ def test_assistant_window_is_looked_at_last(monkeypatch):
 
 def test_whole_keyboard_is_available():
     assert _VK_MAP["b"] == 0x42 and _VK_MAP["t"] == 0x54 and _VK_MAP["7"] == 0x37 and _VK_MAP["f12"] == 0x7B
+
+
+def test_searching_above_the_allowed_folders_covers_only_those(tmp_path):
+    from windows_agent.safety import SecurityValidationError
+    from windows_agent.tools.file_tools import FileTools
+
+    allowed, private = tmp_path / "home" / "Documents", tmp_path / "home" / "Secret"
+    for folder in (allowed, private):
+        folder.mkdir(parents=True)
+        (folder / "report_note.txt").write_text("x", encoding="utf-8")
+    tools = FileTools(allowed_roots=[allowed.resolve()])
+
+    found = tools.search_files(tmp_path / "home", "*report_note*")
+    assert [f.path for f in found] == [str((allowed / "report_note.txt").resolve())]
+    with pytest.raises(SecurityValidationError):
+        tools.search_files(private, "*report_note*")

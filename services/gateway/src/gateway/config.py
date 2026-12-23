@@ -14,6 +14,10 @@ class GatewaySettings(BaseModel):
     WEB_RESEARCH_SERVICE_URL: str = os.getenv("WEB_RESEARCH_SERVICE_URL", "http://127.0.0.1:8004")
     MCP_HUB_URL: str = os.getenv("MCP_HUB_URL", "http://127.0.0.1:8005")
 
+    # One full refresh of the app is about ten requests, and several events can ask for one at the same time.
+    RATE_LIMIT_PER_MINUTE: int = int(os.getenv("GATEWAY_RATE_LIMIT_PER_MINUTE", "600"))
+    RATE_LIMIT_BURST: int = int(os.getenv("GATEWAY_RATE_LIMIT_BURST", "120"))
+
     # Security & Tokens
     AUTH_SECRET: str = os.getenv("GATEWAY_AUTH_SECRET", "dev-gateway-auth-secret-key-32b")
     TOKEN_TTL_HOURS: int = 24

@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 METHOD_TOOLS_LIST = "tools/list"
 METHOD_TOOLS_CALL = "tools/call"
 METHOD_INITIALIZE = "initialize"
+METHOD_PING = "ping"
+NOTIFICATION_PREFIX = "notifications/"
 
 # Standard JSON-RPC 2.0 error codes
 ERR_PARSE = -32700
@@ -39,6 +41,7 @@ class ToolDefinition(BaseModel):
             "namespace": self.namespace,
             "description": self.description,
             "inputSchema": self.input_schema,
+            "annotations": {"readOnlyHint": self.read_only},
             "metadata": {
                 "requires_confirm_token": self.requires_confirm_token,
                 "taint_output": self.taint_output,

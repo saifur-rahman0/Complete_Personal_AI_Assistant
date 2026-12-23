@@ -38,7 +38,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(CorrelationIdMiddleware)
-    app.add_middleware(RateLimitMiddleware, requests_per_minute=120, burst_limit=30)
+    app.add_middleware(RateLimitMiddleware, requests_per_minute=settings.RATE_LIMIT_PER_MINUTE, burst_limit=settings.RATE_LIMIT_BURST)
 
     app.include_router(api_router)
     return app

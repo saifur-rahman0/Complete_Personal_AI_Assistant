@@ -48,10 +48,11 @@ class AppSidebar extends StatelessWidget {
     final items = [
       const SidebarNavItem(index: 0, icon: Icons.home_rounded, label: 'Home'),
       const SidebarNavItem(index: 1, icon: Icons.chat_bubble_outline_rounded, label: 'Chat & Voice'),
+      const SidebarNavItem(index: 9, icon: Icons.checklist_rounded, label: 'Tasks & Reminders'),
       SidebarNavItem(
         index: 2,
         icon: Icons.folder_copy_outlined,
-        label: 'Workspaces & Tasks',
+        label: 'Agents',
         badgeCount: pendingApprovalsCount > 0 ? pendingApprovalsCount : activeTasksCount,
       ),
       const SidebarNavItem(index: 3, icon: Icons.psychology_outlined, label: 'Memory & Knowledge'),

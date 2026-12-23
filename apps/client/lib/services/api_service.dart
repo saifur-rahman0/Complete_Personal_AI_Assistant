@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
-import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/route_result.dart';
 import 'package:personal_ai_assistant_apps/models/sync_event.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
@@ -102,6 +101,10 @@ class ApiService {
     }
     throw HttpException('HTTP ${response.statusCode}: $responseBody', uri: uri);
   }
+
+  /// Tasks and reminders; see `PlannerController`.
+  Future<dynamic> plannerRequest(String method, String path, {Map<String, dynamic>? body}) =>
+      _httpRequest(method, '$gatewayBaseUrl/api/v1/$path', body: body);
 
   /// Sends user prompt to Decision Router to classify and auto-dispatch
   Future<RouteResult> dispatchPrompt(
@@ -205,61 +208,6 @@ class ApiService {
     }
   }
 
-  /// Fetches all active reminders
-  Future<List<ReminderItem>> getReminders() async {
-    try {
-      final data = await _httpGet('$gatewayBaseUrl/api/v1/reminders');
-      final items = (data['items'] as List<dynamic>?) ?? [];
-      return items.map((i) => ReminderItem.fromJson(i as Map<String, dynamic>)).toList();
-    } catch (_) {
-      try {
-        final data = await _httpGet('$automationServiceBaseUrl/api/v1/reminders');
-        final items = (data['items'] as List<dynamic>?) ?? [];
-        return items.map((i) => ReminderItem.fromJson(i as Map<String, dynamic>)).toList();
-      } catch (_) {
-        return [];
-      }
-    }
-  }
-
-  /// Fetches currently due reminders
-  Future<List<ReminderItem>> getDueReminders() async {
-    try {
-      final data = await _httpGet('$gatewayBaseUrl/api/v1/reminders/due');
-      final list = (data as List<dynamic>?) ?? [];
-      return list.map((i) => ReminderItem.fromJson(i as Map<String, dynamic>)).toList();
-    } catch (_) {
-      try {
-        final data = await _httpGet('$automationServiceBaseUrl/api/v1/reminders/due');
-        final list = (data as List<dynamic>?) ?? [];
-        return list.map((i) => ReminderItem.fromJson(i as Map<String, dynamic>)).toList();
-      } catch (_) {
-        return [];
-      }
-    }
-  }
-
-  /// Dismisses a due reminder
-  Future<bool> dismissReminder(String reminderId) async {
-    try {
-      await _httpPost(
-        '$gatewayBaseUrl/api/v1/reminders/$reminderId/dismiss',
-        {},
-      );
-      return true;
-    } catch (_) {
-      try {
-        await _httpPost(
-          '$automationServiceBaseUrl/api/v1/reminders/$reminderId/dismiss',
-          {},
-        );
-        return true;
-      } catch (_) {
-        return false;
-      }
-    }
-  }
-
   int _consecutiveFailures = 0;
   bool _isAutoPairing = false;
 
@@ -324,32 +272,6 @@ class ApiService {
     latencyHistory.add(ms.toDouble());
     if (latencyHistory.length > 18) {
       latencyHistory.removeAt(0);
-    }
-  }
-
-  /// Creates a scheduled reminder directly via Gateway -> Automation Service
-  Future<ReminderItem?> createReminder({
-    required String title,
-    String? description,
-    required DateTime triggerAt,
-    String targetDevice = 'any',
-  }) async {
-    final body = {
-      'title': title,
-      'description': description,
-      'trigger_at': triggerAt.toUtc().toIso8601String(),
-      'target_device': targetDevice,
-    };
-    try {
-      final data = await _httpPost('$gatewayBaseUrl/api/v1/reminders', body);
-      return ReminderItem.fromJson(data);
-    } catch (_) {
-      try {
-        final data = await _httpPost('$automationServiceBaseUrl/api/v1/reminders', body);
-        return ReminderItem.fromJson(data);
-      } catch (_) {
-        return null;
-      }
     }
   }
 

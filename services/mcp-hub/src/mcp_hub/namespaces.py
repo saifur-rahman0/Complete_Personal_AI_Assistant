@@ -18,6 +18,7 @@ from mcp_core.server import MCPNamespaceServer
 from mcp_hub.config import settings
 from mcp_hub.document_lookup import find_info_in_files
 from mcp_hub.events import mcp_event_hub
+from mcp_hub.planner_tools import register_planner_tools
 from mcp_hub.web_tools import page_result, search_result
 
 
@@ -186,17 +187,6 @@ class _AllowlistedCmdArgs(BaseModel):
     command_type: str
     args: List[str] = Field(default_factory=list)
     approval_id: Optional[str] = None
-
-
-class _CreateReminderArgs(BaseModel):
-    title: str = Field(..., min_length=1)
-    trigger_at: str = Field(..., description="ISO-8601 timestamp")
-    description: Optional[str] = None
-    target_device: str = "windows"
-
-
-class _ReminderIdArgs(BaseModel):
-    reminder_id: str
 
 
 class _CreateTaskArgs(BaseModel):
@@ -557,45 +547,14 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     # 3. /mcp/tasks
     tasks = MCPNamespaceServer(
         "tasks",
-        description="Persistent reminders, task creation, live task status inspection, and approvals.",
+        description="The user's reminders and to-do list, plus tasks for agents, their status and approvals.",
         confirm_verifier=_verify_confirm,
         on_event=on_ev,
     )
-    tasks.register_tool(
-        "create_reminder",
-        "Schedule a persistent reminder in automation-service.",
-        lambda a, correlation_id=None: _http_post(
-            settings.AUTOMATION_SERVICE_URL,
-            "/api/v1/reminders",
-            a.model_dump(exclude_none=True),
-            correlation_id=correlation_id,
-        ),
-        args_model=_CreateReminderArgs,
-    )
-    tasks.register_tool(
-        "list_reminders",
-        "List scheduled and due reminders.",
-        lambda _a, correlation_id=None: _http_get(
-            settings.AUTOMATION_SERVICE_URL,
-            "/api/v1/reminders",
-            correlation_id=correlation_id,
-        ),
-        read_only=True,
-    )
-    tasks.register_tool(
-        "dismiss_reminder",
-        "Dismiss a due or pending reminder.",
-        lambda a, correlation_id=None: _http_post(
-            settings.AUTOMATION_SERVICE_URL,
-            f"/api/v1/reminders/{a.reminder_id}/dismiss",
-            {},
-            correlation_id=correlation_id,
-        ),
-        args_model=_ReminderIdArgs,
-    )
+    register_planner_tools(tasks)
     tasks.register_tool(
         "create_task",
-        "Enqueue a structured task in task-service.",
+        "Give an agent a structured job. For the user's own to-do list use create_todo.",
         lambda a, correlation_id=None: _http_post(
             settings.TASK_SERVICE_URL,
             "/api/v1/tasks",

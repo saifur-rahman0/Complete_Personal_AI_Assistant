@@ -9,7 +9,7 @@ import logging
 import re
 import sys
 import time
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from contracts.desktop.models import UIElementBox
 from windows_agent.actions.gui_grounding import WindowBox, list_visible_windows
@@ -25,6 +25,8 @@ _CLICKABLE_TYPES = {
 }
 _MIN_SCORE = 0.6
 _FIND_BUDGET_S = 2.5
+_STATE_BUDGET_S = 0.6
+_DIALOG_CLASS = "#32770"
 _MAX_DEPTH = 28
 
 
@@ -225,6 +227,34 @@ def focused_control() -> FocusInfo:
         )
 
     return _with_automation(work, FocusInfo())
+
+
+def screen_state() -> Dict[str, Any]:
+    """What is in front after an action, so that nobody has to guess whether it worked. Empty when unknown."""
+
+    def work(auto: Any) -> Dict[str, Any]:
+        front = auto.ControlFromHandle(auto.GetForegroundWindow())
+        if not front:
+            return {}
+        state: Dict[str, Any] = {"front_window": (front.Name or "")[:120]}
+        if front.ClassName == _DIALOG_CLASS:
+            # Message boxes and Save As windows: the text says what they are waiting for.
+            boxes = _walk(auto, front, None, time.monotonic() + _STATE_BUDGET_S)
+            state["open_dialog"] = {
+                "title": state["front_window"],
+                "text": [b.label for b in boxes if b.control_type == "text"][:4],
+                "buttons": [b.label for b in boxes if b.control_type == "button"][-6:],
+            }
+        focused = auto.GetFocusedControl()
+        if focused:
+            state["cursor_in"] = f"{focused.Name or 'unnamed'} ({(focused.ControlTypeName or '').replace('Control', '').lower()})"[:140]
+            if not getattr(focused, "IsPassword", False):
+                pattern = focused.GetPattern(auto.PatternId.ValuePattern)
+                if pattern and pattern.Value:
+                    state["field_contains"] = pattern.Value[:200]
+        return state
+
+    return _with_automation(work, {})
 
 
 def foreground_window() -> int:

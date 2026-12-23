@@ -6,12 +6,15 @@ import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
-import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/models/today_item.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:personal_ai_assistant_apps/services/planner_controller.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
+import 'package:personal_ai_assistant_apps/views/planner_view.dart';
+import 'package:personal_ai_assistant_apps/widgets/planner/planner_editor.dart';
+import 'package:personal_ai_assistant_apps/widgets/planner/reminder_alerts.dart';
 import 'package:personal_ai_assistant_apps/views/file_index_explorer_view.dart';
 import 'package:personal_ai_assistant_apps/views/skills_plugins_view.dart';
 import 'package:personal_ai_assistant_apps/views/workspace_views.dart';
@@ -42,7 +45,7 @@ class HomeView extends StatefulWidget {
 class _HomeViewState extends State<HomeView> {
   List<TaskItem> _tasks = [];
   List<ApprovalItem> _pendingApprovals = [];
-  List<ReminderItem> _reminders = [];
+  late final PlannerController _planner = PlannerController(apiService.plannerRequest)..addListener(_onPlannerChanged);
   List<MemoryEntryItem> _memories = [];
   List<Map<String, dynamic>> _pairedDevices = [];
   List<Map<String, dynamic>> _auditLogs = [];
@@ -93,6 +96,8 @@ class _HomeViewState extends State<HomeView> {
   String? _guideTargetLabel;
   int? _guideTargetX;
   int? _guideTargetY;
+
+  static const _plannerTab = 9;
 
   int _selectedTab = 0;
 
@@ -239,6 +244,10 @@ class _HomeViewState extends State<HomeView> {
     });
   }
 
+  void _onPlannerChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _connectEventStream() async {
     if (_disposed || _eventsWs != null) return;
     try {
@@ -282,6 +291,11 @@ class _HomeViewState extends State<HomeView> {
       setState(() {
         _character = CharacterProfileItem.fromJson(payload['character'] as Map<String, dynamic>);
       });
+      return;
+    }
+
+    if (type == 'planner.updated' || type == 'reminder.due') {
+      unawaited(_planner.refresh());
       return;
     }
 
@@ -338,6 +352,9 @@ class _HomeViewState extends State<HomeView> {
             !voiceController.isSpeaking;
         if (canSpeak) {
           unawaited(voiceController.speakText(msg));
+        } else if (payload['reason'] == 'reminder_due' && !_isQuietMode && !voiceController.settings.isMuted) {
+          // During a voice conversation the live voice says it; a second voice would talk over it.
+          voiceController.announceInLiveSession(msg);
         }
       }
       unawaited(_refreshData(silent: true, forceMemories: true));
@@ -385,6 +402,7 @@ class _HomeViewState extends State<HomeView> {
     voiceController.onLiveAssistantText = null;
     voiceController.onStreamCompleted = null;
     _clockTimer?.cancel();
+    _planner.dispose();
     _pendingTaskPollTimer?.cancel();
     _chatScrollController.dispose();
     _historySearchController.dispose();
@@ -524,7 +542,7 @@ class _HomeViewState extends State<HomeView> {
                 apiService.getTasks(),
                 apiService.getPendingApprovals(),
                 apiService.getChatHistory(query: _chatSearchQuery.isEmpty ? null : _chatSearchQuery),
-                apiService.getReminders(),
+                _planner.refresh(),
                 apiService.getMemories(),
                 apiService.getPairedDevices(),
                 apiService.getClusterHealth(),
@@ -542,7 +560,6 @@ class _HomeViewState extends State<HomeView> {
         final tasks = results[0] as List<TaskItem>;
         final approvals = results[1] as List<ApprovalItem>;
         final sharedChats = results[2] as List<Map<String, String>>;
-        final reminders = fetchFull ? results[3] as List<ReminderItem> : _reminders;
         final memories = fetchFull ? results[4] as List<MemoryEntryItem> : _memories;
         final devices = fetchFull ? results[5] as List<Map<String, dynamic>> : _pairedDevices;
         final cluster = fetchFull ? results[6] as Map<String, dynamic>? : _clusterHealth;
@@ -554,7 +571,6 @@ class _HomeViewState extends State<HomeView> {
           _isBackendOnline = true;
           _tasks = tasks;
           _pendingApprovals = approvals;
-          _reminders = reminders;
           _memories = memories;
           _pairedDevices = devices;
           _clusterHealth = cluster;
@@ -767,74 +783,11 @@ class _HomeViewState extends State<HomeView> {
   }
 
   Future<void> _handleDismissReminder(String reminderId) async {
-    await apiService.dismissReminder(reminderId);
-    await _refreshData();
+    final reminder = _planner.reminders.where((r) => r.id == reminderId).firstOrNull;
+    if (reminder != null) await _planner.finishReminder(reminder);
   }
 
-  void _openNewReminderDialog() {
-    final titleController = TextEditingController();
-    int delayMinutes = 15;
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => AlertDialog(
-          backgroundColor: HudColors.panel,
-          title: const Text('Schedule Reminder', style: TextStyle(color: Colors.white)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: titleController,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  labelText: 'Reminder title',
-                  hintText: 'e.g. Backup project files',
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  const Text('Trigger in:', style: TextStyle(color: Colors.white70)),
-                  const Spacer(),
-                  DropdownButton<int>(
-                    value: delayMinutes,
-                    dropdownColor: HudColors.raised,
-                    style: const TextStyle(color: Colors.white),
-                    items: const [
-                      DropdownMenuItem(value: 1, child: Text('1 min')),
-                      DropdownMenuItem(value: 5, child: Text('5 mins')),
-                      DropdownMenuItem(value: 15, child: Text('15 mins')),
-                      DropdownMenuItem(value: 30, child: Text('30 mins')),
-                      DropdownMenuItem(value: 60, child: Text('1 hour')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setModalState(() => delayMinutes = v);
-                    },
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () async {
-                final title = titleController.text.trim();
-                if (title.isEmpty) return;
-                Navigator.pop(ctx);
-                await apiService.createReminder(
-                  title: title,
-                  triggerAt: DateTime.now().toUtc().add(Duration(minutes: delayMinutes)),
-                );
-                await _refreshData(silent: true);
-              },
-              child: const Text('Schedule'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  void _openNewReminderDialog() => unawaited(showReminderEditor(context, _planner));
 
   void _openResearchDialog() {
     final queryController = TextEditingController();
@@ -888,7 +841,7 @@ class _HomeViewState extends State<HomeView> {
       case 1:
         return 'Chat & Interactive Actions';
       case 2:
-        return 'Workspaces, Tasks & Reminders';
+        return 'Agents & Their Work';
       case 3:
         return 'Memory & Knowledge';
       case 4:
@@ -901,6 +854,8 @@ class _HomeViewState extends State<HomeView> {
         return 'Cold File Index Explorer';
       case 8:
         return 'Skills, Plugins & Undo Stack';
+      case _plannerTab:
+        return 'Tasks & Reminders';
       default:
         return 'Jarvis AI';
     }
@@ -908,6 +863,19 @@ class _HomeViewState extends State<HomeView> {
 
   @override
   Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fill(child: _buildWindow()),
+        Positioned(
+          top: 58,
+          right: 16,
+          child: ReminderAlerts(planner: _planner, silent: _isQuietMode),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWindow() {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isWideDesktop = constraints.maxWidth >= 1080;
@@ -1012,8 +980,8 @@ class _HomeViewState extends State<HomeView> {
               ? null
               : NavigationBar(
                   backgroundColor: HudColors.bar,
-                  selectedIndex: _selectedTab < 4 ? _selectedTab : 0,
-                  onDestinationSelected: _selectTab,
+                  selectedIndex: _selectedTab == _plannerTab ? 4 : (_selectedTab < 4 ? _selectedTab : 0),
+                  onDestinationSelected: (i) => _selectTab(i == 4 ? _plannerTab : i),
                   destinations: [
                     const NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
                     const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
@@ -1023,9 +991,10 @@ class _HomeViewState extends State<HomeView> {
                         label: Text('${_pendingApprovals.length}'),
                         child: const Icon(Icons.folder_copy_outlined),
                       ),
-                      label: 'Tasks',
+                      label: 'Agents',
                     ),
                     const NavigationDestination(icon: Icon(Icons.psychology_outlined), label: 'Memory'),
+                    const NavigationDestination(icon: Icon(Icons.checklist_rounded), label: 'Tasks'),
                   ],
                 ),
         );
@@ -1061,7 +1030,8 @@ class _HomeViewState extends State<HomeView> {
       destinations: [
         const HudDestination(0, 'HOME'),
         const HudDestination(1, 'CHAT'),
-        HudDestination(2, 'TASKS', badge: openWork),
+        HudDestination(_plannerTab, 'TASKS', badge: _planner.openReminders.where((r) => r.isDue).length),
+        HudDestination(2, 'AGENTS', badge: openWork),
         const HudDestination(7, 'FILES'),
         const HudDestination(4, 'SYSTEM'),
         const HudDestination(5, 'TOOLS'),
@@ -1283,15 +1253,12 @@ class _HomeViewState extends State<HomeView> {
         return WorkspacesTasksView(
           tasks: _tasks,
           pendingApprovals: _pendingApprovals,
-          reminders: _reminders,
           agentWorkers: _agentWorkers,
           agentTraces: _agentTraces,
           agentMessages: _agentMessages,
           deviceActivity: _deviceActivity,
           isResolvingApproval: _isResolvingApproval,
           onResolveApproval: _handleResolveApproval,
-          onDismissReminder: _handleDismissReminder,
-          onOpenNewReminder: _openNewReminderDialog,
           onDispatchCommand: (cmd) => _handleCommand(cmd),
           onRefresh: () => _refreshData(forceMemories: true),
           onPromoteTask: (t) async {
@@ -1353,6 +1320,8 @@ class _HomeViewState extends State<HomeView> {
         return SkillsPluginsView(
           onRefreshAll: () => _refreshData(forceMemories: true),
         );
+      case _plannerTab:
+        return PlannerView(planner: _planner);
       default:
         return const SizedBox.shrink();
     }
@@ -1442,7 +1411,8 @@ class _HomeViewState extends State<HomeView> {
               items: pickTodayItems(
                 now: _now,
                 approvals: _pendingApprovals,
-                reminders: _reminders,
+                reminders: _planner.reminders,
+                todos: _planner.openTodos,
                 tasks: _tasks,
                 memories: _memories,
               ),
@@ -1454,7 +1424,11 @@ class _HomeViewState extends State<HomeView> {
               latencyMs: apiService.lastLatencyMs,
               onRefresh: () => _refreshData(forceMemories: true),
               onAddReminder: _openNewReminderDialog,
-              onOpenItem: (kind) => _selectTab(kind == TodayItemKind.memory ? 3 : 2),
+              onOpenItem: (kind) => _selectTab(switch (kind) {
+                TodayItemKind.memory => 3,
+                TodayItemKind.reminder || TodayItemKind.todo => _plannerTab,
+                _ => 2,
+              }),
             ),
           ),
           const SizedBox(width: 10),
@@ -1495,7 +1469,7 @@ class _HomeViewState extends State<HomeView> {
     return ConversationPanel(
       messages: _buildMessageList(padding: const EdgeInsets.fromLTRB(12, 10, 12, 10)),
       input: _buildCommandInput(switchToChat: false, compact: true),
-      reminders: _reminders,
+      reminders: _planner.reminders,
       onExpand: () => _selectTab(1),
       onClearHistory: _confirmClearChatHistory,
       onOpenVoiceSettings: _openVoiceSettings,

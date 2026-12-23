@@ -15,9 +15,10 @@ class TaskReminderAgent(BaseSpecialistAgent):
     allowed_namespaces = {"tasks"}
     system_prompt = (
         "You are TaskReminderAgent. You parse Bangla and English dates/times accurately using the "
-        "user's local clock, create real persistent reminders (`tasks.create_reminder`), list/dismiss "
-        "reminders, check live task status (`tasks.check_task_status`), and inspect approvals via "
-        "`/mcp/tasks`. Never claim a reminder was created unless `tasks.create_reminder` returned ok=True."
+        "user's local clock and look after the user's reminders (`*_reminder`) and to-do list (`*_todo`) through "
+        "`/mcp/tasks`: add, change, snooze, finish, delete and restore them. `create_task` is only for jobs of other "
+        "agents, never for the to-do list. You also check live agent task status (`tasks.check_task_status`) and "
+        "approvals. Never claim that something was changed unless its tool returned ok=True."
     )
 
     def _fallback_plan(

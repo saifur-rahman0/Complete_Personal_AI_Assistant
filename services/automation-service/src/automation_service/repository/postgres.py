@@ -45,6 +45,11 @@ class PostgresReminderRepository:
                 )
                 """
             )
+            # Added later, so tables made by an older version get them too.
+            conn.execute(
+                "ALTER TABLE reminders ADD COLUMN IF NOT EXISTS repeat JSONB, "
+                "ADD COLUMN IF NOT EXISTS repeat_anchor TIMESTAMPTZ"
+            )
 
     @staticmethod
     def _row_to_reminder(row) -> ReminderResponse:
@@ -59,14 +64,16 @@ class PostgresReminderRepository:
             metadata=row[7] or {},
             created_at=row[8],
             updated_at=row[9],
+            repeat=row[10],
+            repeat_anchor=row[11],
         )
 
     def save(self, reminder: ReminderResponse) -> ReminderResponse:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO reminders (id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                INSERT INTO reminders (id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at, repeat, repeat_anchor)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s::jsonb, %s)
                 ON CONFLICT (id) DO UPDATE SET
                     title = EXCLUDED.title,
                     description = EXCLUDED.description,
@@ -75,7 +82,9 @@ class PostgresReminderRepository:
                     target_device = EXCLUDED.target_device,
                     status = EXCLUDED.status,
                     metadata = EXCLUDED.metadata,
-                    updated_at = EXCLUDED.updated_at
+                    updated_at = EXCLUDED.updated_at,
+                    repeat = EXCLUDED.repeat,
+                    repeat_anchor = EXCLUDED.repeat_anchor
                 """,
                 (
                     reminder.id,
@@ -88,6 +97,8 @@ class PostgresReminderRepository:
                     json.dumps(reminder.metadata or {}),
                     reminder.created_at,
                     reminder.updated_at,
+                    reminder.repeat.model_dump_json() if reminder.repeat else None,
+                    reminder.repeat_anchor,
                 ),
             )
         return reminder
@@ -95,7 +106,7 @@ class PostgresReminderRepository:
     def get(self, reminder_id: str) -> Optional[ReminderResponse]:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at FROM reminders WHERE id = %s",
+                "SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at, repeat, repeat_anchor FROM reminders WHERE id = %s",
                 (reminder_id,),
             ).fetchone()
         return self._row_to_reminder(row) if row else None
@@ -104,12 +115,12 @@ class PostgresReminderRepository:
         with self._connect() as conn:
             if status:
                 rows = conn.execute(
-                    "SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at FROM reminders WHERE status = %s ORDER BY trigger_at ASC",
+                    "SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at, repeat, repeat_anchor FROM reminders WHERE status = %s ORDER BY trigger_at ASC",
                     (status.value,),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at FROM reminders ORDER BY trigger_at ASC"
+                    "SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at, repeat, repeat_anchor FROM reminders ORDER BY trigger_at ASC"
                 ).fetchall()
         return [self._row_to_reminder(r) for r in rows]
 
@@ -118,7 +129,7 @@ class PostgresReminderRepository:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at
+                SELECT id, title, description, trigger_at, cron_expression, target_device, status, metadata, created_at, updated_at, repeat, repeat_anchor
                 FROM reminders
                 WHERE status IN ('pending', 'due') AND trigger_at <= %s
                 ORDER BY trigger_at ASC

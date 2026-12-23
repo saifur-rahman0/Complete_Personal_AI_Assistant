@@ -63,6 +63,17 @@ class FileTools:
             return self._allowed_roots
         return settings.get_allowed_roots()
 
+    def _allowed_roots_below(self, directory_path: str | Path) -> List[Path]:
+        """
+        A folder such as 'C:\\' or the user's home is not allowed as a whole, but the allowed folders
+        in it are, so a search there covers exactly those.
+        """
+        wanted = Path(str(directory_path).strip()).expanduser()
+        if not wanted.is_absolute():
+            return []
+        wanted = wanted.resolve()
+        return [r for r in self.allowed_roots if r.is_dir() and r != wanted and r.is_relative_to(wanted)]
+
     def _resolve_fuzzy_directory(self, directory_path: str | Path) -> Path:
         """
         Validates a directory in read mode and, if missing (e.g. 'D:\\Movies\\One Punch Man'
@@ -160,8 +171,8 @@ class FileTools:
         # 1. Resolve search root directories (fallback to allowed roots if not specified)
         search_dirs: List[Path] = []
         if directory_path and str(directory_path).strip():
-            target_dir = self._resolve_fuzzy_directory(directory_path)
-            search_dirs = [target_dir]
+            inside = self._allowed_roots_below(directory_path)
+            search_dirs = inside or [self._resolve_fuzzy_directory(directory_path)]
         else:
             search_dirs = [r for r in self.allowed_roots if r.is_dir()]
 

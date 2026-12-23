@@ -15,6 +15,7 @@ from decision_router.engines import (
     engine_telemetry,
 )
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
+from decision_router.planner_tool import MANAGE_PLANNER_TOOL, REPEAT_PROPERTIES
 from decision_router.visuals import SHOW_VISUAL_TOOL
 
 logger = logging.getLogger("decision_router.llm")
@@ -71,6 +72,7 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                             "type": "STRING",
                             "description": "Local or offset-aware ISO-8601 timestamp (e.g. 2026-12-18T20:06:00+06:00).",
                         },
+                        **REPEAT_PROPERTIES,
                     },
                     "required": ["title", "trigger_at_iso"],
                 },
@@ -165,6 +167,7 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                 },
             },
             DESKTOP_ACTION_TOOL,
+            MANAGE_PLANNER_TOOL,
             {
                 "name": "web_research",
                 "description": "Search the web and summarize live online articles/facts.",

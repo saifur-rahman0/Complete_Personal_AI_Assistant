@@ -184,6 +184,19 @@ void main() {
     expect(find.text('Search memories...'), findsOneWidget);
   });
 
+  testWidgets('Tasks & Reminders has its own page', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const JarvisAssistantApp());
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('TASKS').first);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('New task'), findsOneWidget);
+    expect(find.text('New reminder'), findsOneWidget);
+    expect(find.textContaining('cannot be loaded'), findsOneWidget); // no services in tests
+  });
+
   testWidgets('DeviceSyncDialog smoke test', (WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(
@@ -219,6 +232,10 @@ void main() {
   });
 
   testWidgets('VoiceBarWidget and VoiceControlsSheet smoke test', (WidgetTester tester) async {
+    // The list only builds what fits, so all controls need a tall window.
+    tester.view.physicalSize = const Size(800, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     final controller = VoiceController();
     addTearDown(controller.dispose);
 
@@ -440,13 +457,10 @@ void main() {
         body: WorkspacesTasksView(
           tasks: tasks,
           pendingApprovals: const [],
-          reminders: const [],
           agentWorkers: workers,
           deviceActivity: const DeviceActivityItem(activeAppCategory: 'coding', continuousActiveMinutes: 35),
           isResolvingApproval: false,
           onResolveApproval: (_, _) {},
-          onDismissReminder: (_) {},
-          onOpenNewReminder: _noop,
           onDispatchCommand: (_) {},
           onPromoteTask: (_) {},
           onCancelTask: (_) {},
@@ -566,14 +580,11 @@ void main() {
         body: WorkspacesTasksView(
           tasks: const [],
           pendingApprovals: const [],
-          reminders: const [],
           agentWorkers: workers,
           agentTraces: traces,
           agentMessages: messages,
           isResolvingApproval: false,
           onResolveApproval: (_, _) {},
-          onDismissReminder: (_) {},
-          onOpenNewReminder: _noop,
           onDispatchCommand: (_) {},
         ),
       ),

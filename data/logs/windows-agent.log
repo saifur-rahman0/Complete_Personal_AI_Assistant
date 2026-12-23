@@ -157,3 +157,57 @@
 [2026-12-23 20:31:15] [windows-agent] 2026-12-23 20:31:15,634 [INFO] windows_agent: Allowed roots: ['C:\\Users\\Saifu\\Downloads', 'C:\\Users\\Saifu\\Documents', 'C:\\Users\\Saifu\\Desktop', 'C:\\Users\\Saifu\\Videos', 'C:\\Users\\Saifu\\Pictures', 'C:\\Users\\Saifu\\Music', 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\agents\\windows-agent', 'D:\\', 'E:\\', 'F:\\', 'H:\\', 'I:\\', 'J:\\']
 [2026-12-23 20:31:15] [windows-agent] 2026-12-23 20:31:15,662 [INFO] windows_agent.indexer: Background Cold File Indexer + independent 768d embedder started.
 [2026-12-23 20:31:16] [windows-agent] 2026-12-23 20:31:16,864 [INFO] windows_agent: Listening for tasks via WebSocket push (zero idle polling).
+[2026-12-23 20:32:00] [windows-agent] 2026-12-23 20:32:00,295 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 20:32:08] [windows-agent] 2026-12-23 20:32:08,075 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 20:32:09] [windows-agent] 2026-12-23 20:32:09,167 [INFO] windows_agent.indexer: Independent embedding drain committed 80 vector(s).
+[2026-12-23 20:32:35] [windows-agent] 2026-12-23 20:32:35,032 [WARNING] windows_agent.indexer: Gemini batchEmbedContents HTTP 429 on 'gemini-embedding-2' -> backing off 3600s ({
+[2026-12-23 20:32:35] [windows-agent]   "error": {
+[2026-12-23 20:32:35] [windows-agent]     "code": 429,
+[2026-12-23 20:32:35] [windows-agent]     "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error,)
+[2026-12-23 20:34:18] [windows-agent] 2026-12-23 20:34:18,670 [INFO] windows_agent: Claiming task c20b9d6f-069f-4a8c-80b1-72040e194bcd [priority=normal]: Desktop Action: App Launch
+[2026-12-23 20:34:18] [windows-agent] 2026-12-23 20:34:18,791 [INFO] windows_agent.executor: Starting execution of task c20b9d6f-069f-4a8c-80b1-72040e194bcd: 'Desktop Action: App Launch'
+[2026-12-23 20:34:18] [windows-agent] 2026-12-23 20:34:18,937 [INFO] windows_agent.tools.app: Launching application: ['C:\\WINDOWS\\system32\\notepad.exe']
+[2026-12-23 20:39:30] [windows-agent] 2026-12-23 20:39:30,133 [INFO] windows_agent: Claiming task 48c3457c-0272-41b6-92ff-9b9a439e19e0 [priority=high]: File Agent: Search Files
+[2026-12-23 20:39:30] [windows-agent] 2026-12-23 20:39:30,133 [INFO] windows_agent.executor: Starting execution of task 48c3457c-0272-41b6-92ff-9b9a439e19e0: 'File Agent: Search Files'
+[2026-12-23 20:39:30] [windows-agent] 2026-12-23 20:39:30,324 [ERROR] windows_agent.executor: Task 48c3457c-0272-41b6-92ff-9b9a439e19e0 failed: Access to root drive 'C:\' is strictly forbidden.
+[2026-12-23 20:39:30] [windows-agent] Traceback (most recent call last):
+[2026-12-23 20:39:30] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\executor.py", line 144, in execute
+[2026-12-23 20:39:30] [windows-agent]     self._handle_search(task, payload)
+[2026-12-23 20:39:30] [windows-agent]     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+[2026-12-23 20:39:30] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\executor.py", line 261, in _handle_search
+[2026-12-23 20:39:31] [windows-agent]     matches = self.tools.search_files(folder, pattern=pattern, recursive=recursive)
+[2026-12-23 20:39:31] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\tools\file_tools.py", line 163, in search_files
+[2026-12-23 20:39:31] [windows-agent]     target_dir = self._resolve_fuzzy_directory(directory_path)
+[2026-12-23 20:39:31] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\tools\file_tools.py", line 72, in _resolve_fuzzy_directory
+[2026-12-23 20:39:31] [windows-agent]     target_dir = validate_path(directory_path, self.allowed_roots, access_mode="read")
+[2026-12-23 20:39:31] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\safety.py", line 47, in validate_path
+[2026-12-23 20:39:31] [windows-agent]     raise SecurityValidationError(f"Access to root drive '{target}' is strictly forbidden.")
+[2026-12-23 20:39:31] [windows-agent] windows_agent.safety.SecurityValidationError: Access to root drive 'C:\' is strictly forbidden.
+[2026-12-23 20:39:34] [windows-agent] 2026-12-23 20:39:34,249 [INFO] windows_agent: Claiming task fb346754-7f9f-4138-9cfc-1bca0ca85cf1 [priority=high]: File Agent: Search Files
+[2026-12-23 20:39:34] [windows-agent] 2026-12-23 20:39:34,251 [INFO] windows_agent.executor: Starting execution of task fb346754-7f9f-4138-9cfc-1bca0ca85cf1: 'File Agent: Search Files'
+[2026-12-23 20:39:34] [windows-agent] 2026-12-23 20:39:34,930 [ERROR] windows_agent.executor: Task fb346754-7f9f-4138-9cfc-1bca0ca85cf1 failed: Path 'C:\Users\Saifu' is outside allowed directories: [C:\Users\Saifu\Downloads, C:\Users\Saifu\Documents, C:\Users\Saifu\Desktop, C:\Users\Saifu\Videos, C:\Users\Saifu\Pictures, C:\Users\Saifu\Music, E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent, D:\, E:\, F:\, H:\, I:\, J:\]
+[2026-12-23 20:39:34] [windows-agent] Traceback (most recent call last):
+[2026-12-23 20:39:34] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\executor.py", line 144, in execute
+[2026-12-23 20:39:35] [windows-agent]     self._handle_search(task, payload)
+[2026-12-23 20:39:35] [windows-agent]     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+[2026-12-23 20:39:35] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\executor.py", line 261, in _handle_search
+[2026-12-23 20:39:35] [windows-agent]     matches = self.tools.search_files(folder, pattern=pattern, recursive=recursive)
+[2026-12-23 20:39:35] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\tools\file_tools.py", line 163, in search_files
+[2026-12-23 20:39:35] [windows-agent]     target_dir = self._resolve_fuzzy_directory(directory_path)
+[2026-12-23 20:39:35] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\tools\file_tools.py", line 72, in _resolve_fuzzy_directory
+[2026-12-23 20:39:35] [windows-agent]     target_dir = validate_path(directory_path, self.allowed_roots, access_mode="read")
+[2026-12-23 20:39:35] [windows-agent]   File "E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent\src\windows_agent\safety.py", line 73, in validate_path
+[2026-12-23 20:39:35] [windows-agent]     raise SecurityValidationError(
+[2026-12-23 20:39:35] [windows-agent]         f"Path '{target}' is outside allowed directories: [{allowed_str}]"
+[2026-12-23 20:39:36] [windows-agent]     )
+[2026-12-23 20:39:36] [windows-agent] windows_agent.safety.SecurityValidationError: Path 'C:\Users\Saifu' is outside allowed directories: [C:\Users\Saifu\Downloads, C:\Users\Saifu\Documents, C:\Users\Saifu\Desktop, C:\Users\Saifu\Videos, C:\Users\Saifu\Pictures, C:\Users\Saifu\Music, E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent, D:\, E:\, F:\, H:\, I:\, J:\]
+[2026-12-23 20:39:38] [windows-agent] 2026-12-23 20:39:38,921 [INFO] windows_agent: Claiming task 7cbd79b6-3e68-43ae-9417-3eda5a26a4e5 [priority=high]: File Agent: Search Files
+[2026-12-23 20:39:38] [windows-agent] 2026-12-23 20:39:38,922 [INFO] windows_agent.executor: Starting execution of task 7cbd79b6-3e68-43ae-9417-3eda5a26a4e5: 'File Agent: Search Files'
+[2026-12-23 20:39:47] [windows-agent] 2026-12-23 20:39:47,722 [INFO] windows_agent: Claiming task c4002de7-5003-4a1c-8416-eaf4c0b1137d [priority=high]: File Agent: Search Files
+[2026-12-23 20:39:47] [windows-agent] 2026-12-23 20:39:47,723 [INFO] windows_agent.executor: Starting execution of task c4002de7-5003-4a1c-8416-eaf4c0b1137d: 'File Agent: Search Files'
+[2026-12-23 20:46:18] [windows-agent] 2026-12-23 20:46:18,196 [INFO] windows_agent: Claiming task 7183e109-55b3-49be-b4f2-688192e0aebb [priority=normal]: Desktop Action: App Launch
+[2026-12-23 20:46:18] [windows-agent] 2026-12-23 20:46:18,197 [INFO] windows_agent.executor: Starting execution of task 7183e109-55b3-49be-b4f2-688192e0aebb: 'Desktop Action: App Launch'
+[2026-12-23 20:46:18] [windows-agent] 2026-12-23 20:46:18,432 [INFO] windows_agent.tools.app: Launching application: ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
+[2026-12-23 20:47:58] [windows-agent] 2026-12-23 20:47:58,541 [INFO] windows_agent: Claiming task 663ea5af-3411-4196-bc61-a55e76b9ab9b [priority=normal]: Desktop Action: Open Url
+[2026-12-23 20:47:58] [windows-agent] 2026-12-23 20:47:58,542 [INFO] windows_agent.executor: Starting execution of task 663ea5af-3411-4196-bc61-a55e76b9ab9b: 'Desktop Action: Open Url'
+[2026-12-23 20:56:23] [windows-agent] 2026-12-23 20:56:23,449 [INFO] windows_agent: Stopping Windows Agent worker...

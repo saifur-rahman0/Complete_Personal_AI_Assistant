@@ -80,3 +80,12 @@ def test_a_limited_search_is_not_asked_again_right_away(monkeypatch):
     crawler = SafeWebCrawler()
     assert crawler._search_duckduckgo("a") == [] and crawler._search_duckduckgo("b") == []
     assert len(calls) == 1
+
+
+def test_questions_about_now_ask_only_for_recent_headlines():
+    asked = []
+    NewsFeedSearch(download=lambda url: asked.append(url) or "<rss/>").search("recent bank job circular", 3, lambda url: None)
+    assert any("news.google.com" in url and "when%3A60d" in url for url in asked)
+    asked.clear()
+    NewsFeedSearch(download=lambda url: asked.append(url) or "<rss/>").search("history of Dhaka", 3, lambda url: None)
+    assert not any("when" in url for url in asked)

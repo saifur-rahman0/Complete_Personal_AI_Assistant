@@ -14,6 +14,7 @@ from mcp_core.protocol import (
     ERR_INVALID_PARAMS,
     ERR_METHOD_NOT_FOUND,
     METHOD_INITIALIZE,
+    METHOD_PING,
     METHOD_TOOLS_CALL,
     METHOD_TOOLS_LIST,
     JsonRpcError,
@@ -220,6 +221,9 @@ class MCPNamespaceServer:
                 },
             )
 
+        if req.method == METHOD_PING:
+            return JsonRpcResponse(id=req.id, result={})
+
         if req.method == METHOD_TOOLS_LIST:
             return JsonRpcResponse(
                 id=req.id,
@@ -324,7 +328,11 @@ class MCPNamespaceServer:
                     correlation_id=correlation_id,
                 )
             self._emit("tool_completed", tool=tool_name, correlation_id=correlation_id, payload={"ok": result_obj.ok})
-            return JsonRpcResponse(id=req.id, result=result_obj.model_dump(mode="json"))
+            result = result_obj.model_dump(mode="json")
+            # The two fields every MCP client reads; the others are extras for this project's own agents.
+            result["content"] = [{"type": "text", "text": result_obj.text or result_obj.error or ""}]
+            result["isError"] = not result_obj.ok
+            return JsonRpcResponse(id=req.id, result=result)
         except Exception as e:
             logger.warning("MCP tool '%s.%s' failed: %s", self.namespace, tool_name, e)
             self._emit("tool_failed", tool=tool_name, correlation_id=correlation_id, payload={"error": str(e)[:200]})

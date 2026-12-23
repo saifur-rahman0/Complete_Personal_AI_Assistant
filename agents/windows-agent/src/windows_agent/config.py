@@ -17,6 +17,7 @@ class AgentSettings(BaseSettings):
     DEVICE_ID: str = "windows-laptop-01"
     POLL_INTERVAL_SECONDS: float = 2.5
     AWARENESS_INTERVAL_SECONDS: float = 60.0
+    REMINDER_CHECK_SECONDS: float = 4.0
     ALLOWED_ROOT_PATHS: str = ""
 
     # Background Cold File Indexer & Cloud Gemini Embeddings (zero local Ollama PC load)

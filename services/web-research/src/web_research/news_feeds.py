@@ -34,6 +34,13 @@ _REQUEST_WORDS = {
 }
 
 
+_RECENT_WORDS = {
+    "recent", "recently", "latest", "current", "currently", "new", "newest", "now", "today", "ongoing", "running", "upcoming",
+    "সাম্প্রতিক", "সম্প্রতি", "নতুন", "এখন", "আজ", "আজকের", "চলমান", "বর্তমান", "বর্তমানে",
+}
+_RECENT_DAYS = 60
+
+
 @dataclass(frozen=True)
 class FeedItem:
     title: str
@@ -48,6 +55,11 @@ def search_words(request: str) -> List[str]:
     words = re.findall(r"(?:[\w\u0980-\u09FF]|(?<=\w)[.'’-](?=\w))+", request or "")
     kept = [w for w in words if w.lower() not in _REQUEST_WORDS]
     return list(dict.fromkeys(kept or words))[:_MAX_WORDS]
+
+
+def wants_recent(request: str) -> bool:
+    """True when old results would be a wrong answer, for example for open job circulars."""
+    return any(w in _RECENT_WORDS for w in re.findall(r"[\w\u0980-\u09FF]+", (request or "").lower()))
 
 
 def count_matches(words: List[str], text: str) -> int:
@@ -124,9 +136,9 @@ class NewsFeedSearch:
                 return matching
         return []
 
-    def _headlines(self, words: List[str]) -> List[WebSourceResult]:
+    def _headlines(self, words: List[str], recent: bool = False) -> List[WebSourceResult]:
         """Google News links cannot be opened by a program, so its dated headlines are used as one source."""
-        query = quote_plus(" ".join(words))
+        query = quote_plus(" ".join(words) + (f" when:{_RECENT_DAYS}d" if recent else ""))
         language = "hl=bn&gl=BD&ceid=BD:bn" if re.search(r"[\u0980-\u09FF]", " ".join(words)) else "hl=en-US&gl=US&ceid=US:en"
         items = [i for i in self._items(f"https://news.google.com/rss/search?q={query}&{language}") if is_relevant(words, i.title)]
         if not items:
@@ -135,7 +147,7 @@ class NewsFeedSearch:
         return [
             WebSourceResult(
                 url=f"https://news.google.com/search?q={query}&{language}",
-                title=f"Google News headlines: {' '.join(words)}",
+                title=f"Google News headlines{f' of the last {_RECENT_DAYS} days' if recent else ''}: {' '.join(words)}",
                 content_markdown="\n".join(lines),
                 snippet=items[0].title,
                 status="success",
@@ -151,7 +163,7 @@ class NewsFeedSearch:
             return []
         with ThreadPoolExecutor(max_workers=4) as pool:
             headlines, news, web = (
-                pool.submit(self._headlines, words),
+                pool.submit(self._headlines, words, wants_recent(request)),
                 pool.submit(self._bing, "news/search", words),
                 pool.submit(self._bing, "search", words),
             )

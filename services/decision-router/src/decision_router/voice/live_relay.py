@@ -24,6 +24,7 @@ from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.skills import skill_registry
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
+from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PLANNER_VOICE_RULES, REPEAT_PROPERTIES, is_reading, run_planner
 from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, publish_visual
 from decision_router.voice.echo_guard import SelfEchoGuard
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
@@ -43,6 +44,7 @@ _WORKFLOW_SPOKEN_CHARS = 1800
 _MAX_WAIT_FOR_SPEECH_S = 20.0
 _MAX_IDENTICAL_CLICKS = 2
 _USER_BUSY_RETRIES = 3
+_SETTLE_S = 0.45
 _USER_BUSY_WAIT_S = 1.0
 _CONFIRM_SECONDS = 120.0
 _INSPECT_IMAGE_WIDTH = 1280
@@ -280,16 +282,19 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), look after reminders and to-do tasks (`manage_planner`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`).\n"
-        "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. For `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask the user to press **Allow** in the app; the result then arrives by itself. If `inspect_screen` says consent or watch is off, ask for **Screen** in the top bar to be turned on.\n"
+        "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask the user to press **Allow** in the app; the result then arrives by itself. If `inspect_screen` says consent or watch is off, ask for **Screen** in the top bar to be turned on.\n"
         "- APP RULE: `desktop_action` opens any installed application, web page or window and controls sound and power. When it returns `ok: true`, it worked: say so. NEVER tell the user that something failed unless the tool returned `ok: false`.\n"
+        f"{''.join(PLANNER_VOICE_RULES)}"
         "- WEB RULE: For anything that may have changed (news, office holders, prices, dates), search with `delegate_to_agent` (`research_agent`) before answering. If a search failed and the user asks again, start a NEW search in this turn; never promise to retry later.\n"
         "- DRAWING RULE: You CAN draw. When the user asks to see, draw or map something ('এঁকে দেখাও', 'diagram', 'chart', 'timeline'), or when steps or parts are easier to see than to hear, call `show_visual`. It appears in the app's Visual tab. After `shown: true`, explain it in one or two short sentences instead of reading every item aloud.\n"
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
         "- `delegate_to_agent` goals must stand alone: write them in English and include every name, username, URL and folder from the conversation. Specialists cannot hear the conversation.\n"
         "- When the user asks whether a document CONTAINS something ('আমার সিভিতে গিটহাব লিংক আছে?'), call `find_info_in_files`. `search_indexed_files` only lists files, so NEVER say you checked inside a file after using only that.\n"
-        "- After a click, scroll or typing with `actually_executed: true`, call `inspect_screen` before you say it worked.\n"
+        "- FINISH THE JOB RULE: Every executed action returns `screen_after`: the window in front, an open dialog and what the field contains. Read it before you speak. An open dialog means the job is NOT done yet, so deal with it first. If `screen_after` does not show the result, call `inspect_screen`.\n"
+        "- To search or open an address, use `type_text` with `submit: true`, which presses Enter. For a web search, `desktop_action` `open_url` with 'https://www.google.com/search?q=...' is faster than typing.\n"
+        "- SAVE RULE: Ask where to save unless the user said it. In a Save As window type the FULL path ('C:\\\\Users\\\\Name\\\\Downloads\\\\note.txt') into the 'File name' field with `submit: true`. It is saved only when `screen_after` no longer shows the dialog. Then tell the user the full path.\n"
         "- For content questions, dates ('গত মাসে', 'last month'), cross-drive lookups ('ডি ড্রাইভ', 'D:\\\\'), fuzzy folder names, or specific video/episode names ('One Punch Man Season 1 Episode 9'), call `search_indexed_files` first.\n"
         "- If creating a folder AND copying/moving files into it, call `copy_files` directly with `destination_path` set to that folder (`copy_files` auto-creates the target folder!).\n"
         "- If creating a folder succeeded without starting a copy task, immediately say the folder is ready and call `copy_files`—NEVER claim files are copying unless `check_task_status` shows a copy task with status `pending` or `running`.\n"
@@ -331,11 +336,13 @@ def build_live_setup_payload(
                                 "properties": {
                                     "title": {"type": "STRING", "description": "Clean concise reminder title."},
                                     "trigger_at_iso": {"type": "STRING", "description": "ISO-8601 timestamp with local offset or UTC."},
+                                    **REPEAT_PROPERTIES,
                                 },
                                 "required": ["title", "trigger_at_iso"],
                             },
                         },
                         DESKTOP_ACTION_TOOL,
+                        MANAGE_PLANNER_TOOL,
                         SHOW_VISUAL_TOOL,
                         {
                             "name": "delegate_to_agent",
@@ -544,6 +551,7 @@ def build_live_setup_payload(
                                     "intent": {"type": "STRING", "description": "Short reason explaining why this action is being taken."},
                                     "dy": {"type": "INTEGER", "description": "Scroll amount (negative = down, positive = up)."},
                                     "text": {"type": "STRING"},
+                                    "submit": {"type": "BOOLEAN", "description": "Only for type_text: press Enter afterwards."},
                                     "keys": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Pressed together, e.g. ['ctrl', 'c']."},
                                     "target_label": {"type": "STRING"},
                                 },
@@ -670,6 +678,14 @@ def _clear_emergency_stop() -> None:
 
     if panic_kill_switch.is_aborted:
         panic_kill_switch.reset()
+
+
+def _screen_after_action() -> Dict[str, Any]:
+    """What the user sees once the action has had a moment to take effect."""
+    from windows_agent.actions.ui_elements import screen_state
+
+    time.sleep(_SETTLE_S)
+    return screen_state()
 
 
 def _execute_screen_action(action: Any, *, approved: bool = False) -> Any:
@@ -970,6 +986,14 @@ async def relay_live_voice_session(
             "echo_guard": True,
         })
 
+        async def _announce_reminder(text: str) -> None:
+            """Says a due reminder in this conversation once the current sentence is finished."""
+            await _wait_until_quiet()
+            await _inject_system_turn(
+                f"[SYSTEM UPDATE — a reminder is due right now] {text}\n"
+                "Tell the user this reminder now in one or two short, warm sentences. Do not call any tool."
+            )
+
         async def _resolve_screen_confirmation(confirm_id: str, allowed: bool) -> None:
             """Runs or drops a risky screen action after the user pressed Allow or Deny."""
             action, expires = pending_screen_actions.pop(confirm_id, (None, 0.0))
@@ -1059,6 +1083,10 @@ async def relay_live_voice_session(
                                 await _send_upstream({"realtimeInput": {"video": {"mimeType": mime, "data": b64_img}}})
                         else:
                             await client_ws.send_json({"type": "screen_frame_dropped", "reason": "consent_or_watch_disabled"})
+                    elif ctype == "announce" and ctrl.get("text"):
+                        announce_task = asyncio.create_task(_announce_reminder(str(ctrl["text"])[:400]))
+                        tool_tasks.add(announce_task)
+                        announce_task.add_done_callback(tool_tasks.discard)
                     elif ctype == "text" and ctrl.get("text"):
                         typed = str(ctrl["text"])
                         from decision_router.classifiers.instant_grammar import instant_grammar
@@ -1229,6 +1257,17 @@ async def relay_live_voice_session(
                                     })
                                 except Exception as e:
                                     responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                        elif fn_name == MANAGE_PLANNER:
+                            outcome = await asyncio.to_thread(run_planner, args)
+                            logger.info("Live manage_planner: %s ok=%s", args.get("operation"), outcome["ok"])
+                            if outcome["ok"] and not is_reading(args):
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": str(args.get("operation") or MANAGE_PLANNER),
+                                    "text": outcome["message"],
+                                    "task": None,
+                                })
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == "desktop_action":
                             from contracts.router.models import IntentType, RouteDecision
                             from contracts.tasks.models import AgentRole
@@ -1691,6 +1730,20 @@ async def relay_live_voice_session(
                                     })
                                     continue
                                 res = await asyncio.to_thread(_execute_screen_action, cu_act)
+                                if (
+                                    args.get("submit")
+                                    and cu_act.action == ComputerUseActionType.TYPE_TEXT
+                                    and res.status == "executed"
+                                ):
+                                    typed_message = res.message
+                                    cu_act = ComputerUseAction(
+                                        action=ComputerUseActionType.PRESS_KEYS,
+                                        mode=eff_mode,
+                                        keys=["enter"],
+                                        target_label=intent_note or None,
+                                    )
+                                    res = await asyncio.to_thread(_execute_screen_action, cu_act)
+                                    res.message = f"{typed_message}. {res.message}"
                                 confirm_id = None
                                 if res.status == "confirmation_required":
                                     from windows_agent.actions.ui_elements import foreground_window
@@ -1745,7 +1798,9 @@ async def relay_live_voice_session(
                                         "x": raw_x,
                                         "y": raw_y,
                                         "message": res.message,
-                                        "effect_verified": False,
+                                        "screen_after": (
+                                            await asyncio.to_thread(_screen_after_action) if res.status == "executed" else None
+                                        ),
                                         "requires_confirmation": res.requires_confirmation,
                                     },
                                 })
@@ -1758,6 +1813,8 @@ async def relay_live_voice_session(
                             try:
                                 new_mode = ComputerUseMode(str(args.get("mode") or "dry_run").strip().lower())
                                 less_control = new_mode in (ComputerUseMode.DRY_RUN, ComputerUseMode.GUIDE)
+                                if new_mode == ComputerUseMode.BACKGROUND and session_screen_mode == ComputerUseMode.DRIVE.value:
+                                    new_mode = ComputerUseMode.DRIVE  # it already has more control than it asks for
                                 if not less_control and new_mode.value != session_screen_mode:
                                     # Text on the screen could talk the model into this, so only the user can raise it.
                                     raise PermissionError("Only the user can turn this on, with the switch in the top bar.")

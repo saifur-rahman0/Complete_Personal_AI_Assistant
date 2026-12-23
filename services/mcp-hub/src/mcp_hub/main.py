@@ -6,13 +6,14 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import logging
+import re
 from typing import Any, AsyncGenerator, Dict
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
-from mcp_core.protocol import JsonRpcRequest
+from mcp_core.protocol import NOTIFICATION_PREFIX, JsonRpcRequest
 from mcp_hub.config import settings
 from mcp_hub.events import mcp_event_hub
 from mcp_hub.namespaces import build_namespaces
@@ -41,9 +42,21 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_LOCAL_ORIGIN = r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$"
+
+
+@app.middleware("http")
+async def only_local_pages(request: Request, call_next: Any) -> Any:
+    """Programs send no Origin. A browser does, and a web page the user merely visits must not control this PC."""
+    origin = request.headers.get("origin")
+    if origin and not re.match(_LOCAL_ORIGIN, origin):
+        return JSONResponse({"detail": "This origin may not use the MCP Hub."}, status_code=status.HTTP_403_FORBIDDEN)
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=_LOCAL_ORIGIN,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -103,7 +116,7 @@ def recent_events(limit: int = 30) -> Dict[str, Any]:
 
 
 @app.post("/mcp/{namespace}", tags=["mcp"])
-def handle_namespace_rpc(namespace: str, req: JsonRpcRequest, request: Request) -> Dict[str, Any]:
+def handle_namespace_rpc(namespace: str, req: JsonRpcRequest, request: Request) -> Any:
     ns = namespace.strip().lower()
     srv = NAMESPACES.get(ns)
     if srv is None:
@@ -111,6 +124,8 @@ def handle_namespace_rpc(namespace: str, req: JsonRpcRequest, request: Request) 
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown MCP namespace '{namespace}'. Available: {sorted(NAMESPACES.keys())}",
         )
+    if req.method.startswith(NOTIFICATION_PREFIX):
+        return Response(status_code=status.HTTP_202_ACCEPTED)  # nothing to answer
     corr_id = request.headers.get("X-Correlation-ID")
     rpc_res = srv.handle_jsonrpc(req, correlation_id=corr_id)
     return rpc_res.model_dump(mode="json", exclude_none=True)

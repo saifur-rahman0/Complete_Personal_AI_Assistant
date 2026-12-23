@@ -11,6 +11,7 @@ from windows_agent.client import task_client
 from windows_agent.config import settings
 from windows_agent.executor import task_executor
 from windows_agent.indexer import cold_indexer
+from windows_agent.reminder_alerts import reminder_alerts
 
 logging.basicConfig(
     level=logging.INFO,
@@ -41,6 +42,18 @@ class WindowsAgentWorker:
                 time.sleep(1.0)
                 waited += 1.0
 
+    def _reminder_loop(self) -> None:
+        reachable = True
+        while self.running:
+            try:
+                reminder_alerts.tick()
+                reachable = True
+            except Exception as e:
+                if reachable:
+                    logger.warning("Cannot check for due reminders: %s", e)
+                reachable = False
+            time.sleep(settings.REMINDER_CHECK_SECONDS)
+
     def _task_ws_url(self) -> str:
         base = settings.TASK_SERVICE_URL.rstrip("/")
         if base.startswith("https://"):
@@ -61,6 +74,7 @@ class WindowsAgentWorker:
         if self._awareness_thread is None or not self._awareness_thread.is_alive():
             self._awareness_thread = threading.Thread(target=self._awareness_loop, daemon=True, name="win-awareness")
             self._awareness_thread.start()
+        threading.Thread(target=self._reminder_loop, daemon=True, name="win-reminders").start()
         cold_indexer.start_background()
 
         from websockets.sync.client import connect

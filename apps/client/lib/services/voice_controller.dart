@@ -703,6 +703,16 @@ class VoiceController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Lets the assistant say something by itself in the running voice conversation, as soon as nobody is speaking.
+  void announceInLiveSession(String text) {
+    if (!_isLiveSession || _liveWs == null) return;
+    try {
+      _liveWs!.add(jsonEncode({'type': 'announce', 'text': text}));
+    } catch (_) {
+      // The connection just ended; the alert on the screen is still there.
+    }
+  }
+
   /// Pushes live Screen Agent privacy/mode settings to the active Live WebSocket session.
   void updateLiveScreenConfig({
     bool? consentGranted,

@@ -2,6 +2,7 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from typing import Any, Dict, List, Optional
 import httpx
 from core_security.http_tls import shared_ssl_context
@@ -24,6 +25,16 @@ _EXPLICIT_REMEMBER_PATTERNS = [
     re.compile(r"(?:মনে রাখবে|মনে রেখো|সেভ করে রাখো|লিখে রাখো)\s*(?:যে)?\s*(.+)", re.IGNORECASE),
 ]
 
+# "Always ask me where to save" is a rule for the assistant; "I always work late" is not.
+_STANDING_INSTRUCTION = re.compile(
+    unicodedata.normalize(
+        "NFC",
+        r"(?:সবসময়|সব সময়|এখন থেকে|\bshob ?shomoy|\bsob ?somoy|\bekhon theke).*(?:বা|বে|বেন|\Bba|\Bbe|\Bben)(?=[\s।,.!?]|$)"
+        r"|^(?:please |you (?:should|must) )?(?:always|never|from now on)\b.+",
+    ),
+    re.IGNORECASE,
+)
+
 _PREFERENCE_PATTERNS = [
     re.compile(r"\b(?:i\s+(?:always\s+)?prefer|my favorite|i like to|i don'?t like|i hate|call me)\b", re.IGNORECASE),
     re.compile(r"\b(?:my name is|i am a|i work as|i live in|amar nam|ami)\b", re.IGNORECASE),
@@ -33,6 +44,10 @@ _PREFERENCE_PATTERNS = [
 _TRIVIAL_PROMPTS = {
     "hi", "hello", "hey", "ok", "okay", "thanks", "thank you", "thx", "cool", "nice", "yes", "no", "bye",
 }
+
+
+def is_standing_instruction(text: str) -> bool:
+    return bool(_STANDING_INSTRUCTION.search(unicodedata.normalize("NFC", text or "")))
 
 
 class CognitiveMemoryCoordinator:
@@ -236,6 +251,21 @@ class CognitiveMemoryCoordinator:
             return
         if len(clean_user.split()) < 3 and not any(p.search(clean_user) for p in _PREFERENCE_PATTERNS):
             return
+
+        if is_standing_instruction(clean_user):
+            threading.Thread(
+                target=self.store_memory_sync,
+                kwargs={
+                    "content": f"Standing instruction from the user: {clean_user[:300]}",
+                    "category": MemoryCategory.PREFERENCE,
+                    "tier": MemoryTier.LONG_TERM,
+                    "importance": 0.95,
+                    "confidence": 0.95,
+                    "source": source,
+                    "tags": ["standing_instruction"],
+                },
+                daemon=True,
+            ).start()
 
         t = threading.Thread(
             target=self._run_continuous_learning,

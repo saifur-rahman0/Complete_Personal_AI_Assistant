@@ -53,7 +53,7 @@ def test_task_reminder_agent_creates_real_reminder_and_logs_brain_traces():
     agent = TaskReminderAgent(mcp_client=hub, llm_fn=lambda _s, _u: None)
     fake_rem = {"id": "rem-42", "title": "Drink water", "status": "pending", "trigger_at": "2026-12-21T15:00:00+00:00"}
 
-    with patch("mcp_hub.namespaces._http_post", return_value=fake_rem) as mock_post:
+    with patch("mcp_hub.planner_tools._call", return_value=fake_rem) as mock_post:
         out = agent.run("Remind me in 10 minutes to drink water", correlation_id="corr-rem-42")
 
     assert out["ok"] is True

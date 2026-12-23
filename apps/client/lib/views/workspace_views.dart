@@ -3,7 +3,6 @@ import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
-import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/widgets/approval_card.dart';
@@ -12,15 +11,12 @@ import 'package:personal_ai_assistant_apps/widgets/task_card.dart';
 class WorkspacesTasksView extends StatefulWidget {
   final List<TaskItem> tasks;
   final List<ApprovalItem> pendingApprovals;
-  final List<ReminderItem> reminders;
   final List<AgentWorkerItem> agentWorkers;
   final List<AgentTraceItem> agentTraces;
   final List<AgentMessageItem> agentMessages;
   final DeviceActivityItem? deviceActivity;
   final bool isResolvingApproval;
   final Function(ApprovalItem, bool) onResolveApproval;
-  final ValueChanged<String> onDismissReminder;
-  final VoidCallback onOpenNewReminder;
   final ValueChanged<String> onDispatchCommand;
   final Future<void> Function()? onRefresh;
   final ValueChanged<TaskItem>? onPromoteTask;
@@ -30,15 +26,12 @@ class WorkspacesTasksView extends StatefulWidget {
     super.key,
     required this.tasks,
     required this.pendingApprovals,
-    required this.reminders,
     this.agentWorkers = const [],
     this.agentTraces = const [],
     this.agentMessages = const [],
     this.deviceActivity,
     required this.isResolvingApproval,
     required this.onResolveApproval,
-    required this.onDismissReminder,
-    required this.onOpenNewReminder,
     required this.onDispatchCommand,
     this.onRefresh,
     this.onPromoteTask,
@@ -177,12 +170,6 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
               color: HudColors.teal,
               onTap: () => widget.onDispatchCommand('Find all PDF files in Downloads'),
             ),
-            _ActionPillButton(
-              icon: Icons.alarm_add_outlined,
-              label: 'New Reminder',
-              color: HudColors.amber,
-              onTap: widget.onOpenNewReminder,
-            ),
           ],
         ),
         const SizedBox(height: 18),
@@ -202,75 +189,6 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
           ),
           const SizedBox(height: 16),
         ],
-
-        // Scheduled Reminders
-        Row(
-          children: [
-            Expanded(
-              child: _SectionTitle(
-                title: 'Scheduled Reminders (${widget.reminders.length})',
-                color: HudColors.amber,
-              ),
-            ),
-            TextButton.icon(
-              onPressed: widget.onOpenNewReminder,
-              icon: const Icon(Icons.add, size: 16),
-              label: const Text('Add'),
-            ),
-          ],
-        ),
-        if (widget.reminders.isEmpty)
-          _EmptyStateBox(message: 'No reminders scheduled yet.')
-        else
-          ...widget.reminders.map((r) {
-            final isDue = r.isDue;
-            return Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: HudColors.panel,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: isDue
-                      ? Colors.amber.withValues(alpha: 0.7)
-                      : Colors.white.withValues(alpha: 0.08),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    isDue ? Icons.notifications_active_rounded : Icons.alarm_rounded,
-                    color: isDue ? Colors.amberAccent : HudColors.sky,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          r.title,
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Status: ${r.status.toUpperCase()} • Target: ${r.targetDevice} • ${r.triggerAt.toLocal().toString().substring(0, 16)}',
-                          style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (isDue || r.isPending)
-                    TextButton(
-                      onPressed: () => widget.onDismissReminder(r.id),
-                      child: const Text('Dismiss', style: TextStyle(fontSize: 12)),
-                    ),
-                ],
-              ),
-            );
-          }),
-
-        const SizedBox(height: 18),
 
         // Multi-Agent Background Workers Strip
         if (widget.agentWorkers.isNotEmpty) ...[
@@ -1641,7 +1559,7 @@ class MarketToolsView extends StatelessWidget {
       {
         'icon': Icons.alarm_add_rounded,
         'title': 'Schedule Reminder',
-        'desc': 'Create persistent PostgreSQL reminders across devices.',
+        'desc': 'Set a reminder that rings once or repeatedly.',
         'color': HudColors.amber,
         'action': onOpenReminderModal,
       },

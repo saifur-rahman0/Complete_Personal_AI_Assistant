@@ -22,6 +22,7 @@ class GatewayEventType(str, Enum):
     MEMORY_UPDATED = "memory.updated"
     QUEUE_UPDATED = "queue.updated"
     VISUAL_CREATED = "visual.created"
+    PLANNER_UPDATED = "planner.updated"
 
 
 class GatewaySyncEvent(BaseModel):
