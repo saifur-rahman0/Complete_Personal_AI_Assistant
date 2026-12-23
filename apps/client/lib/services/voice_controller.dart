@@ -967,6 +967,8 @@ class VoiceController extends ChangeNotifier {
       notifyListeners();
     } else if (type == 'screen_event' || type == 'panic_stopped' || type == 'screen_watch_state') {
       if (data['event'] == 'mode_changed' && data['mode'] is String) _screenMode = data['mode'] as String;
+      if (data['event'] == 'screen_turned_on') _screenConsentGranted = _screenWatchEnabled = true;
+      if (data['event'] == 'screen_turned_off') _screenWatchEnabled = false;
       onScreenEvent?.call(data);
     } else if (type == 'action_result') {
       _flushLiveUserTranscript();

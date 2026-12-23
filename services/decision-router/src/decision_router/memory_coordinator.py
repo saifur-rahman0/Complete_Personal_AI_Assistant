@@ -8,7 +8,6 @@ import httpx
 from core_security.http_tls import shared_ssl_context
 from contracts.memory.models import (
     MemoryCategory,
-    MemoryConsolidateRequest,
     MemoryEntryCreate,
     MemoryRecallRequest,
     MemoryRecallResponse,
@@ -17,12 +16,15 @@ from contracts.memory.models import (
 )
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.config import settings
+from decision_router.memory_curator import memory_curator
 
 logger = logging.getLogger("decision_router.memory_coordinator")
 
 _EXPLICIT_REMEMBER_PATTERNS = [
-    re.compile(r"^\s*(?:please\s+)?(?:remember|note|save|keep in mind)(?:\s+that)?\s+(.+)$", re.IGNORECASE),
-    re.compile(r"(?:মনে রাখবে|মনে রেখো|সেভ করে রাখো|লিখে রাখো)\s*(?:যে)?\s*(.+)", re.IGNORECASE),
+    # "Remember to call him" is a reminder and "save the file" is a command, not something to know about the user.
+    re.compile(r"^\s*(?:please\s+)?(?:remember|keep in mind)(?:\s+that)?\s+(?!to\b|me\b)(.+)$", re.IGNORECASE),
+    re.compile(r"^\s*(?:please\s+)?(?:note|save)\s+that\s+(.+)$", re.IGNORECASE),
+    re.compile(r"(?:মনে রাখবে|মনে রেখো)\s*(?:যে)?\s*(.+)", re.IGNORECASE),
 ]
 
 # "Always ask me where to save" is a rule for the assistant; "I always work late" is not.
@@ -37,9 +39,15 @@ _STANDING_INSTRUCTION = re.compile(
 
 _PREFERENCE_PATTERNS = [
     re.compile(r"\b(?:i\s+(?:always\s+)?prefer|my favorite|i like to|i don'?t like|i hate|call me)\b", re.IGNORECASE),
-    re.compile(r"\b(?:my name is|i am a|i work as|i live in|amar nam|ami)\b", re.IGNORECASE),
+    re.compile(r"\b(?:my name is|i work as|i live in|amar nam)\b", re.IGNORECASE),
     re.compile(r"(?:আমার নাম|আমি পছন্দ করি|আমার প্রিয়|আমি থাকি|আমি কাজ করি)", re.IGNORECASE),
 ]
+
+# One look at a whole stretch of conversation costs one model call and understands it better than single sentences.
+_QUIET_SECONDS = 75.0
+_TURNS_PER_LOOK = 8
+_MAX_WAITING_TURNS = 24
+_RETRY_SECONDS = 600.0
 
 _TRIVIAL_PROMPTS = {
     "hi", "hello", "hey", "ok", "okay", "thanks", "thank you", "thx", "cool", "nice", "yes", "no", "bye",
@@ -56,14 +64,15 @@ class CognitiveMemoryCoordinator:
     cognitive memory tiers in automation-service:
       - Pre-turn: recalls Working, Short-Term, Long-Term & Archival context
         and enriches system prompts + working reasoning scratchpad.
-      - Post-turn: autonomously extracts, deduplicates, learns, and
-        consolidates durable knowledge in background threads.
+      - Afterwards: collects the turns, and once the conversation pauses lets the
+        curator decide what of it is worth remembering.
     """
 
     def __init__(self) -> None:
         self._service_down_until: float = 0.0
-        self._learned_turn_counter: int = 0
         self._lock = threading.Lock()
+        self._waiting_turns: List[Dict[str, str]] = []
+        self._timer: Optional[threading.Timer] = None
 
     def recall_for_prompt(
         self,
@@ -89,15 +98,17 @@ class CognitiveMemoryCoordinator:
                     include_archival=True,
                     reinforce=True,
                 )
-                with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=1.6) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
                     resp = client.post("/api/v1/memory/recall", json=req.model_dump(mode="json"))
                     if resp.status_code == 200:
                         recalled = MemoryRecallResponse(**resp.json())
                         if recalled.formatted_context:
                             blocks.append(recalled.formatted_context)
+            except httpx.TimeoutException:
+                logger.info("Memory recall took too long, so this answer goes without it.")
             except Exception as e:
                 self._service_down_until = time.monotonic() + 20.0
-                logger.debug(f"Memory recall skipped (automation-service unreachable): {e}")
+                logger.info("Memory recall skipped (automation-service unreachable): %s", type(e).__name__)
 
         # 2. Fast zero-token working reasoning scratchpad from immediate history
         working_cue = self._derive_working_reasoning(prompt=prompt, history=history)
@@ -172,7 +183,7 @@ class CognitiveMemoryCoordinator:
         if time.monotonic() < self._service_down_until:
             return []
         try:
-            req = MemorySearchRequest(query=query, include_archived=True, limit=limit, min_similarity=0.12)
+            req = MemorySearchRequest(query=query, include_archived=True, limit=limit, min_similarity=0.3)
             with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=2.0) as client:
                 resp = client.post("/api/v1/memory/search", json=req.model_dump(mode="json"))
                 if resp.status_code == 200:
@@ -181,75 +192,45 @@ class CognitiveMemoryCoordinator:
             pass
         return []
 
-    def capture_explicit_fast_memories(
-        self,
-        *,
-        prompt: str,
-        intent: str = "general_query",
-        action_taken: Optional[str] = None,
-        source: str = "auto_learned",
-    ) -> bool:
+    def capture_explicit_fast_memories(self, *, prompt: str, source: str = "auto_learned") -> bool:
         """
-        Zero-token synchronous capture for explicit 'remember that...' requests and
-        active working-state focus updates so the next turn sees them immediately.
-        Returns True if user explicitly commanded Jarvis to remember something.
+        Stores "remember that ..." at once, so the next turn already knows it.
+        Returns True if the user explicitly asked to remember something.
         """
         text = (prompt or "").strip()
-        if not text:
+        match = next((m for pattern in _EXPLICIT_REMEMBER_PATTERNS if (m := pattern.search(text)) and m.group(1).strip()), None)
+        if match is None:
             return False
-
-        explicit_match = None
-        for pat in _EXPLICIT_REMEMBER_PATTERNS:
-            m = pat.search(text)
-            if m and m.group(1).strip():
-                explicit_match = m.group(1).strip()
-                break
-
-        if explicit_match:
-            cat = MemoryCategory.PREFERENCE if any(w in explicit_match.lower() for w in ("prefer", "like", "always", "favorite", "পছন্দ")) else MemoryCategory.FACT
-            self.store_memory_sync(
-                content=explicit_match,
-                category=cat,
-                tier=MemoryTier.LONG_TERM,
-                importance=0.92,
-                confidence=0.95,
-                source=source,
-                tags=["explicit_user_memory"],
-            )
-            return True
-
-        # Update Working Memory when performing workstation / research actions
-        if action_taken and intent in ("file_management", "desktop_automation", "web_research", "reminder"):
-            self.store_memory_sync(
-                content=f"Recent task ({action_taken}): {text[:160]}",
-                category=MemoryCategory.CONTEXT,
-                tier=MemoryTier.WORKING,
-                importance=0.6,
-                confidence=0.9,
-                source="working_state",
-                tags=[intent, action_taken],
-            )
-        return False
+        fact = match.group(1).strip()
+        is_preference = any(w in fact.lower() for w in ("prefer", "like", "always", "favorite", "পছন্দ"))
+        self.store_memory_sync(
+            content=fact,
+            category=MemoryCategory.PREFERENCE if is_preference else MemoryCategory.FACT,
+            tier=MemoryTier.LONG_TERM,
+            importance=0.92,
+            confidence=0.95,
+            source=source,
+            tags=["explicit_user_memory"],
+        )
+        return True
 
     def schedule_learning(
         self,
         *,
         user_prompt: str,
         assistant_reply: str,
-        history: Optional[List[Dict[str, Any]]] = None,
-        intent: str = "general_query",
         action_taken: Optional[str] = None,
         source: str = "auto_learned",
     ) -> None:
         """
-        Runs AI self-managed continuous learning in a background thread so
-        user response latency stays zero.
+        Notes one turn for later. The curator looks at the collected turns when the conversation pauses,
+        so answering never waits for it.
         """
         clean_user = (user_prompt or "").strip()
-        clean_reply = (assistant_reply or "").strip()
         if not clean_user or clean_user.lower().rstrip("!.?, ") in _TRIVIAL_PROMPTS:
             return
-        if len(clean_user.split()) < 3 and not any(p.search(clean_user) for p in _PREFERENCE_PATTERNS):
+        says_something_personal = any(p.search(clean_user) for p in _PREFERENCE_PATTERNS)
+        if len(clean_user.split()) < 3 and not says_something_personal:
             return
 
         if is_standing_instruction(clean_user):
@@ -266,133 +247,57 @@ class CognitiveMemoryCoordinator:
                 },
                 daemon=True,
             ).start()
+        elif action_taken == "manage_memory":
+            return  # the memory was already changed; learning from it again could only undo or repeat that
+        elif action_taken not in (None, "chat_completion") and not says_something_personal:
+            return  # "open notepad" was carried out; there is nothing to learn from it
 
-        t = threading.Thread(
-            target=self._run_continuous_learning,
-            kwargs={
-                "user_prompt": clean_user,
-                "assistant_reply": clean_reply,
-                "history": history or [],
-                "intent": intent,
-                "action_taken": action_taken,
-                "source": source,
-            },
-            daemon=True,
-        )
-        t.start()
+        with self._lock:
+            self._waiting_turns.append({"user": clean_user, "assistant": (assistant_reply or "").strip()})
+            del self._waiting_turns[:-_MAX_WAITING_TURNS]
+            enough = len(self._waiting_turns) >= _TURNS_PER_LOOK
+            self._set_timer(0.1 if enough else _QUIET_SECONDS)
 
-    @staticmethod
-    def _is_noisy_working_note(note: str) -> bool:
-        low = " ".join((note or "").lower().split())
-        if len(low) < 10:
-            return True
-        noisy_phrases = (
-            "user asked if ",
-            "user asked to inspect",
-            "user asked where ",
-            "in bengali",
-            "in bangla",
-            "impatient about",
-            "expressed frustration",
-            "had to manually delete",
-            "requested to clear",
-            "requested to open ",
-            "requested a list of ",
-            "assist the user with",
-            "feeling overwhelmed while developing",
-        )
-        return any(p in low for p in noisy_phrases)
+    def _set_timer(self, seconds: float) -> None:
+        """Starts the countdown again. The caller holds the lock."""
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = threading.Timer(seconds, self.learn_now)
+        self._timer.daemon = True
+        self._timer.start()
 
-    def _run_continuous_learning(
-        self,
-        *,
-        user_prompt: str,
-        assistant_reply: str,
-        history: List[Dict[str, Any]],
-        intent: str,
-        action_taken: Optional[str],
-        source: str,
-    ) -> None:
+    def learn_now(self) -> None:
+        """Lets the curator look at the collected turns. When the model does not answer they wait for the next try."""
+        with self._lock:
+            turns, self._waiting_turns = self._waiting_turns, []
+        if not turns:
+            return
+        if not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none":
+            self._learn_without_model(turns)
+            return
         try:
-            extracted = llm_extractor.extract_learned_memories(
-                user_prompt=user_prompt,
-                assistant_reply=assistant_reply,
-                history=history,
-                intent=intent,
-                action_taken=action_taken,
-            )
+            result = memory_curator.learn_from(turns)
+        except Exception as e:
+            logger.info("Learning from the conversation did not work: %s", type(e).__name__)
+            result = None
+        if result is None:
+            with self._lock:
+                self._waiting_turns = (turns + self._waiting_turns)[-_MAX_WAITING_TURNS:]
+                self._set_timer(_RETRY_SECONDS)
+        else:
+            logger.info("Learned from %d turn(s): %d stored, %d archived.", len(turns), result.added, result.archived)
 
-            stored_any = False
-            if extracted:
-                working_note = (extracted.get("working_note") or "").strip()
-                if working_note and not self._is_noisy_working_note(working_note):
-                    self.store_memory_sync(
-                        content=working_note,
-                        category=MemoryCategory.CONTEXT,
-                        tier=MemoryTier.WORKING,
-                        importance=0.62,
-                        confidence=0.85,
-                        source="working_state",
-                        tags=["active_focus"],
-                    )
-                    stored_any = True
-
-                for item in extracted.get("items") or []:
-                    content = str(item.get("content") or "").strip()
-                    if len(content) < 6:
-                        continue
-                    cat_raw = str(item.get("category") or "fact").lower()
-                    tier_raw = str(item.get("tier") or "short_term").lower()
-                    try:
-                        cat = MemoryCategory(cat_raw)
-                    except ValueError:
-                        cat = MemoryCategory.FACT
-                    try:
-                        tier = MemoryTier(tier_raw)
-                    except ValueError:
-                        tier = MemoryTier.SHORT_TERM
-
-                    importance = float(item.get("importance") or 0.65)
-                    slot_key = str(item.get("slot_key") or "").strip() or None
-                    tags = [str(t).strip() for t in (item.get("tags") or []) if str(t).strip()]
-                    self.store_memory_sync(
-                        content=content,
-                        category=cat,
-                        tier=tier,
-                        importance=max(0.1, min(1.0, importance)),
-                        confidence=0.86,
-                        source=source,
-                        tags=tags,
-                        metadata={"slot_key": slot_key} if slot_key else {},
-                    )
-                    stored_any = True
-
-            # Heuristic fallback if cloud extractor returned nothing on obvious self-disclosures
-            if not stored_any and any(p.search(user_prompt) for p in _PREFERENCE_PATTERNS):
+    def _learn_without_model(self, turns: List[Dict[str, str]]) -> None:
+        for turn in turns:
+            if any(p.search(turn["user"]) for p in _PREFERENCE_PATTERNS):
                 self.store_memory_sync(
-                    content=f"User stated: {user_prompt[:220]}",
+                    content=f"User stated: {turn['user'][:220]}",
                     category=MemoryCategory.PREFERENCE,
                     tier=MemoryTier.LONG_TERM,
                     importance=0.78,
                     confidence=0.82,
-                    source=source,
                     tags=["user_disclosure"],
                 )
-                stored_any = True
-
-            # Periodically run self-consolidation (STM -> LTM promotion, archival compression, dedup)
-            if stored_any:
-                with self._lock:
-                    self._learned_turn_counter += 1
-                    should_consolidate = self._learned_turn_counter % 8 == 0
-                if should_consolidate and time.monotonic() >= self._service_down_until:
-                    with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
-                        client.post(
-                            "/api/v1/memory/consolidate",
-                            json=MemoryConsolidateRequest().model_dump(mode="json"),
-                        )
-        except Exception as e:
-            logger.debug(f"Background memory learning skipped: {e}")
 
 
 memory_coordinator = CognitiveMemoryCoordinator()

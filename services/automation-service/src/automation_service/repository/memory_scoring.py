@@ -5,6 +5,11 @@ import re
 from typing import List, Optional, Set
 from contracts.memory.models import MemoryCategory, MemoryEntryResponse, MemoryTier
 
+LOCAL_VECTOR_DIM = 128
+# Unrelated texts still reach a cosine of about 0.6 with the embedding model, so only what lies above counts.
+_MODEL_COSINE_FLOOR = 0.58
+_MODEL_COSINE_FULL = 0.80
+
 _STOPWORDS: Set[str] = {
     "a", "an", "and", "are", "as", "at", "be", "by", "did", "do", "does",
     "for", "from", "had", "has", "have", "he", "her", "here", "his", "how",
@@ -37,7 +42,7 @@ def cosine_similarity(v1: Optional[List[float]], v2: Optional[List[float]]) -> f
     return max(-1.0, min(1.0, dot / (norm1 * norm2)))
 
 
-def local_semantic_embedding(text: str, dim: int = 128) -> List[float]:
+def local_semantic_embedding(text: str, dim: int = LOCAL_VECTOR_DIM) -> List[float]:
     """
     Deterministic multilingual hashing embedding (words + character 3-grams).
     Captures morphology and cross-script Banglish/English overlap with zero external API latency.
@@ -99,6 +104,26 @@ def normalize_content_signature(text: str) -> str:
     return " ".join(tokenize_text(text))
 
 
+def relevance(
+    query: str,
+    query_vector: Optional[List[float]],
+    content: str,
+    content_vector: Optional[List[float]],
+) -> float:
+    """How much a memory has to do with the question, from 0.0 (nothing) to 1.0. Importance and age play no part."""
+    lexical = lexical_overlap_score(query, content)
+    comparable = query_vector and content_vector and len(query_vector) == len(content_vector)
+    if comparable and len(query_vector or []) != LOCAL_VECTOR_DIM:
+        cosine = cosine_similarity(query_vector, content_vector)
+        meaning = min(1.0, max(0.0, (cosine - _MODEL_COSINE_FLOOR) / (_MODEL_COSINE_FULL - _MODEL_COSINE_FLOOR)))
+        return max(0.8 * meaning + 0.2 * lexical, 0.5 * lexical)
+    if comparable:
+        cosine = cosine_similarity(query_vector, content_vector)
+    else:
+        cosine = cosine_similarity(local_semantic_embedding(query), local_semantic_embedding(content))
+    return min(1.0, max(lexical, 0.7 * max(0.0, cosine) + 0.3 * lexical))
+
+
 def score_memory_entry(
     entry: MemoryEntryResponse,
     entry_vector: Optional[List[float]],
@@ -108,40 +133,15 @@ def score_memory_entry(
     now: Optional[datetime] = None,
 ) -> float:
     """
-    Hybrid cognitive memory scoring:
-      - Semantic embedding similarity (vector cosine)
-      - Lexical token overlap (with multilingual stopwords stripped)
-      - Memory importance & confidence
-      - Exponential recency decay (gentler for Long-Term, sharper for Working/STM)
-      - Recall frequency reinforcement
+    Relevance decides; importance, confidence and age only order entries that are about equally relevant.
+    An important memory that has nothing to do with the question therefore scores near zero. How often an entry was
+    recalled does not count, because that would make it be recalled ever more often.
     """
-    current_time = now or datetime.now(timezone.utc)
-    lex_sim = lexical_overlap_score(query, entry.content)
-
-    vec_sim = 0.0
-    if query_vector and entry_vector and len(query_vector) == len(entry_vector):
-        vec_sim = max(0.0, cosine_similarity(query_vector, entry_vector))
-    else:
-        q_local = local_semantic_embedding(query)
-        c_local = local_semantic_embedding(entry.content)
-        vec_sim = max(0.0, cosine_similarity(q_local, c_local))
-
-    semantic_signal = max(lex_sim, 0.7 * vec_sim + 0.3 * lex_sim)
-
-    ref_ts = entry.last_accessed_at or entry.updated_at or entry.created_at
-    if ref_ts.tzinfo is None:
-        ref_ts = ref_ts.replace(tzinfo=timezone.utc)
-    age_hours = max(0.0, (current_time - ref_ts).total_seconds() / 3600.0)
-    half_life_hours = 168.0 if entry.tier == MemoryTier.LONG_TERM else 24.0
+    related = relevance(query, query_vector, entry.content, entry_vector)
+    changed = entry.updated_at or entry.created_at
+    if changed.tzinfo is None:
+        changed = changed.replace(tzinfo=timezone.utc)
+    age_hours = max(0.0, ((now or datetime.now(timezone.utc)) - changed).total_seconds() / 3600.0)
+    half_life_hours = 720.0 if entry.tier == MemoryTier.LONG_TERM else 48.0
     recency = math.exp(-math.log(2.0) * (age_hours / half_life_hours))
-
-    recall_boost = min(1.0, entry.recall_count / 8.0)
-
-    blended = (
-        0.58 * semantic_signal
-        + 0.17 * entry.importance
-        + 0.10 * entry.confidence
-        + 0.10 * recency
-        + 0.05 * recall_boost
-    )
-    return max(0.0, min(1.0, blended))
+    return related * (0.75 + 0.10 * entry.importance + 0.05 * entry.confidence + 0.10 * recency)

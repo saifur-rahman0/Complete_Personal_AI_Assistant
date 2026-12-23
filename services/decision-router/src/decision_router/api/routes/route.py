@@ -15,6 +15,7 @@ from decision_router.agents.file_agent import (
     extract_episode_code,
     normalize_drive_letter,
 )
+from decision_router.activity import agent_activity
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.agents.supervisor_brain import supervisor_brain
 from decision_router.classifiers.laya_classifier import neural_laya_classifier
@@ -22,7 +23,9 @@ from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
 from decision_router.desktop_tool import build_desktop_payload
-from decision_router.planner_tool import MANAGE_PLANNER, fix_bangla, is_planner_request, repeat_label, repeat_rule, run_planner, without_ids
+from decision_router.memory_tool import MANAGE_MEMORY, run_memory
+from decision_router.planner_tool import MANAGE_PLANNER, fix_bangla, is_planner_request, planner_title, repeat_label, repeat_rule, run_planner, without_ids
+from decision_router.screen_look import LOOK_AT_SCREEN, look_at_screen
 from decision_router.visuals import SHOW_VISUAL, build_visual, is_visual_request, publish_visual
 from decision_router.memory_coordinator import memory_coordinator
 
@@ -367,15 +370,11 @@ def _finalize_dispatch(
         character_store.record_interaction(req.prompt, response.message)
         memory_coordinator.capture_explicit_fast_memories(
             prompt=req.prompt,
-            intent=decision.intent.value,
-            action_taken=decision.structured_action,
             source="auto_learned",
         )
         memory_coordinator.schedule_learning(
             user_prompt=req.prompt,
             assistant_reply=response.message,
-            history=req.history,
-            intent=decision.intent.value,
             action_taken=decision.structured_action,
             source="auto_learned",
         )
@@ -530,6 +529,28 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
             priority=prio,
             structured_action=payload["action"],
             structured_payload=payload,
+        )
+
+    if name == MANAGE_MEMORY:
+        return RouteDecision(
+            intent=IntentType.GENERAL_QUERY,
+            confidence=0.95,
+            target_service="automation-service",
+            agent_role=AgentRole.MEMORY_AGENT.value,
+            priority=prio,
+            structured_action=MANAGE_MEMORY,
+            structured_payload={k: v for k, v in args.items() if v is not None},
+        )
+
+    if name == LOOK_AT_SCREEN:
+        return RouteDecision(
+            intent=IntentType.DESKTOP_AUTOMATION,
+            confidence=0.95,
+            target_service="windows-agent",
+            agent_role=AgentRole.SCREEN_AGENT.value,
+            priority=prio,
+            structured_action=LOOK_AT_SCREEN,
+            structured_payload={"question": str(args.get("question") or base_decision.structured_payload.get("prompt") or "")},
         )
 
     if name == "web_research":
@@ -734,8 +755,24 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                 message=f"Classified successfully, but task-service is unreachable: {e}",
             )
 
+    if decision.structured_action == LOOK_AT_SCREEN:
+        # The user's own words come along, so that the answer is in their language.
+        wanted = str((decision.structured_payload or {}).get("question") or "").strip()
+        look_args = {"question": f"{req.prompt}\n(What to look for: {wanted})" if wanted and wanted != req.prompt else req.prompt}
+        return DispatchResponse(decision=decision, task=None, message=look_at_screen(look_args))
+
+    if decision.structured_action == MANAGE_MEMORY:
+        memory_args = dict(decision.structured_payload or {})
+        if memory_args.get("operation") in ("forget", "restore") and not memory_args.get("content"):
+            memory_args.setdefault("item", req.prompt)  # the user's own words say which memory is meant
+        outcome = run_memory(memory_args)
+        return DispatchResponse(decision=decision, task=None, message=without_ids(outcome["message"]))
+
     if decision.structured_action == MANAGE_PLANNER:
-        outcome = run_planner(decision.structured_payload or {})
+        planner_args = decision.structured_payload or {}
+        with agent_activity(AgentRole.SCHEDULER_AGENT.value, planner_title(planner_args)) as activity:
+            outcome = run_planner(planner_args)
+            activity.summary, activity.failed = without_ids(outcome["message"]), not outcome["ok"]
         return DispatchResponse(decision=decision, task=None, message=without_ids(outcome["message"]))
 
     # If it is a reminder, dispatch to automation-service
@@ -936,13 +973,6 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                 task=None,
                 message=msg_time,
             )
-
-        memory_coordinator.capture_explicit_fast_memories(
-            prompt=req.prompt,
-            intent=decision.intent.value,
-            action_taken=decision.structured_action,
-            source="auto_learned",
-        )
 
         # Gemini Native Function Calling: handles Bangla/English/Banglish tools + conversation in one pass
         recalled_memory: Optional[str] = None

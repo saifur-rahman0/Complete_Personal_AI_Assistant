@@ -145,7 +145,6 @@ class InMemoryMemoryRepository:
                     update={
                         "recall_count": entry.recall_count + 1,
                         "last_accessed_at": now,
-                        "updated_at": now,
                     }
                 )
                 self._entries[eid] = new_entry

@@ -101,7 +101,7 @@ class PrioritizeTaskArgs(AgentTaskArgs):
     priority: Literal["low", "normal", "high", "critical"]
 
 
-def _call(
+def service_call(
     method: str,
     path: str,
     body: Optional[Dict[str, Any]] = None,
@@ -109,10 +109,12 @@ def _call(
     params: Optional[Dict[str, Any]] = None,
     base_url: Optional[str] = None,
     correlation_id: Optional[str] = None,
+    timeout: float = _TIMEOUT_S,
 ) -> Any:
+    """Calls the automation-service (or another one). An error becomes a ValueError with the reason the service gave."""
     headers = {"X-Correlation-ID": correlation_id} if correlation_id else {}
     base = (base_url or settings.AUTOMATION_SERVICE_URL).rstrip("/")
-    with httpx.Client(verify=shared_ssl_context(), base_url=base, timeout=_TIMEOUT_S, trust_env=False) as client:
+    with httpx.Client(verify=shared_ssl_context(), base_url=base, timeout=timeout, trust_env=False) as client:
         response = client.request(method, path, json=body, params=params, headers=headers)
     if response.status_code >= 400:
         try:
@@ -181,12 +183,12 @@ def _done(verb: str, item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _reminders(correlation_id: Optional[str], *statuses: str) -> List[Dict[str, Any]]:
-    found = _call("GET", "/api/v1/reminders", correlation_id=correlation_id)["items"]
+    found = service_call("GET", "/api/v1/reminders", correlation_id=correlation_id)["items"]
     return [r for r in found if not statuses or r["status"] in statuses]
 
 
 def _todos(correlation_id: Optional[str], **params: Any) -> List[Dict[str, Any]]:
-    return _call("GET", "/api/v1/todos", params={k: v for k, v in params.items() if v}, correlation_id=correlation_id)["items"]
+    return service_call("GET", "/api/v1/todos", params={k: v for k, v in params.items() if v}, correlation_id=correlation_id)["items"]
 
 
 def _sent(args: BaseModel, *leave_out: str) -> Dict[str, Any]:
@@ -203,7 +205,7 @@ def _on_reminder(
         wanted = a.reminder_id if isinstance(a, DismissReminderArgs) else a.item
         found = find_item(_reminders(correlation_id, *statuses), wanted)
         path = f"/api/v1/reminders/{found['id']}"
-        result = _call(method, path + suffix, body(a), correlation_id=correlation_id)
+        result = service_call(method, path + suffix, body(a), correlation_id=correlation_id)
         return _done(verb, result or {**found, "status": "cancelled"})
 
     return run
@@ -214,13 +216,13 @@ def _on_todo(
 ) -> Callable[..., Dict[str, Any]]:
     def run(a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
         found = find_item(_todos(correlation_id, status=status), a.item)
-        return _done(verb, _call(method, f"/api/v1/todos/{found['id']}{suffix}", body(a), correlation_id=correlation_id))
+        return _done(verb, service_call(method, f"/api/v1/todos/{found['id']}{suffix}", body(a), correlation_id=correlation_id))
 
     return run
 
 
 def _create_reminder(a: CreateReminderArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    return _done("Reminder set", _call("POST", "/api/v1/reminders", _sent(a), correlation_id=correlation_id))
+    return _done("Reminder set", service_call("POST", "/api/v1/reminders", _sent(a), correlation_id=correlation_id))
 
 
 def _list_reminders(a: ListRemindersArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
@@ -230,7 +232,7 @@ def _list_reminders(a: ListRemindersArgs, correlation_id: Optional[str] = None) 
 
 def _create_todo(a: CreateTodoArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
     body = {k: v for k, v in _sent(a).items() if v is not None}
-    return _done("Task added", _call("POST", "/api/v1/todos", body, correlation_id=correlation_id))
+    return _done("Task added", service_call("POST", "/api/v1/todos", body, correlation_id=correlation_id))
 
 
 def _list_todos(a: ListTodosArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
@@ -241,15 +243,15 @@ def _set_subtask(a: SubtaskArgs, correlation_id: Optional[str] = None) -> Dict[s
     todo = find_item(_todos(correlation_id, status="open"), a.item)
     step = find_item([{**s, "status": ""} for s in todo["subtasks"]], a.subtask)
     subtasks = [{**s, "done": a.done} if s["id"] == step["id"] else s for s in todo["subtasks"]]
-    saved = _call("PATCH", f"/api/v1/todos/{todo['id']}", {"subtasks": subtasks}, correlation_id=correlation_id)
+    saved = service_call("PATCH", f"/api/v1/todos/{todo['id']}", {"subtasks": subtasks}, correlation_id=correlation_id)
     return _done(f"Step '{step['title']}' {'done' if a.done else 'open'}", saved)
 
 
 def _agent_task(a: AgentTaskArgs, correlation_id: Optional[str] = None) -> Any:
     path = f"/api/v1/tasks/{a.task_id}"
     if isinstance(a, PrioritizeTaskArgs):
-        return _call("PATCH", path, {"priority": a.priority}, base_url=settings.TASK_SERVICE_URL, correlation_id=correlation_id)
-    return _call("POST", f"{path}/cancel", base_url=settings.TASK_SERVICE_URL, correlation_id=correlation_id)
+        return service_call("PATCH", path, {"priority": a.priority}, base_url=settings.TASK_SERVICE_URL, correlation_id=correlation_id)
+    return service_call("POST", f"{path}/cancel", base_url=settings.TASK_SERVICE_URL, correlation_id=correlation_id)
 
 
 def register_planner_tools(server: MCPNamespaceServer) -> None:

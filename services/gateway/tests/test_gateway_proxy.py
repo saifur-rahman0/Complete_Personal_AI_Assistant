@@ -19,7 +19,6 @@ def isolated_chat_store(tmp_path, monkeypatch):
     monkeypatch.setattr(agents_route, "chat_store", temp_store)
     monkeypatch.setattr(chats_route, "chat_store", temp_store)
     monkeypatch.setattr(dispatch_route, "chat_store", temp_store)
-    monkeypatch.setattr(memory_route, "chat_store", temp_store)
     monkeypatch.setattr(voice_route, "chat_store", temp_store)
     yield temp_store
 
@@ -221,7 +220,7 @@ def test_live_voice_ws_proxy_persists_turns():
     assert any(m["text"] == "Hi! Great to hear from you." for m in chats)
 
 
-def test_proxy_memory_lifecycle_and_consolidate_chat_digest(isolated_chat_store):
+def test_memory_upkeep_copies_no_chat_text_and_organize_goes_to_the_router(isolated_chat_store):
     for i in range(12):
         isolated_chat_store.add_message(role="user", text=f"Discussed project topic #{i}", device="windows")
 
@@ -248,8 +247,11 @@ def test_proxy_memory_lifecycle_and_consolidate_chat_digest(isolated_chat_store)
     assert res.status_code == 200
     assert captured["method"] == "POST"
     assert captured["url"] == "/api/v1/memory/consolidate"
-    assert len(captured["json"]["summary_notes"]) == 1
-    assert "Discussed project topic" in captured["json"]["summary_notes"][0]
+    assert "Discussed project topic" not in str(captured["json"])
+
+    with patch("httpx.AsyncClient.request", side_effect=_fake_request):
+        assert client.post("/api/v1/memory/organize").status_code == 200
+    assert captured["url"] == "/api/v1/router/memory/organize"
 
 
 def test_internal_proactive_event_persists_chat_and_pushes_ws(isolated_chat_store):

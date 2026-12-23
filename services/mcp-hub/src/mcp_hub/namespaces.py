@@ -18,6 +18,7 @@ from mcp_core.server import MCPNamespaceServer
 from mcp_hub.config import settings
 from mcp_hub.document_lookup import find_info_in_files
 from mcp_hub.events import mcp_event_hub
+from mcp_hub.memory_tools import register_memory_tools
 from mcp_hub.planner_tools import register_planner_tools
 from mcp_hub.web_tools import page_result, search_result
 
@@ -689,7 +690,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     )
     mem.register_tool(
         "consolidate_memory",
-        "Organize cognitive memory tiers (expire stale working items, promote STM->LTM, deduplicate, archive).",
+        "Quick upkeep of the memory without a language model: archive old entries and exact duplicates.",
         lambda _a, correlation_id=None: _http_post(
             settings.AUTOMATION_SERVICE_URL,
             "/api/v1/memory/consolidate",
@@ -707,6 +708,8 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
         ),
         read_only=True,
     )
+
+    register_memory_tools(mem)
 
     # 6. /mcp/workflows
     wfs = MCPNamespaceServer(

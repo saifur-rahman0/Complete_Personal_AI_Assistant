@@ -1,26 +1,24 @@
-from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 import logging
-import time
 from typing import Any, Dict, List, Optional
 import uuid
-import httpx
-from core_security.http_tls import shared_ssl_context
 from contracts.memory.models import (
+    MemoryApplyRequest,
+    MemoryApplyResponse,
     MemoryCategory,
     MemoryConsolidateRequest,
     MemoryConsolidateResponse,
     MemoryEntryCreate,
     MemoryEntryResponse,
     MemoryEntryUpdate,
-    MemoryEventResponse,
+    MemoryOperation,
     MemoryRecallRequest,
     MemoryRecallResponse,
     MemorySearchRequest,
     MemoryStatsResponse,
     MemoryTier,
 )
-from automation_service.config import settings
+from automation_service.domain.memory_embedding import MemoryEmbedder, is_local_vector
 from automation_service.domain.memory_budget import (
     build_core_memory_block,
     is_durable_fact,
@@ -31,29 +29,52 @@ from automation_service.repository.memory_scoring import (
     cosine_similarity,
     infer_tier,
     lexical_overlap_score,
-    local_semantic_embedding,
     normalize_content_signature,
-    score_memory_entry,
 )
 
 logger = logging.getLogger("automation_service.memory")
 
 
+# Below this score a memory has nothing to do with the question.
+_RELEVANT = 0.32
+_CLEARLY_RELEVANT = 0.5
+_CORE_CHARS = 900
+_CONTEXT_CHARS = 2000
+_MAX_WORKING = 8
+_VECTORS_REFRESHED_PER_RUN = 40
+_NEVER_RECALLED = ("forgotten", "replaced_by", "superseded_reason", "noise")
+# Tags that say the user asked for this memory. They follow it when it is merged into another entry.
+_KEPT_TAGS = {"explicit_user_memory", "standing_instruction", "pinned", "core"}
+_NOT_WORTH_KEEPING = {"about_the_assistant", "passing_state", "transient_tool_output", "transient_system_log", "transient_telemetry"}
+_ORGANIZED = "memory_organized"
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def is_recallable(entry: MemoryEntryResponse) -> bool:
+    """False for archived entries that were forgotten, replaced by a newer one, or judged to be noise."""
+    return not any((entry.metadata or {}).get(key) for key in _NEVER_RECALLED)
+
+
+def _slot_of(entry: MemoryEntryResponse) -> str:
+    return str((entry.metadata or {}).get("slot_key") or "").strip().lower()
+
+
 class ContextualMemoryStore:
     """
-    Self-managed cognitive memory service supporting:
-      - Working Memory (active goals, scratchpad, current session state)
-      - Short-Term Memory (recent episodes & reasoning observations)
-      - Long-Term Memory (durable facts, preferences, procedural skills)
-      - Archival Memory (compressed summaries & cold historical records)
-      - Recall Reinforcement & Consolidation (STM -> LTM promotion, dedup, aging)
+    The assistant's memory about the user:
+      - Working: what this session is about. One entry per slot, archived after a few hours.
+      - Short-term: things that matter for some days. Archived after about a week without a change.
+      - Long-term: lasting facts, preferences and standing rules.
+      - Archive: everything that is no longer active. Nothing is deleted unless the user does it on the Memory page.
+    A short-term entry becomes long-term only when the user says it again, never because it was recalled often.
     """
 
     def __init__(self, repo=memory_repo) -> None:
         self.repo = repo
-        self._embed_cache: "OrderedDict[str, List[float]]" = OrderedDict()
-        self._ollama_down_until: float = 0.0
-        self._gemini_embed_down_until: float = 0.0
+        self._embedder = MemoryEmbedder()
 
     def _get_repo(self):
         return self.repo
@@ -76,17 +97,31 @@ class ContextualMemoryStore:
                     "fact_gate_rejected_ltm",
                     f"Demoted/skipped non-durable LTM candidate ({gate_reason}): {req.content[:65]}",
                 )
-                target_tier = MemoryTier.SHORT_TERM
+                if gate_reason in _NOT_WORTH_KEEPING:
+                    target_tier = MemoryTier.ARCHIVAL
+                    req = req.model_copy(update={"metadata": {**(req.metadata or {}), "noise": gate_reason}})
+                else:
+                    target_tier = MemoryTier.SHORT_TERM
 
         vector = self._get_embedding(req.content)
 
         # 1. Check slot supersession (e.g., user changed an explicit preference/fact slot)
         slot_key = str((req.metadata or {}).get("slot_key") or "").strip().lower()
+        superseded: set[str] = set()
         existing_active = repo.list(include_archived=False)
-        if slot_key:
+        if slot_key and target_tier == MemoryTier.WORKING:
+            current = next(
+                (e for e in existing_active if e.tier == MemoryTier.WORKING and _slot_of(e) == slot_key), None
+            )
+            if current is not None:
+                # The focus of the session just moves on; its former wording is worth nothing later.
+                return repo.save(
+                    current.model_copy(update={"content": req.content.strip(), "importance": req.importance, "updated_at": now}),
+                    vector=vector,
+                )
+        if slot_key and target_tier != MemoryTier.ARCHIVAL:
             for prev in existing_active:
-                prev_slot = str((prev.metadata or {}).get("slot_key") or "").strip().lower()
-                if prev_slot == slot_key and prev.content.strip().lower() != req.content.strip().lower():
+                if _slot_of(prev) == slot_key and prev.content.strip().lower() != req.content.strip().lower():
                     archived_prev = prev.model_copy(
                         update={
                             "tier": MemoryTier.ARCHIVAL,
@@ -96,6 +131,7 @@ class ContextualMemoryStore:
                         }
                     )
                     repo.save(archived_prev)
+                    superseded.add(prev.id)
                     repo.log_event(
                         "superseded_to_archival",
                         f"Archived outdated memory for slot '{slot_key}': {prev.content[:60]}",
@@ -104,6 +140,7 @@ class ContextualMemoryStore:
 
         # 2. Smart deduplication & reinforcement
         sig = normalize_content_signature(req.content)
+        existing_active = [e for e in existing_active if e.id not in superseded] if target_tier != MemoryTier.ARCHIVAL else []
         vecs = repo.get_vectors([e.id for e in existing_active])
         for prev in existing_active:
             prev_sig = normalize_content_signature(prev.content)
@@ -111,9 +148,10 @@ class ContextualMemoryStore:
             lex_sim = lexical_overlap_score(req.content, prev.content)
             if (sig and prev_sig == sig) or vec_sim >= 0.91 or lex_sim >= 0.88:
                 merged_tags = sorted(set((prev.tags or []) + (req.tags or [])))
-                merged_meta = {**(prev.metadata or {}), **(req.metadata or {})}
-                new_tier = prev.tier
-                if prev.tier == MemoryTier.SHORT_TERM and prev.recall_count + 1 >= 2:
+                mentions = int((prev.metadata or {}).get("mentions") or 1) + 1
+                merged_meta = {**(prev.metadata or {}), **(req.metadata or {}), "mentions": mentions}
+                new_tier = MemoryTier.LONG_TERM if target_tier == MemoryTier.LONG_TERM else prev.tier
+                if prev.tier == MemoryTier.SHORT_TERM and mentions >= 2:
                     durable, _ = is_durable_fact(
                         prev.content,
                         category=prev.category,
@@ -145,16 +183,8 @@ class ContextualMemoryStore:
         # 3. Cap active Working Memory to keep scratchpad focused
         if target_tier == MemoryTier.WORKING:
             working_items = repo.list(tier=MemoryTier.WORKING, include_archived=False)
-            if len(working_items) >= 8:
-                for stale in working_items[7:]:
-                    demoted = stale.model_copy(
-                        update={
-                            "tier": MemoryTier.SHORT_TERM if stale.importance >= 0.6 else MemoryTier.ARCHIVAL,
-                            "archived": stale.importance < 0.6,
-                            "updated_at": now,
-                        }
-                    )
-                    repo.save(demoted)
+            for stale in working_items[_MAX_WORKING - 1 :]:
+                repo.save(stale.model_copy(update={"tier": MemoryTier.ARCHIVAL, "archived": True}))
 
         entry = MemoryEntryResponse(
             id=str(uuid.uuid4()),
@@ -219,125 +249,71 @@ class ContextualMemoryStore:
         return deleted
 
     def search_memory(self, req: MemorySearchRequest) -> List[MemoryEntryResponse]:
-        repo = self._get_repo()
-        query_vector = self._get_embedding(req.query)
-        return repo.search(
+        found = self._get_repo().search(
             query=req.query,
-            query_vector=query_vector,
+            query_vector=self._get_embedding(req.query),
             category=req.category,
             tier=req.tier,
             include_archived=req.include_archived,
-            limit=req.limit,
+            limit=req.limit * 4,
             min_similarity=req.min_similarity,
         )
+        return [e for e in found if is_recallable(e)][: req.limit]
 
     def recall_context(self, req: MemoryRecallRequest) -> MemoryRecallResponse:
+        """
+        What the model should know for this question: who the user is (always), the memories that have to do with it,
+        what the session is about, and the newest events of the last days.
+        """
         repo = self._get_repo()
-        query_vector = self._get_embedding(req.query)
         now = datetime.now(timezone.utc)
-        trace: List[str] = []
-
-        # 1. Working Memory: always keep recent active scratchpad context
-        working_all = repo.list(tier=MemoryTier.WORKING, include_archived=False)
-        working = working_all[: req.limit_per_tier]
-        if working:
-            trace.append(f"Working Memory loaded {len(working)} active scratchpad item(s).")
-
-        # 2. Short-Term Memory: blend semantic relevance with most recent episodic items
-        stm_matches = repo.search(
-            query=req.query,
-            query_vector=query_vector,
-            tier=MemoryTier.SHORT_TERM,
-            include_archived=False,
-            limit=req.limit_per_tier,
-            min_similarity=0.14,
-        )
-        stm_recent = repo.list(tier=MemoryTier.SHORT_TERM, include_archived=False)[:2]
-        seen_stm = {e.id for e in stm_matches}
-        short_term = list(stm_matches) + [e for e in stm_recent if e.id not in seen_stm]
-        short_term = short_term[: req.limit_per_tier]
-
-        # 3. Long-Term Memory: facts, preferences, procedural habits, reasoning
-        long_term = repo.search(
-            query=req.query,
-            query_vector=query_vector,
-            tier=MemoryTier.LONG_TERM,
-            include_archived=False,
-            limit=req.limit_per_tier + 1,
-            min_similarity=0.15,
-        )
-        # Always include highest-importance pinned/preference items if query is broad
-        if len(long_term) < req.limit_per_tier:
-            ltm_all = repo.list(tier=MemoryTier.LONG_TERM, include_archived=False)
-            top_prefs = [
-                e for e in sorted(ltm_all, key=lambda x: (x.importance, x.recall_count), reverse=True)
-                if e.importance >= 0.75 and e.id not in {m.id for m in long_term}
-            ]
-            long_term.extend(top_prefs[: max(0, req.limit_per_tier - len(long_term))])
-
-        # 4. Archival Memory: cold historical digests only when relevant
-        archival: List[MemoryEntryResponse] = []
-        if req.include_archival:
-            archival = repo.search(
+        limit = req.limit_per_tier
+        active = [e for e in repo.list(include_archived=False) if is_recallable(e)]
+        hits = [
+            e
+            for e in repo.search(
                 query=req.query,
-                query_vector=query_vector,
-                tier=MemoryTier.ARCHIVAL,
-                include_archived=True,
-                limit=max(2, req.limit_per_tier - 1),
-                min_similarity=0.25,
+                query_vector=self._get_embedding(req.query),
+                include_archived=req.include_archival,
+                limit=200,
+                min_similarity=_RELEVANT,
             )
+            if is_recallable(e)
+        ]
 
-        # 5. Recall reinforcement & autonomous STM -> LTM graduation
-        recalled_ids = [e.id for e in (short_term + long_term + archival)]
-        if req.reinforce and recalled_ids:
-            updated_entries = repo.record_recall(recalled_ids)
-            for item in updated_entries:
-                if item.tier == MemoryTier.SHORT_TERM and (item.recall_count >= 3 or item.importance >= 0.78):
-                    durable, _ = is_durable_fact(
-                        item.content,
-                        category=item.category,
-                        source=item.source,
-                        tags=item.tags,
-                    )
-                    if not durable:
-                        continue
-                    promoted = item.model_copy(
-                        update={
-                            "tier": MemoryTier.LONG_TERM,
-                            "updated_at": now,
-                        }
-                    )
-                    repo.save(promoted)
-                    trace.append(f"Auto-promoted Short-Term memory '{promoted.content[:40]}...' to Long-Term.")
-                    repo.log_event(
-                        "auto_promoted_to_long_term",
-                        f"Promoted after {promoted.recall_count} recalls: {promoted.content[:65]}",
-                        memory_id=promoted.id,
-                    )
-            trace.append(f"Reinforced {len(updated_entries)} recalled memories.")
+        def _hits(tier: MemoryTier, count: int, at_least: float = _RELEVANT) -> List[MemoryEntryResponse]:
+            wanted = [
+                e for e in hits
+                if (MemoryTier.ARCHIVAL if e.archived else e.tier) == tier and (e.similarity or 0.0) >= at_least
+            ]
+            return wanted[:count]
 
-        formatted_context = self._format_recalled_prompt_block(
-            working=working,
-            short_term=short_term,
-            long_term=long_term,
-            archival=archival,
-        )
-        # Ensure budgeted Core Memory facts/preferences are present when recall is sparse
-        if len(formatted_context) < 1000:
-            core_candidates = repo.list(tier=MemoryTier.LONG_TERM, include_archived=False)
-            core_block = build_core_memory_block(
-                core_candidates,
-                max_chars=max(240, 1200 - len(formatted_context)),
-            )
-            if core_block and not formatted_context:
-                formatted_context = core_block
+        fresh_since = now - timedelta(hours=MemoryConsolidateRequest().working_ttl_hours)
+        working = [e for e in active if e.tier == MemoryTier.WORKING and _aware(e.updated_at) >= fresh_since][:limit]
+        long_term = _hits(MemoryTier.LONG_TERM, limit + 1)
+        short_term = _hits(MemoryTier.SHORT_TERM, limit)
+        known = {e.id for e in short_term}
+        newest = [e for e in active if e.tier == MemoryTier.SHORT_TERM and e.id not in known][:2]
+        short_term = (short_term + newest)[:limit]
+        archival = _hits(MemoryTier.ARCHIVAL, 2, _CLEARLY_RELEVANT) if req.include_archival else []
+
+        related_ids = {e.id for e in long_term}
+        core = build_core_memory_block([e for e in active if e.id not in related_ids], max_chars=_CORE_CHARS)
+        recalled = [e.id for e in long_term + archival] + sorted(known)
+        if req.reinforce and recalled:
+            repo.record_recall(recalled)
         return MemoryRecallResponse(
             working=working,
             short_term=short_term,
             long_term=long_term,
             archival=archival,
-            formatted_context=formatted_context,
-            reasoning_trace=trace,
+            formatted_context=self._format_recalled_prompt_block(
+                core=core, working=working, short_term=short_term, long_term=long_term, archival=archival
+            ),
+            reasoning_trace=[
+                f"{len(long_term)} long-term, {len(short_term)} short-term, {len(working)} working and "
+                f"{len(archival)} archived memories; profile of {len(core)} characters."
+            ],
         )
 
     def get_core_memory_block(self, *, max_chars: int = 1200) -> str:
@@ -380,17 +356,11 @@ class ContextualMemoryStore:
         (one memory item per non-empty line, deduplicated case-insensitively).
         """
         repo = self._get_repo()
-        existing = repo.list(include_archived=True)
-        removed = 0
-        for item in existing:
-            is_match = (
-                (item.archived or item.tier == MemoryTier.ARCHIVAL)
-                if tier == MemoryTier.ARCHIVAL
-                else (not item.archived and item.tier == tier)
-            )
-            if is_match:
-                if repo.delete(item.id):
-                    removed += 1
+        existing = [
+            item
+            for item in repo.list(include_archived=True)
+            if ((item.archived or item.tier == MemoryTier.ARCHIVAL) if tier == MemoryTier.ARCHIVAL else (not item.archived and item.tier == tier))
+        ]
 
         # Parse non-empty lines, stripping optional leading bullet markers
         lines: List[str] = []
@@ -401,7 +371,7 @@ class ContextualMemoryStore:
                 cleaned = cleaned[2:].strip()
             if not cleaned:
                 continue
-            sig = cleaned.lower()
+            sig = " ".join(cleaned.split()).lower()
             if sig in seen_sigs:
                 continue
             seen_sigs.add(sig)
@@ -414,10 +384,19 @@ class ContextualMemoryStore:
             MemoryTier.ARCHIVAL: MemoryCategory.SUMMARY,
         }.get(tier, MemoryCategory.NOTE)
 
+        # Lines the user did not touch keep their entry, with its age, tags and vector.
+        kept_lines: set[str] = set()
+        removed = 0
+        for item in existing:
+            line = " ".join((item.content or "").split()).lower()
+            if line in seen_sigs:
+                kept_lines.add(line)
+            elif repo.delete(item.id):
+                removed += 1
+        new_lines = [line for line in lines if " ".join(line.split()).lower() not in kept_lines]
+
         now = datetime.now(timezone.utc)
-        saved_count = 0
-        for line in lines:
-            vec = self._get_embedding(line)
+        for line, vec in zip(new_lines, self._embedder.embed_many(new_lines)):
             entry = MemoryEntryResponse(
                 id=str(uuid.uuid4()),
                 content=line,
@@ -436,16 +415,15 @@ class ContextualMemoryStore:
                 last_accessed_at=None,
             )
             repo.save(entry, vector=vec)
-            saved_count += 1
 
         repo.log_event(
             "tier_document_saved",
-            f"Saved {tier.value} memory box ({saved_count} line(s), replaced {removed} old entries).",
+            f"Saved {tier.value} memory box ({len(lines)} line(s), {len(new_lines)} new, {removed} removed).",
         )
         return {
             "tier": tier.value,
             "removed": removed,
-            "saved": saved_count,
+            "saved": len(lines),
             "text": "\n".join(lines),
         }
 
@@ -503,56 +481,29 @@ class ContextualMemoryStore:
             )
             notes.append(f"Stored archival summary: {text[:60]}")
 
-        # 2. Expire stale Working Memory
+        # 2. The focus of a finished session goes to the archive
         cutoff = now - timedelta(hours=req.working_ttl_hours)
         for item in repo.list(tier=MemoryTier.WORKING, include_archived=False):
-            ref = item.updated_at if item.updated_at.tzinfo else item.updated_at.replace(tzinfo=timezone.utc)
-            if ref < cutoff:
-                new_tier = MemoryTier.SHORT_TERM if item.importance >= 0.65 else MemoryTier.ARCHIVAL
-                repo.save(
-                    item.model_copy(
-                        update={
-                            "tier": new_tier,
-                            "archived": (new_tier == MemoryTier.ARCHIVAL),
-                            "updated_at": now,
-                        }
-                    )
-                )
+            if _aware(item.updated_at) < cutoff:
+                repo.save(item.model_copy(update={"tier": MemoryTier.ARCHIVAL, "archived": True}))
                 expired_working += 1
 
-        # 3. Promote high-value durable Short-Term -> Long-Term (gated by is_durable_fact)
-        stm_items = repo.list(tier=MemoryTier.SHORT_TERM, include_archived=False)
+        # 3. Short-term entries that the user said more than once become long-term
         remaining_stm: List[MemoryEntryResponse] = []
-        for item in stm_items:
-            meets_threshold = (
-                item.recall_count >= req.stm_promotion_threshold
-                or (item.importance >= 0.78 and item.confidence >= 0.8)
-            )
-            durable = False
-            if meets_threshold:
-                durable, _reason = is_durable_fact(
-                    item.content,
-                    category=item.category,
-                    source=item.source,
-                    tags=item.tags,
-                )
-            if meets_threshold and durable:
-                repo.save(item.model_copy(update={"tier": MemoryTier.LONG_TERM, "updated_at": now}))
+        for item in repo.list(tier=MemoryTier.SHORT_TERM, include_archived=False):
+            said_again = int((item.metadata or {}).get("mentions") or 1) >= req.stm_promotion_threshold
+            if said_again and is_durable_fact(item.content, category=item.category, source=item.source, tags=item.tags)[0]:
+                repo.save(item.model_copy(update={"tier": MemoryTier.LONG_TERM}))
                 promoted += 1
-                repo.log_event(
-                    "consolidated_stm_to_ltm",
-                    f"Promoted STM -> LTM: {item.content[:65]}",
-                    memory_id=item.id,
-                )
+                repo.log_event("consolidated_stm_to_ltm", f"Promoted STM -> LTM: {item.content[:65]}", memory_id=item.id)
             else:
                 remaining_stm.append(item)
 
-        # 4. Compress excess older low-importance STM into Archival
-        if len(remaining_stm) > req.stm_max_active:
-            # remaining_stm is sorted newest-first; archive tail items with lower importance
-            excess = remaining_stm[req.stm_max_active :]
-            for old in excess:
-                repo.save(old.model_copy(update={"tier": MemoryTier.ARCHIVAL, "archived": True, "updated_at": now}))
+        # 4. Old short-term entries, and those beyond the limit, go to the archive (the list is newest first)
+        stm_cutoff = now - timedelta(days=req.stm_ttl_days)
+        for position, old in enumerate(remaining_stm):
+            if position >= req.stm_max_active or _aware(old.updated_at) < stm_cutoff:
+                repo.save(old.model_copy(update={"tier": MemoryTier.ARCHIVAL, "archived": True}))
                 archived += 1
 
         # 5. Deduplicate active LTM memories
@@ -565,16 +516,17 @@ class ContextualMemoryStore:
                 repo.save(
                     keeper.model_copy(
                         update={
-                            "recall_count": keeper.recall_count + item.recall_count + 1,
+                            "recall_count": keeper.recall_count + item.recall_count,
                             "importance": max(keeper.importance, item.importance),
-                            "updated_at": now,
                         }
                     )
                 )
-                repo.delete(item.id)
+                self._archive_replaced(item, keeper.id)
                 deduped += 1
             elif sig:
                 kept_sigs[sig] = item
+
+        self._refresh_local_vectors()
 
         if promoted or archived or deduped or expired_working:
             summary_msg = (
@@ -592,105 +544,170 @@ class ContextualMemoryStore:
             notes=notes,
         )
 
+    def _archive_replaced(self, entry: MemoryEntryResponse, replaced_by: str) -> None:
+        self._get_repo().save(
+            entry.model_copy(
+                update={
+                    "tier": MemoryTier.ARCHIVAL,
+                    "archived": True,
+                    "metadata": {**(entry.metadata or {}), "replaced_by": replaced_by},
+                }
+            )
+        )
+
+    def _refresh_local_vectors(self) -> None:
+        """Entries stored while the embedding model was unreachable get their real vector later."""
+        repo = self._get_repo()
+        active = repo.list(include_archived=False)
+        vectors = repo.get_vectors([e.id for e in active])
+        waiting = [e for e in active if e.id in vectors and is_local_vector(vectors[e.id])][:_VECTORS_REFRESHED_PER_RUN]
+        if not waiting:
+            return
+        for entry, vector in zip(waiting, self._embedder.embed_many([e.content for e in waiting])):
+            if not is_local_vector(vector):
+                repo.save(entry, vector=vector)
+
+    def stats(self) -> MemoryStatsResponse:
+        repo = self._get_repo()
+        stored = 0
+        organized_at: Optional[datetime] = None
+        for event in repo.list_events(limit=500):
+            if event.event_type == _ORGANIZED:
+                organized_at = event.created_at
+                break
+            if event.event_type in ("stored_long_term", "stored_short_term"):
+                stored += 1
+        return repo.stats().model_copy(update={"last_organized_at": organized_at, "stored_since_organized": stored})
+
+    def apply_operations(self, req: MemoryApplyRequest) -> MemoryApplyResponse:
+        """
+        Applies the changes that the memory curator (or the user, by voice or chat) decided on.
+        A new entry is saved before the ones it replaces are archived, so an interruption can only leave a duplicate.
+        """
+        repo = self._get_repo()
+        result = MemoryApplyResponse()
+        by_id = {e.id: e for e in repo.list(include_archived=True)}
+        additions = [op for op in req.operations if op.op == "add" and (op.content or "").strip()]
+        vectors = dict(zip(map(id, additions), self._embedder.embed_many([str(op.content) for op in additions])))
+
+        for op in req.operations:
+            if op.op == "add":
+                if id(op) not in vectors:
+                    result.skipped.append("add without content")
+                    continue
+                entry = self._add_replacing(op, req.source, vectors[id(op)], by_id, result)
+                by_id[entry.id] = entry
+                result.entries.append(entry)
+                result.added += 1
+                continue
+            target = by_id.get(op.id or "")
+            if target is None:
+                result.skipped.append(f"{op.op}: no memory with id {op.id}")
+            elif op.op == "archive":
+                meta = {**(target.metadata or {}), "archived_reason": op.reason or "no longer needed"}
+                if op.forget:
+                    meta["forgotten"] = True
+                by_id[target.id] = repo.save(
+                    target.model_copy(update={"tier": MemoryTier.ARCHIVAL, "archived": True, "metadata": meta})
+                )
+                result.archived += 1
+                repo.log_event("archived_memory", f"{op.reason or 'Archived'}: {target.content[:90]}", memory_id=target.id)
+            else:
+                tier = op.tier if op.tier != MemoryTier.ARCHIVAL else MemoryTier.LONG_TERM
+                meta = {k: v for k, v in (target.metadata or {}).items() if k not in (*_NEVER_RECALLED, "archived_reason")}
+                restored = repo.save(
+                    target.model_copy(
+                        update={"tier": tier, "archived": False, "metadata": meta, "updated_at": datetime.now(timezone.utc)}
+                    )
+                )
+                by_id[target.id] = restored
+                result.entries.append(restored)
+                result.restored += 1
+                repo.log_event("restored_memory", f"Restored: {target.content[:90]}", memory_id=target.id)
+
+        if req.organized:
+            repo.log_event(
+                _ORGANIZED,
+                f"Tidied the memory: {result.added} kept or rewritten, {result.archived} archived, {result.restored} brought back.",
+            )
+        return result
+
+    def _add_replacing(
+        self,
+        op: MemoryOperation,
+        source: str,
+        vector: List[float],
+        by_id: Dict[str, MemoryEntryResponse],
+        result: MemoryApplyResponse,
+    ) -> MemoryEntryResponse:
+        repo = self._get_repo()
+        now = datetime.now(timezone.utc)
+        content = str(op.content).strip()
+        signature = normalize_content_signature(content)
+        replaced = [by_id[i] for i in dict.fromkeys(op.replaces) if i in by_id]
+        slot = (op.slot_key or "").strip().lower()
+        if slot and op.tier != MemoryTier.ARCHIVAL:
+            # A slot holds one value, e.g. the user's name; an older value is outdated.
+            seen = {e.id for e in replaced}
+            replaced += [e for e in by_id.values() if not e.archived and _slot_of(e) == slot and e.id not in seen]
+        same = next((e for e in replaced if normalize_content_signature(e.content) == signature), None) or next(
+            (e for e in by_id.values() if not e.archived and normalize_content_signature(e.content) == signature), None
+        )
+        tags = sorted({t for e in replaced for t in e.tags if t in _KEPT_TAGS} | set(same.tags if same else []))
+        meta: Dict[str, Any] = {**((same.metadata or {}) if same else {}), **({"slot_key": slot} if slot else {})}
+        for key in (*_NEVER_RECALLED, "archived_reason"):
+            meta.pop(key, None)
+        entry = MemoryEntryResponse(
+            id=same.id if same else str(uuid.uuid4()),
+            content=content,
+            category=op.category,
+            tier=op.tier,
+            importance=op.importance,
+            confidence=max([0.85, *(e.confidence for e in replaced)]),
+            recall_count=same.recall_count if same else 0,
+            source=same.source if same else source,
+            tags=tags,
+            archived=op.tier == MemoryTier.ARCHIVAL,
+            metadata=meta,
+            created_at=min([same.created_at if same else now, *(e.created_at for e in replaced)], key=_aware),
+            updated_at=same.updated_at if same and not same.archived else now,
+            last_accessed_at=same.last_accessed_at if same else None,
+        )
+        repo.save(entry, vector=vector)
+        for old in replaced:
+            if old.id != entry.id:
+                self._archive_replaced(old, entry.id)
+                if not old.archived:
+                    result.archived += 1
+        if same is None:
+            merged = f" (from {len(replaced)} older)" if replaced else ""
+            repo.log_event(f"stored_{op.tier.value}", f"[{source}] {content[:110]}{merged}", memory_id=entry.id)
+        return entry
+
     @staticmethod
     def _format_recalled_prompt_block(
         *,
+        core: str,
         working: List[MemoryEntryResponse],
         short_term: List[MemoryEntryResponse],
         long_term: List[MemoryEntryResponse],
         archival: List[MemoryEntryResponse],
     ) -> str:
-        sections: List[str] = []
-
-        def _fmt(entries: List[MemoryEntryResponse], prefix: str) -> str:
-            lines = [prefix]
-            for e in entries:
-                lines.append(f"- [{e.category.value}] {e.content}")
-            return "\n".join(lines)
-
-        if working:
-            sections.append(_fmt(working[:4], "[Working Memory — Active Focus & State]"))
-        if short_term:
-            sections.append(_fmt(short_term[:4], "[Short-Term Memory — Recent Episodes & Reasoning]"))
-        if long_term:
-            sections.append(_fmt(long_term[:5], "[Long-Term Memory — User Facts, Preferences & Skills]"))
-        if archival:
-            sections.append(_fmt(archival[:3], "[Archival Memory — Historical Recall]"))
-
+        """The most useful parts come first, because the text is cut at a fixed length."""
+        sections = [core] if core else []
+        for heading, entries in (
+            ("[Long-Term Memory — Related to this question]", long_term),
+            ("[Working Memory — What this session is about]", working),
+            ("[Short-Term Memory — The last days]", short_term),
+            ("[Archival Memory — Older, may be outdated]", archival),
+        ):
+            if entries:
+                sections.append("\n".join([heading, *(f"- [{e.category.value}] {e.content}" for e in entries)]))
         joined = "\n\n".join(sections)
-        if len(joined) > 1500:
-            joined = joined[:1497].rstrip() + "..."
-        return joined
+        return joined if len(joined) <= _CONTEXT_CHARS else joined[: _CONTEXT_CHARS - 3].rstrip() + "..."
 
     def _get_embedding(self, text: str) -> List[float]:
-        """
-        Generates semantic embedding vectors:
-        1. Local cached hit
-        2. Local Ollama (when reachable)
-        3. Gemini Embedding (gemini-embedding-001 when GEMINI_API_KEY configured)
-        4. Multilingual offline char-3gram hashing vector fallback (always available)
-        """
-        key = " ".join((text or "").lower().split())[:400]
-        if key in self._embed_cache:
-            self._embed_cache.move_to_end(key)
-            return self._embed_cache[key]
-
-        vec: Optional[List[float]] = None
-        now_m = time.monotonic()
-
-        # Optional local Ollama embedding
-        if settings.EMBEDDING_PROVIDER in ("auto", "ollama") and now_m >= self._ollama_down_until:
-            try:
-                with httpx.Client(verify=shared_ssl_context(), base_url=settings.OLLAMA_BASE_URL, timeout=1.2) as client:
-                    res = client.post(
-                        "/api/embeddings",
-                        json={"model": settings.EMBEDDING_MODEL, "prompt": text},
-                    )
-                    if res.status_code == 200 and res.json().get("embedding"):
-                        vec = res.json()["embedding"]
-            except Exception:
-                self._ollama_down_until = now_m + 60.0
-
-        # Gemini multilingual embedding (Bangla + English) if online and configured
-        if vec is None and settings.GEMINI_API_KEY and settings.EMBEDDING_PROVIDER in ("auto", "gemini") and now_m >= self._gemini_embed_down_until:
-            headers = {"Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY}
-            embed_candidates = list(dict.fromkeys([
-                settings.EMBEDDING_MODEL or "gemini-embedding-2",
-                "gemini-embedding-2",
-                "gemini-embedding-001",
-            ]))
-            for model_name in embed_candidates:
-                try:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:embedContent"
-                    payload = {
-                        "model": f"models/{model_name}",
-                        "content": {"parts": [{"text": text[:1000]}]},
-                        "outputDimensionality": 256,
-                    }
-                    with httpx.Client(verify=shared_ssl_context(), timeout=2.5, headers=headers) as client:
-                        res = client.post(url, json=payload)
-                        if res.status_code == 200:
-                            emb = (res.json().get("embedding") or {}).get("values")
-                            if emb:
-                                vec = [float(x) for x in emb]
-                                break
-                        elif res.status_code == 404:
-                            continue
-                        elif res.status_code in (400, 429, 503):
-                            self._gemini_embed_down_until = now_m + (900.0 if res.status_code == 429 else 180.0)
-                            break
-                except Exception:
-                    self._gemini_embed_down_until = now_m + 120.0
-                    break
-
-        if vec is None:
-            vec = local_semantic_embedding(text, dim=128)
-
-        self._embed_cache[key] = vec
-        self._embed_cache.move_to_end(key)
-        if len(self._embed_cache) > 128:
-            self._embed_cache.popitem(last=False)
-        return vec
+        return self._embedder.embed(text)
 
 
 contextual_memory_store = ContextualMemoryStore()

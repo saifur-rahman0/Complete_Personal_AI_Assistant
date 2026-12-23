@@ -259,8 +259,8 @@ class SqliteMemoryRepository:
             with self._connect() as conn:
                 for eid in entry_ids:
                     conn.execute(
-                        "UPDATE memories SET recall_count = recall_count + 1, last_accessed_at = ?, updated_at = ? WHERE id = ?",
-                        (now_iso, now_iso, eid),
+                        "UPDATE memories SET recall_count = recall_count + 1, last_accessed_at = ? WHERE id = ?",
+                        (now_iso, eid),
                     )
                     row = conn.execute("SELECT * FROM memories WHERE id = ?", (eid,)).fetchone()
                     if row:

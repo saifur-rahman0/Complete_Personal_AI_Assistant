@@ -60,8 +60,8 @@ MANAGE_PLANNER_TOOL: Dict[str, Any] = {
             "operation": {"type": "STRING", "description": " | ".join(_OPERATIONS)},
             "item": {"type": "STRING", "description": "Which one: words from its present title, or its id. Needed for everything except list and add."},
             "title": {"type": "STRING", "description": "New or changed title, short, in the user's language."},
-            "notes": {"type": "STRING"},
-            "time_iso": {"type": "STRING", "description": "When a reminder rings: local ISO-8601 with offset."},
+            "notes": {"type": "STRING", "description": "Free text kept with the reminder or task. Reminders have notes too."},
+            "time_iso": {"type": "STRING", "description": "When a reminder rings: local ISO-8601 with offset. Only a time the user gave; ask when none was given."},
             "due_iso": {"type": "STRING", "description": "When a task is due: local ISO-8601 with offset, or 'none' to remove it."},
             "all_day": {"type": "BOOLEAN", "description": "True when the user gave only a date for a task."},
             "remind_iso": {"type": "STRING", "description": "Ring for this task at this time, or 'none' to remove it."},
@@ -175,6 +175,13 @@ def run_planner(args: Dict[str, Any], call_tool: Optional[Callable[..., Any]] = 
     return {"ok": True, "message": result.text}
 
 
+def planner_title(args: Dict[str, Any]) -> str:
+    """What the activity list shows for one operation, e.g. "Add reminder: Call Rahim"."""
+    operation = str(args.get("operation") or MANAGE_PLANNER).replace("_", " ").capitalize()
+    subject = str(args.get("title") or args.get("item") or "").strip()
+    return f"{operation}: {fix_bangla(subject)}" if subject else operation
+
+
 def is_reading(args: Dict[str, Any]) -> bool:
     return str(args.get("operation") or "").startswith("list_")
 
@@ -184,6 +191,8 @@ PLANNER_VOICE_RULES: List[str] = [
     "memory. Only `ok: true` means it happened, so read the message. If it names several matches, ask which one is meant. "
     "'মনে করিয়ে দিও' with a time is a reminder; something to get done ('কাল বিল দিতে হবে') is a task, and with a clock time "
     "add `remind_iso` too. Read lists aloud briefly: how many, then the nearest few, without ids.\n",
+    "- If the user gave no time for a reminder, ASK when it should ring and call nothing yet; never choose a time yourself. "
+    "Reminders and tasks both have notes: pass them in `notes` of `manage_planner`.\n",
     "- A due reminder rings and pops up in the app by itself. NEVER invent a reason why one did not; look it up with "
     "`manage_planner` (`list_reminders`).\n",
 ]

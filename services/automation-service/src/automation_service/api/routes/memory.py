@@ -2,6 +2,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from contracts.memory.models import (
+    MemoryApplyRequest,
+    MemoryApplyResponse,
     MemoryCategory,
     MemoryConsolidateRequest,
     MemoryConsolidateResponse,
@@ -117,13 +119,22 @@ def consolidate_memory(req: MemoryConsolidateRequest = MemoryConsolidateRequest(
     return contextual_memory_store.consolidate(req)
 
 
+@router.post(
+    "/apply",
+    response_model=MemoryApplyResponse,
+    summary="Add, merge, archive or restore several memories at once; nothing is deleted",
+)
+def apply_memory_operations(req: MemoryApplyRequest) -> MemoryApplyResponse:
+    return contextual_memory_store.apply_operations(req)
+
+
 @router.get(
     "/stats",
     response_model=MemoryStatsResponse,
     summary="Get tier counts, learning stats, and backend info",
 )
 def get_memory_stats() -> MemoryStatsResponse:
-    return contextual_memory_store.repo.stats()
+    return contextual_memory_store.stats()
 
 
 @router.get(

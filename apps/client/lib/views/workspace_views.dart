@@ -389,6 +389,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                   ('supervisor', 'Supervisor'),
                   ('file_agent', 'File Agent'),
                   ('desktop_agent', 'Desktop'),
+                  ('screen_agent', 'Screen'),
                   ('research_agent', 'Research'),
                   ('scheduler_agent', 'Scheduler'),
                   ('memory_agent', 'Memory'),
@@ -815,24 +816,19 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
 
   Future<void> _runConsolidation() async {
     setState(() => _isConsolidating = true);
-    final res = await apiService.consolidateMemories();
+    final res = await apiService.organizeMemories();
     if (!mounted) return;
     setState(() => _isConsolidating = false);
     await widget.onRefreshMemories();
     await _loadTierDocuments();
     await _loadTelemetry();
     if (!mounted) return;
-    if (res != null) {
-      final promoted = res['promoted_to_long_term'] ?? 0;
-      final archived = res['archived_count'] ?? 0;
-      final deduped = res['deduplicated_count'] ?? 0;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Consolidated: $promoted promoted, $archived archived, $deduped merged.'),
-          backgroundColor: HudColors.tealDeep,
-        ),
-      );
-    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res?['message']?.toString() ?? 'The memory could not be tidied. Are the services running?'),
+        backgroundColor: res?['ok'] == true ? HudColors.tealDeep : HudColors.raised,
+      ),
+    );
   }
 
   String _tierLabel(String tier, bool archived) {
@@ -908,7 +904,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                   : const Icon(Icons.refresh_rounded, size: 19, color: Colors.white70),
             ),
             IconButton(
-              tooltip: 'Consolidate Memories',
+              tooltip: 'Tidy the memory: merge duplicates, archive noise',
               onPressed: _isConsolidating ? null : _runConsolidation,
               icon: _isConsolidating
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
@@ -1884,6 +1880,14 @@ class _SettingsViewState extends State<SettingsView> {
                   subtitle: Text('Disabled by default; all OS power/close actions always require your approval', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
                   value: widget.characterProfile!.cameraAwarenessEnabled,
                   onChanged: (v) => widget.onUpdateCharacter!({'camera_awareness_enabled': v}),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Jarvis may turn on Screen himself', style: TextStyle(color: Colors.white, fontSize: 13)),
+                  subtitle: Text('He looks when it helps; the Screen switch lights up and private apps stay hidden', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+                  value: widget.characterProfile!.screenAutoEnabled,
+                  onChanged: (v) => widget.onUpdateCharacter!({'screen_auto_enabled': v}),
                 ),
                 const SizedBox(height: 8),
                 Container(

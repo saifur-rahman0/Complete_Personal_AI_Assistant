@@ -72,7 +72,9 @@ def test_voice_says_an_app_opened_when_it_opened(monkeypatch, registry):  # noqa
     async def scenario(client, upstreams, calls):
         _call(upstreams[0], "desktop_action", {"action": "app_launch", "app_name": "notepad"})
         await _until(lambda: _answers(upstreams[0]))
-        assert _answers(upstreams[0])[0] == {"ok": True, "status": "completed", "result": "Opened notepad."}
+        answer = _answers(upstreams[0])[0]
+        assert (answer["ok"], answer["status"], answer["result"]) == (True, "completed", "Opened notepad.")
+        assert "do it now" in answer["next"]  # so that writing in it is not only promised
         assert "action_result" in client.types()
 
     _run(monkeypatch, scenario)

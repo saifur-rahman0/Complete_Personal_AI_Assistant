@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Dict, List, Optional
 from contracts.tasks.models import AgentRole
 from decision_router.agents.base_agent import BaseSpecialistAgent
 from mcp_core import ToolDefinition
+
+logger = logging.getLogger("decision_router.agents.memory")
 
 _IMPERATIVE_TASK_RE = re.compile(
     r"\b(?:read\s+(?:the|my|this|those|all)|open\s+(?:the|my)|search\s+(?:for|the|my)|"
@@ -53,6 +56,11 @@ def is_destructive_clear_request(text: str) -> bool:
 
 def is_memory_inspection_request(text: str) -> bool:
     return bool(_INSPECT_ALL_RE.search(" ".join((text or "").split())))
+
+
+def is_organize_request(text: str) -> bool:
+    low = (text or "").lower()
+    return any(k in low for k in ("consolidate", "organize memor", "clean up memor", "tidy memor", "গুছিয়ে", "গুছিয়ে", "অর্গানাইজ"))
 
 
 class MemoryAgent(BaseSpecialistAgent):
@@ -131,15 +139,6 @@ class MemoryAgent(BaseSpecialistAgent):
                 "arguments": {"content": fact_text, "category": "fact", "tier": "long_term"},
             }
 
-        if any(k in low for k in ("consolidate", "organize memor", "clean up memor", "tidy memor", "গুছিয়ে", "অর্গানাইজ")):
-            return {
-                "thought": "Organizing and consolidating memory tiers via MCP memory namespace",
-                "action": "call_tool",
-                "namespace": "memory",
-                "tool": "consolidate_memory",
-                "arguments": {},
-            }
-
         return {
             "thought": "Recalling cognitive memories via MCP memory namespace",
             "action": "call_tool",
@@ -184,25 +183,39 @@ class MemoryAgent(BaseSpecialistAgent):
                 "taint_level": "trusted",
                 "correlation_id": corr_id,
             }
+        if is_organize_request(goal):
+            # Going over the whole memory takes longer than a tool call may, so it does not go through the hub.
+            outcome = self.organize_memories(correlation_id=correlation_id, force=True)
+            return {
+                "ok": outcome["ok"],
+                "role": self.role,
+                "message": outcome["summary"],
+                "tool_results": [],
+                "taint_level": "trusted",
+                "correlation_id": outcome["correlation_id"],
+            }
         return super().run(goal, context=context, correlation_id=correlation_id)
 
-    def organize_memories(self, *, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-        """Periodic self-organization routine run by MemoryAgent via `/mcp/memory`."""
+    def organize_memories(self, *, correlation_id: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
+        """
+        Upkeep of the whole memory. The quick part follows fixed rules and runs every time. The language model goes over
+        everything only when enough is new, or when the user asks for it (`force`), because the free quota is small.
+        """
         from uuid import uuid4
         from decision_router.agents.orchestrator import agent_orchestrator
+        from decision_router.memory_curator import memory_curator
 
         corr = correlation_id or f"memorg_{uuid4().hex[:8]}"
+        try:
+            with_model = force or memory_curator.is_tidy_due()
+        except Exception as e:
+            logger.info("Could not find out whether the memory needs tidying: %s", type(e).__name__)
+            with_model = False
         agent_orchestrator.mark_worker_started(
-            self.role, task_id=corr, task_title="Organizing memory tiers"
-        )
-        agent_orchestrator.log_trace(
-            self.role,
-            "thought",
-            "Periodic memory organization",
-            "Promoting worthy Short-Term memories, expiring stale Working entries, and deduplicating Long-Term facts.",
-            correlation_id=corr,
+            self.role, task_id=corr, task_title="Tidying the memory" if with_model else "Memory upkeep"
         )
         res = self.call_mcp_tool("memory", "consolidate_memory", {}, correlation_id=corr)
+        ok = res.ok
         if res.ok and isinstance(res.data, dict):
             promoted = int(res.data.get("promoted_to_long_term") or 0)
             archived = int(res.data.get("archived_count") or 0)
@@ -214,6 +227,11 @@ class MemoryAgent(BaseSpecialistAgent):
             )
         else:
             summary = f"Memory organization skipped: {res.error or 'mcp-hub unavailable'}"
-        agent_orchestrator.log_trace(self.role, "reply", "Organization complete", summary, correlation_id=corr)
-        agent_orchestrator.mark_worker_finished(self.role, summary=summary, failed=(not res.ok))
-        return {"ok": res.ok, "summary": summary, "data": res.data, "correlation_id": corr}
+        if with_model:
+            try:
+                ok, summary = memory_curator.tidy()
+            except Exception as e:
+                logger.warning("Tidying the memory failed: %s", type(e).__name__)
+                ok, summary = False, "Tidying the memory did not work, so it was left as it is."
+        agent_orchestrator.mark_worker_finished(self.role, summary=summary, failed=not ok)
+        return {"ok": ok, "summary": summary, "data": res.data, "correlation_id": corr}

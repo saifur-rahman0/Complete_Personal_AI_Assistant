@@ -24,7 +24,9 @@ from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.config import settings
 from decision_router.engines import engine_telemetry
 from decision_router.memory_coordinator import memory_coordinator
+from decision_router.memory_tool import tidy_memory
 from decision_router.skills import skill_registry
+from decision_router.voice.live_sessions import live_sessions
 
 logger = logging.getLogger("decision_router.api.agents")
 router = APIRouter(prefix="/api/v1/router", tags=["agents"])
@@ -54,6 +56,7 @@ class CharacterPatchRequest(BaseModel):
     proactive_enabled: Optional[bool] = None
     awareness_enabled: Optional[bool] = None
     camera_awareness_enabled: Optional[bool] = None
+    screen_auto_enabled: Optional[bool] = None
     min_checkin_gap_minutes: Optional[int] = Field(default=None, ge=1, le=180)
     long_session_alert_hours: Optional[float] = Field(default=None, ge=0.25, le=24.0)
     high_cpu_threshold: Optional[float] = Field(default=None, ge=30.0, le=100.0)
@@ -322,8 +325,33 @@ def evaluate_proactive(req: ProactiveEvaluateRequest) -> ProactiveEvaluateRespon
     return ProactiveEvaluateResponse(triggered=True, event=ev, mood=chosen_mood, gate_reason="; ".join(triggers))
 
 
+def _target_device(device_id: Optional[str]) -> str:
+    return "windows" if device_id in ("any", "", None) else str(device_id)
+
+
+@router.post("/memory/organize", summary="Let the language model merge duplicates and archive noise in the whole memory")
+def organize_memory() -> Dict[str, Any]:
+    return tidy_memory()
+
+
 @router.post("/proactive/reminder-due", summary="Generate a warm natural-language reminder alert matching user chat language")
 def notify_reminder_due(req: ReminderDueRequest) -> Dict[str, Any]:
+    if live_sessions.any_active:
+        # The live voice says it in its own words, so this only tells it what is due.
+        ev = ProactiveCheckInEvent(
+            event_id=f"rem_{(req.reminder_id or uuid4().hex)[:8]}",
+            message=f"{req.title.strip()} ({req.description.strip()})" if req.description else req.title.strip(),
+            mood=CharacterMood.CARING,
+            reason="reminder_due",
+            speak_aloud=False,
+            priority="high",
+            in_live_session=True,
+        )
+        agent_orchestrator.push_gateway_event(
+            GatewayEventType.PROACTIVE_CHECKIN, ev.model_dump(mode="json"), device_id=_target_device(req.device_id)
+        )
+        return {"status": "ok", "message": ev.message, "event_id": ev.event_id}
+
     profile = character_store.get()
     recent_msgs: List[Dict[str, Any]] = []
     gw = (settings.GATEWAY_URL or "").strip().rstrip("/")
@@ -388,10 +416,9 @@ def notify_reminder_due(req: ReminderDueRequest) -> Dict[str, Any]:
         speak_aloud=True,
         priority="high",
     )
-    dev_target = "windows" if req.device_id in ("any", "", None) else req.device_id
     agent_orchestrator.push_gateway_event(
         GatewayEventType.PROACTIVE_CHECKIN,
         ev.model_dump(mode="json"),
-        device_id=dev_target,
+        device_id=_target_device(req.device_id),
     )
     return {"status": "ok", "message": friendly, "event_id": ev.event_id}

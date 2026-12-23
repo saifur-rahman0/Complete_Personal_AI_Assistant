@@ -18,17 +18,21 @@ from core_security.http_tls import shared_ssl_context
 
 from contracts.memory.models import MemoryCategory, MemoryTier
 from contracts.router.models import RouteRequest
+from contracts.tasks.models import AgentRole
+from decision_router.activity import agent_activity, screen_action_title
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.skills import skill_registry
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
-from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PLANNER_VOICE_RULES, REPEAT_PROPERTIES, is_reading, run_planner
+from decision_router.memory_tool import MANAGE_MEMORY, MANAGE_MEMORY_TOOL, MEMORY_VOICE_RULE, TIDY, run_memory, tidy_memory
+from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PLANNER_VOICE_RULES, REPEAT_PROPERTIES, is_reading, planner_title, run_planner, without_ids
 from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, publish_visual
 from decision_router.voice.echo_guard import SelfEchoGuard
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
 from decision_router.voice.fallback_audio import fallback_audio_pipeline
+from decision_router.voice.live_sessions import live_sessions
 from decision_router.voice.live_workflows import live_workflow_registry
 from decision_router.voice.pcm_dsp import adjust_pcm24k_pauses, apply_pcm24k_prosody
 
@@ -48,6 +52,11 @@ _SETTLE_S = 0.45
 _USER_BUSY_WAIT_S = 1.0
 _CONFIRM_SECONDS = 120.0
 _INSPECT_IMAGE_WIDTH = 1280
+_LEARN_BEFORE_START_S = 4.0
+_AFTER_OPENING = (
+    "Only the opening is done. If the user also asked for something in it, such as writing a text, do it now with "
+    "`computer_use_action` before you answer; do not just promise it."
+)
 _MAX_PENDING_CONFIRMATIONS = 4
 # Delegated jobs outlive the voice connection that started them; this keeps their tasks referenced.
 _RUNNING_DELEGATES: "set[asyncio.Task[Any]]" = set()
@@ -282,11 +291,13 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), look after reminders and to-do tasks (`manage_planner`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), look after reminders and to-do tasks (`manage_planner`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`).\n"
-        "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask the user to press **Allow** in the app; the result then arrives by itself. If `inspect_screen` says consent or watch is off, ask for **Screen** in the top bar to be turned on.\n"
+        "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask the user to press **Allow** in the app; the result then arrives by itself. You may look whenever it helps: `inspect_screen` turns **Screen** on by itself, so never ask the user to press it first. Only when it returns `consent_required`, tell the user what its message says. `set_screen_watch` turns Screen on or off when the user asks for that.\n"
+        "- REAL LOOK RULE: Say what is on a page, in a feed or on the screen only after `inspect_screen` showed it to you in this turn. Opening a page or scrolling shows you nothing by itself. To go through a page: look, scroll, look again, up to five times, then name the real titles and sites you saw. `text_on_screen` holds the words of the front window, such as the names in a chat list: when the user asks who or what, answer with those names instead of saying it is unclear. Opening a search page is not research: read the results with `inspect_screen` and list them, or use `research_agent`.\n"
         "- APP RULE: `desktop_action` opens any installed application, web page or window and controls sound and power. When it returns `ok: true`, it worked: say so. NEVER tell the user that something failed unless the tool returned `ok: false`.\n"
         f"{''.join(PLANNER_VOICE_RULES)}"
+        f"{MEMORY_VOICE_RULE}"
         "- WEB RULE: For anything that may have changed (news, office holders, prices, dates), search with `delegate_to_agent` (`research_agent`) before answering. If a search failed and the user asks again, start a NEW search in this turn; never promise to retry later.\n"
         "- DRAWING RULE: You CAN draw. When the user asks to see, draw or map something ('এঁকে দেখাও', 'diagram', 'chart', 'timeline'), or when steps or parts are easier to see than to hear, call `show_visual`. It appears in the app's Visual tab. After `shown: true`, explain it in one or two short sentences instead of reading every item aloud.\n"
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
@@ -301,7 +312,7 @@ def build_live_setup_payload(
         "- Whenever the user asks 'is it finished?' / 'কাজটা কি শেষ হয়েছে?' / 'এখনো হয় নাই কেন?', ALWAYS call `check_task_status` before answering.\n"
         "- Report ONLY facts explicitly present in the returned tool JSON. Always admit honestly when an action failed or is unsupported.\n"
         "- STATUS HONESTY RULE: Whenever the user asks 'হয়েছে?', 'status?', 'why is it taking long?', or follows up on a background agent, ALWAYS call `check_task_status` first. NEVER say 'still running' or 'I'm checking again' without calling the tool.\n"
-        "- IRONCLAD NO-ROLEPLAY RULE: NEVER say 'রিসার্চ এজেন্টকে কাজে লাগিয়ে দিচ্ছি', 'মেমোরি রিসেট করে দিচ্ছি', 'নজরে রাখছি', 'খেয়াল রাখছি', or 'sending to Research Agent' UNLESS you actually emitted the matching tool call (`delegate_to_agent`, `remember_fact`, `check_task_status`, etc.) in THIS turn and got its `toolResponse`. For clearing/deleting all memories, honestly tell the user right away to open **Memory & Knowledge** and click **Clear** on the section they want to erase.\n"
+        "- IRONCLAD NO-ROLEPLAY RULE: NEVER say 'রিসার্চ এজেন্টকে কাজে লাগিয়ে দিচ্ছি', 'মেমোরি রিসেট করে দিচ্ছি', 'নজরে রাখছি', 'খেয়াল রাখছি', or 'sending to Research Agent' UNLESS you actually emitted the matching tool call (`delegate_to_agent`, `remember_fact`, `check_task_status`, etc.) in THIS turn and got its `toolResponse`. For wiping a whole memory section, honestly tell the user right away to open **Memory & Knowledge** and click **Clear** on the section they want to erase.\n"
         "- CRITICAL MEMORY RULE: NEVER claim you saved CV details, email, phone, skills, or facts into memory unless `remember_fact` returned `stored: true` in THIS turn. When saving permanent personal details (name, email, phone, education, GitHub username, skills), ALWAYS pass `tier: 'long_term'` — never `short_term`!\n"
         "- Use `recall_memory` for past topics, preferences, OR when the user asks what is currently in your memory."
         f"{skills_section}"
@@ -343,6 +354,7 @@ def build_live_setup_payload(
                         },
                         DESKTOP_ACTION_TOOL,
                         MANAGE_PLANNER_TOOL,
+                        MANAGE_MEMORY_TOOL,
                         SHOW_VISUAL_TOOL,
                         {
                             "name": "delegate_to_agent",
@@ -521,14 +533,27 @@ def build_live_setup_payload(
                             "name": "inspect_screen",
                             "description": (
                                 "Inspect the user's Windows screen via the connected Screen Agent (`/mcp/computer_use`): "
-                                "captures a privacy-masked frame (when consent + Screen Watch are enabled) and returns "
+                                "turns Screen on by itself if needed, captures a privacy-masked frame and returns "
                                 "visible window/UI element labels with normalized (0..999) coordinates for `computer_use_action`."
                             ),
                             "parameters": {
                                 "type": "OBJECT",
                                 "properties": {
                                     "max_elements": {"type": "INTEGER", "description": "Maximum UI elements to return (default 60)."},
+                                    "user_agreed": {"type": "BOOLEAN", "description": "True only when the user just asked you to look or said yes to it."},
                                 },
+                            },
+                        },
+                        {
+                            "name": "set_screen_watch",
+                            "description": "Turn the app's Screen switch on or off: whether you can see the user's screen. It does not click or type.",
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "enabled": {"type": "BOOLEAN"},
+                                    "user_agreed": {"type": "BOOLEAN", "description": "True only when the user just asked for it or said yes to it."},
+                                },
+                                "required": ["enabled"],
                             },
                         },
                         {
@@ -727,6 +752,11 @@ async def relay_live_voice_session(
 ) -> None:
     """Runs bidirectional audio + tool-calling relay between client WebSocket and Gemini Live."""
     await client_ws.accept()
+    try:
+        # What was just typed or said should already be known here. If it takes longer, it finishes in the background.
+        await asyncio.wait_for(asyncio.to_thread(memory_coordinator.learn_now), timeout=_LEARN_BEFORE_START_S)
+    except asyncio.TimeoutError:
+        logger.info("Learning from the last turns takes longer; the voice session starts without them.")
     recalled_context = await asyncio.to_thread(
         memory_coordinator.recall_for_prompt,
         "user preferences, personal profile, habits, and active focus",
@@ -754,6 +784,8 @@ async def relay_live_voice_session(
     session_screen_consent = bool(screen_consent_granted)
     session_screen_watch = bool(screen_watch_enabled)
     session_screen_mode = "dry_run"
+    # True after the user switched Screen off during this conversation: then it stays off until they agree again.
+    screen_declined = False
     # Risky screen actions that wait for the user's Allow button: id -> (action, expiry).
     pending_screen_actions: "OrderedDict[str, Tuple[Any, float]]" = OrderedDict()
     _clear_emergency_stop()  # ending the previous session set it; a new session is a new request
@@ -769,6 +801,47 @@ async def relay_live_voice_session(
         for bt in list(bg_tasks):
             if not bt.done():
                 bt.cancel()
+
+    async def _set_screen_watch(enabled: bool, *, user_agreed: bool) -> Optional[str]:
+        """Turns the Screen switch on or off for the assistant. Returns why not when it may not turn it on."""
+        nonlocal session_screen_consent, session_screen_watch, screen_declined
+        from windows_agent.actions.screen_stream import screen_stream_service
+
+        if not enabled:
+            session_screen_watch, screen_declined = False, True
+            await client_ws.send_json({"type": "screen_event", "event": "screen_turned_off", "label": "Screen turned off"})
+            return None
+        if should_forward_live_screen_frame(
+            screen_consent_granted=session_screen_consent, screen_watch_enabled=session_screen_watch
+        ):
+            return None
+        if not character_store.get().screen_auto_enabled:
+            return (
+                "The setting 'Jarvis may turn on Screen himself' is off, so only the user can do it: "
+                "ask them to press Screen in the top bar."
+            )
+        if screen_declined and not user_agreed:
+            return "The user turned Screen off in this conversation. Ask whether you may look; after a yes, call again with `user_agreed: true`."
+        session_screen_consent = session_screen_watch = True
+        screen_declined = False
+        screen_stream_service.set_consent(True)
+        agent_orchestrator.log_trace(AgentRole.SCREEN_AGENT.value, "status", "Turned Screen on", "Jarvis wanted to look at the screen")
+        await client_ws.send_json({
+            "type": "screen_event",
+            "event": "screen_turned_on",
+            "label": "Jarvis turned Screen on to look",
+        })
+        return None
+
+    def _launch_bg_tidy() -> None:
+        async def _run() -> None:
+            outcome = await asyncio.to_thread(tidy_memory)
+            await _wait_until_quiet()
+            await _inject_system_turn(f"[SYSTEM UPDATE — memory] {outcome['message']} Tell the user in one short sentence.")
+
+        tidy_task = asyncio.create_task(_run())
+        tool_tasks.add(tidy_task)
+        tidy_task.add_done_callback(tool_tasks.discard)
 
     def _launch_bg_delegate(role: str, task_goal: str, wid: str) -> None:
         from contracts.gateway.models import GatewayEventType
@@ -997,6 +1070,7 @@ async def relay_live_voice_session(
         async def _resolve_screen_confirmation(confirm_id: str, allowed: bool) -> None:
             """Runs or drops a risky screen action after the user pressed Allow or Deny."""
             action, expires = pending_screen_actions.pop(confirm_id, (None, 0.0))
+            done = False
             if action is None or time.monotonic() > expires:
                 outcome = "The request had expired, so nothing was done."
             elif not allowed:
@@ -1005,13 +1079,15 @@ async def relay_live_voice_session(
                 result = await asyncio.to_thread(_execute_screen_action, action, approved=True)
                 done = result.ok and result.status == "executed"
                 outcome = f"The user pressed Allow. {'Done' if done else 'Not done'}: {result.message}"
+            if action is not None:
+                agent_orchestrator.mark_worker_finished(AgentRole.SCREEN_AGENT.value, summary=outcome, failed=not done)
             logger.info("Screen confirmation %s allowed=%s: %s", confirm_id, allowed, outcome)
             await client_ws.send_json({"type": "screen_event", "event": "screen_action_executed", "label": outcome})
             await _wait_until_quiet()
             await _inject_system_turn(f"[SYSTEM UPDATE — screen action] {outcome} Tell the user in one short sentence.")
 
         async def _client_to_gemini() -> None:
-            nonlocal session_screen_consent, session_screen_watch, session_screen_mode
+            nonlocal session_screen_consent, session_screen_watch, session_screen_mode, screen_declined
             while True:
                 msg = await client_ws.receive()
                 if msg.get("type") == "websocket.disconnect":
@@ -1047,7 +1123,10 @@ async def relay_live_voice_session(
                         if "screen_consent_granted" in ctrl:
                             session_screen_consent = bool(ctrl["screen_consent_granted"])
                         if "screen_watch_enabled" in ctrl:
-                            session_screen_watch = bool(ctrl["screen_watch_enabled"])
+                            wanted = bool(ctrl["screen_watch_enabled"])
+                            if wanted != session_screen_watch:
+                                screen_declined = not wanted
+                            session_screen_watch = wanted
                         if ctrl.get("mode"):
                             session_screen_mode = str(ctrl["mode"]).strip().lower()
                         try:
@@ -1163,8 +1242,6 @@ async def relay_live_voice_session(
                                 "response": resp_payload,
                             })
                         elif fn_name == "remember_fact":
-                            from contracts.tasks.models import AgentRole
-
                             content = str(args.get("content") or "").strip()
                             cat_s = str(args.get("category") or "fact").lower()
                             tier_s = str(args.get("tier") or "long_term").lower()
@@ -1218,7 +1295,6 @@ async def relay_live_voice_session(
                             })
                         elif fn_name == "create_reminder":
                             from contracts.router.models import IntentType, RouteDecision
-                            from contracts.tasks.models import AgentRole
                             from decision_router.api.routes.route import _execute_single_decision, _tool_call_to_decision
 
                             base_dec = RouteDecision(
@@ -1258,7 +1334,9 @@ async def relay_live_voice_session(
                                 except Exception as e:
                                     responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
                         elif fn_name == MANAGE_PLANNER:
-                            outcome = await asyncio.to_thread(run_planner, args)
+                            with agent_activity(AgentRole.SCHEDULER_AGENT.value, planner_title(args)) as activity:
+                                outcome = await asyncio.to_thread(run_planner, args)
+                                activity.summary, activity.failed = without_ids(outcome["message"]), not outcome["ok"]
                             logger.info("Live manage_planner: %s ok=%s", args.get("operation"), outcome["ok"])
                             if outcome["ok"] and not is_reading(args):
                                 await client_ws.send_json({
@@ -1268,9 +1346,16 @@ async def relay_live_voice_session(
                                     "task": None,
                                 })
                             responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                        elif fn_name == MANAGE_MEMORY:
+                            if str(args.get("operation") or "").strip().lower() == TIDY:
+                                # Going over the whole memory takes a while; the conversation goes on meanwhile.
+                                _launch_bg_tidy()
+                                outcome = {"ok": True, "status": "running", "message": "Started. The result is reported when it is done."}
+                            else:
+                                outcome = await asyncio.to_thread(run_memory, args)
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == "desktop_action":
                             from contracts.router.models import IntentType, RouteDecision
-                            from contracts.tasks.models import AgentRole
                             from decision_router.api.routes.route import _execute_single_decision, _tool_call_to_decision
 
                             base_dec = RouteDecision(
@@ -1297,12 +1382,13 @@ async def relay_live_voice_session(
                                     )
                                     task_obj = dispatch_res.task
                                     ok_flag = (task_obj.status.value != "failed") if task_obj else True
-                                    # Ensure desktop_agent always records completion (including inline/fast launches)
-                                    agent_orchestrator.mark_worker_finished(
-                                        AgentRole.DESKTOP_AGENT.value,
-                                        summary=dispatch_res.message[:240],
-                                        failed=(not ok_flag),
-                                    )
+                                    if agent_orchestrator.is_working(AgentRole.DESKTOP_AGENT.value):
+                                        # The dispatcher records the end itself, unless the task took longer than it waits.
+                                        agent_orchestrator.mark_worker_finished(
+                                            AgentRole.DESKTOP_AGENT.value,
+                                            summary=dispatch_res.message[:240],
+                                            failed=(not ok_flag),
+                                        )
                                     await client_ws.send_json({
                                         "type": "action_result",
                                         "command": mapped.structured_action or "desktop_action",
@@ -1317,6 +1403,7 @@ async def relay_live_voice_session(
                                             "ok": ok_flag,
                                             "status": task_obj.status.value if task_obj else "completed",
                                             "result": dispatch_res.message,
+                                            **({"next": _AFTER_OPENING} if ok_flag and mapped.structured_action in ("app_launch", "open_url") else {}),
                                         },
                                     })
                                 except Exception as e:
@@ -1331,6 +1418,16 @@ async def relay_live_voice_session(
                                     "response": {
                                         "ok": False,
                                         "error": "Goal cannot be empty. Ask the user what specific topic or file to work on.",
+                                    },
+                                })
+                                continue
+                            if agent_role == AgentRole.SCREEN_AGENT.value:
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {
+                                        "ok": False,
+                                        "error": "You are the Screen Agent's hands: do it now with `inspect_screen` and `computer_use_action`.",
                                     },
                                 })
                                 continue
@@ -1395,7 +1492,6 @@ async def relay_live_voice_session(
                                 })
                         elif fn_name in ("copy_files", "create_folder"):
                             from contracts.router.models import IntentType, RouteDecision
-                            from contracts.tasks.models import AgentRole
                             from decision_router.api.routes.route import _execute_single_decision
 
                             if fn_name == "copy_files":
@@ -1498,7 +1594,6 @@ async def relay_live_voice_session(
                                     "response": {"error": str(e)},
                                 })
                         elif fn_name == "find_info_in_files":
-                            from contracts.tasks.models import AgentRole
                             from decision_router.agents.registry import get_specialist_agent
 
                             file_query = str(args.get("file_query") or "").strip()
@@ -1608,29 +1703,33 @@ async def relay_live_voice_session(
                                     "name": fn_name,
                                     "response": {"error": str(e), "workflows": live_workflow_registry.recent(5)},
                                 })
+                        elif fn_name == "set_screen_watch":
+                            wanted = args.get("enabled") is True
+                            refusal = await _set_screen_watch(wanted, user_agreed=args.get("user_agreed") is True)
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": (
+                                    {"ok": False, "consent_required": True, "message": refusal}
+                                    if refusal
+                                    else {"ok": True, "screen_on": wanted}
+                                ),
+                            })
                         elif fn_name == "inspect_screen":
-                            if not should_forward_live_screen_frame(
-                                screen_consent_granted=session_screen_consent,
-                                screen_watch_enabled=session_screen_watch,
-                            ):
+                            refusal = await _set_screen_watch(True, user_agreed=args.get("user_agreed") is True)
+                            if refusal:
                                 responses.append({
                                     "id": fn_id,
                                     "name": fn_name,
-                                    "response": {
-                                        "ok": False,
-                                        "consent_required": True,
-                                        "message": (
-                                            "Screen Agent IS connected, but Screen Watch is currently OFF or consent has not been granted. "
-                                            "Ask the user to click 'Screen Off' -> 'Screen On' in the top bar and allow Screen Privacy Consent."
-                                        ),
-                                    },
+                                    "response": {"ok": False, "consent_required": True, "message": refusal},
                                 })
-                            else:
-                                max_el = max(10, min(80, int(args.get("max_elements") or 60)))
-                                try:
-                                    from windows_agent.actions.ui_elements import visible_elements
-                                    from windows_agent.actions.screen_stream import screen_stream_service
+                                continue
+                            max_el = max(10, min(80, int(args.get("max_elements") or 60)))
+                            try:
+                                from windows_agent.actions.ui_elements import read_screen
+                                from windows_agent.actions.screen_stream import screen_stream_service
 
+                                with agent_activity(AgentRole.SCREEN_AGENT.value, "Look at the screen") as activity:
                                     screen_stream_service.set_consent(True)
                                     screen_stream_service.max_width = _INSPECT_IMAGE_WIDTH
                                     pkt = await asyncio.to_thread(
@@ -1638,47 +1737,53 @@ async def relay_live_voice_session(
                                         include_unchanged=True,
                                         include_image=True,
                                     )
-                                    elems = await asyncio.to_thread(visible_elements, max_el)
-                                    if pkt.image_base64 and pkt.format in ("jpeg", "webp", "png", "bmp"):
-                                        await _send_upstream({
-                                            "realtimeInput": {
-                                                "video": {"mimeType": f"image/{pkt.format}", "data": pkt.image_base64}
-                                            }
-                                        })
-                                    sw = max(1, int(pkt.source_width or pkt.width or 1))
-                                    sh = max(1, int(pkt.source_height or pkt.height or 1))
-                                    screen_geometry = (pkt.offset_x, pkt.offset_y, sw, sh)
-                                    last_click, identical_clicks = None, 0
-                                    elem_lines = [
-                                        (
-                                            f"[{e.control_type}] {e.label} "
-                                            f"norm=({int(round((e.center_x - pkt.offset_x) * 1000 / sw))}, {int(round((e.center_y - pkt.offset_y) * 1000 / sh))})"
-                                        )
-                                        for e in elems
-                                    ]
-                                    await client_ws.send_json({
-                                        "type": "screen_event",
-                                        "event": "screen_inspected",
-                                        "label": f"Inspected screen ({pkt.source_width}x{pkt.source_height}, {len(elems)} elements, masked={len(pkt.masked_rects)})",
+                                    elems, texts = await asyncio.to_thread(
+                                        read_screen, max_el, private_windows={m["hwnd"] for m in pkt.masked_rects}
+                                    )
+                                    activity.summary = f"Looked at the screen: {len(elems)} buttons, links and fields" + (
+                                        f", {len(pkt.masked_rects)} private window(s) hidden" if pkt.masked_rects else ""
+                                    )
+                                if pkt.image_base64 and pkt.format in ("jpeg", "webp", "png", "bmp"):
+                                    await _send_upstream({
+                                        "realtimeInput": {
+                                            "video": {"mimeType": f"image/{pkt.format}", "data": pkt.image_base64}
+                                        }
                                     })
-                                    responses.append({
-                                        "id": fn_id,
-                                        "name": fn_name,
-                                        "response": {
-                                            "ok": True,
-                                            "frame_id": pkt.frame_id,
-                                            "backend": pkt.backend,
-                                            "screen_width": pkt.source_width,
-                                            "screen_height": pkt.source_height,
-                                            "offset_x": pkt.offset_x,
-                                            "offset_y": pkt.offset_y,
-                                            "coordinate_grid": "1000x1000 normalized (0..999)",
-                                            "masked_windows": len(pkt.masked_rects),
-                                            "elements": elem_lines,
-                                        },
-                                    })
-                                except Exception as e:
-                                    responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                                sw = max(1, int(pkt.source_width or pkt.width or 1))
+                                sh = max(1, int(pkt.source_height or pkt.height or 1))
+                                screen_geometry = (pkt.offset_x, pkt.offset_y, sw, sh)
+                                last_click, identical_clicks = None, 0
+                                elem_lines = [
+                                    (
+                                        f"[{e.control_type}] {e.label} "
+                                        f"norm=({int(round((e.center_x - pkt.offset_x) * 1000 / sw))}, {int(round((e.center_y - pkt.offset_y) * 1000 / sh))})"
+                                    )
+                                    for e in elems
+                                ]
+                                await client_ws.send_json({
+                                    "type": "screen_event",
+                                    "event": "screen_inspected",
+                                    "label": f"Inspected screen ({pkt.source_width}x{pkt.source_height}, {len(elems)} elements, masked={len(pkt.masked_rects)})",
+                                })
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {
+                                        "ok": True,
+                                        "frame_id": pkt.frame_id,
+                                        "backend": pkt.backend,
+                                        "screen_width": pkt.source_width,
+                                        "screen_height": pkt.source_height,
+                                        "offset_x": pkt.offset_x,
+                                        "offset_y": pkt.offset_y,
+                                        "coordinate_grid": "1000x1000 normalized (0..999)",
+                                        "masked_windows": len(pkt.masked_rects),
+                                        "elements": elem_lines,
+                                        "text_on_screen": texts,
+                                    },
+                                })
+                            except Exception as e:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
                         elif fn_name == "computer_use_action":
                             try:
                                 from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode
@@ -1729,6 +1834,8 @@ async def relay_live_voice_session(
                                         },
                                     })
                                     continue
+                                action_title = screen_action_title(args)
+                                agent_orchestrator.mark_worker_started(AgentRole.SCREEN_AGENT.value, task_title=action_title)
                                 res = await asyncio.to_thread(_execute_screen_action, cu_act)
                                 if (
                                     args.get("submit")
@@ -1764,6 +1871,12 @@ async def relay_live_voice_session(
                                     "Live computer_use_action: %s mode=%s (%s, %s) status=%s message=%s intent=%s",
                                     cu_act.action.value, eff_mode.value, raw_x, raw_y, res.status, res.message[:120],
                                     intent_note[:80],
+                                )
+                                agent_orchestrator.mark_worker_finished(
+                                    AgentRole.SCREEN_AGENT.value,
+                                    summary=f"{action_title}: {res.message}",
+                                    failed=not res.ok,
+                                    awaiting_approval=confirm_id is not None,
                                 )
                                 safety_decision = (
                                     "require_confirmation"
@@ -1805,6 +1918,8 @@ async def relay_live_voice_session(
                                     },
                                 })
                             except Exception as e:
+                                if agent_orchestrator.is_working(AgentRole.SCREEN_AGENT.value):
+                                    agent_orchestrator.mark_worker_finished(AgentRole.SCREEN_AGENT.value, summary=str(e), failed=True)
                                 responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
                         elif fn_name == "set_computer_use_mode":
                             from contracts.desktop.models import ComputerUseMode
@@ -1820,6 +1935,9 @@ async def relay_live_voice_session(
                                     raise PermissionError("Only the user can turn this on, with the switch in the top bar.")
                                 session_screen_mode = new_mode.value
                                 panic_kill_switch.reset()
+                                agent_orchestrator.log_trace(
+                                    AgentRole.SCREEN_AGENT.value, "status", f"Screen control set to {new_mode.value}"
+                                )
                                 await client_ws.send_json({
                                     "type": "screen_event",
                                     "event": "mode_changed",
@@ -1832,6 +1950,9 @@ async def relay_live_voice_session(
                         elif fn_name == "panic_stop":
                             reason_s = str(args.get("reason") or "voice_panic_stop")
                             _abort_active_screen_work(reason_s)
+                            agent_orchestrator.mark_worker_finished(
+                                AgentRole.SCREEN_AGENT.value, summary=f"Stopped everything on the screen ({reason_s})", failed=True
+                            )
                             await client_ws.send_json({"type": "panic_stopped", "reason": reason_s})
                             responses.append({"id": fn_id, "name": fn_name, "response": {"ok": True, "aborted": True}})
                 except Exception as ex:
@@ -2028,7 +2149,8 @@ async def relay_live_voice_session(
         c2g = asyncio.create_task(_client_to_gemini())
         g2c = asyncio.create_task(_gemini_to_client())
         try:
-            done, pending = await asyncio.wait({c2g, g2c}, return_when=asyncio.FIRST_COMPLETED)
+            with live_sessions.running():
+                done, pending = await asyncio.wait({c2g, g2c}, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
             for task in done:

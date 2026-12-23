@@ -464,15 +464,12 @@ class ApiService {
     }
   }
 
-  Future<Map<String, dynamic>?> consolidateMemories() async {
+  /// Lets Jarvis go over the whole memory: merge duplicates and archive noise. This takes up to a minute or two.
+  Future<Map<String, dynamic>?> organizeMemories() async {
     try {
-      return await _httpPost('$gatewayBaseUrl/api/v1/memory/consolidate', {});
+      return await _httpPost('$gatewayBaseUrl/api/v1/memory/organize', {});
     } catch (_) {
-      try {
-        return await _httpPost('$automationServiceBaseUrl/api/v1/memory/consolidate', {});
-      } catch (_) {
-        return null;
-      }
+      return null;
     }
   }
 

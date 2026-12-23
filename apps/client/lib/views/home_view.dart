@@ -141,6 +141,13 @@ class _HomeViewState extends State<HomeView> {
             (m) => m.wireValue == modeWire,
             orElse: () => _screenMode,
           );
+        } else if (evType == 'screen_turned_on') {
+          _screenConsentGranted = true;
+          _screenWatchEnabled = true;
+          _screenOverlayStatus = 'Listening';
+        } else if (evType == 'screen_turned_off') {
+          _screenWatchEnabled = false;
+          _screenOverlayStatus = 'Paused';
         } else if (evType == 'screen_inspected') {
           _screenOverlayStatus = 'Listening';
         } else if (evType == 'screen_action_executed') {
@@ -329,11 +336,17 @@ class _HomeViewState extends State<HomeView> {
             proactiveEnabled: _character.proactiveEnabled,
             awarenessEnabled: _character.awarenessEnabled,
             cameraAwarenessEnabled: _character.cameraAwarenessEnabled,
+            screenAutoEnabled: _character.screenAutoEnabled,
             mood: mood,
           );
         });
       }
-      if (msg.isNotEmpty) {
+      if (payload['in_live_session'] == true && voiceController.isLiveSession) {
+        // The running voice conversation says it and shows it, so a second copy here would only repeat it.
+        if (msg.isNotEmpty && !_isQuietMode && !voiceController.settings.isMuted) {
+          voiceController.announceInLiveSession(msg);
+        }
+      } else if (msg.isNotEmpty) {
         setState(() {
           _messages.add({
             'role': 'assistant',

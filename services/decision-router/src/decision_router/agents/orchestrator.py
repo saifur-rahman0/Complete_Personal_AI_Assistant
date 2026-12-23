@@ -135,6 +135,7 @@ _DEFAULT_WORKER_LABELS: Dict[str, str] = {
     AgentRole.SUPERVISOR.value: "Main Supervisor",
     AgentRole.FILE_AGENT.value: "File & Workspace Agent",
     AgentRole.DESKTOP_AGENT.value: "Desktop & Telemetry Agent",
+    AgentRole.SCREEN_AGENT.value: "Screen Agent",
     AgentRole.RESEARCH_AGENT.value: "Web Research Agent",
     AgentRole.SCHEDULER_AGENT.value: "Reminder & Scheduler Agent",
     AgentRole.MEMORY_AGENT.value: "Cognitive Memory Agent",
@@ -400,6 +401,11 @@ class AgentOrchestrator:
         self.push_gateway_event(GatewayEventType.AGENT_PROGRESS, {"worker": snapshot})
         self.log_trace(role, "status", f"Started: {task_title or 'Task'}", f"task_id={task_id or 'inline'}")
 
+    def is_working(self, role: str) -> bool:
+        with self._lock:
+            worker = self._workers.get(role)
+        return bool(worker and worker.state == "working")
+
     def mark_worker_finished(
         self,
         role: str,
@@ -418,6 +424,7 @@ class AgentOrchestrator:
                 update={
                     "state": state,
                     "current_task_id": None if not awaiting_approval else cur.current_task_id,
+                    "current_task_title": None if not awaiting_approval else cur.current_task_title,
                     "completed_count": cur.completed_count + (0 if failed or awaiting_approval else 1),
                     "last_summary": (summary or cur.last_summary or "")[:220],
                     "updated_at": now,
@@ -558,7 +565,7 @@ class AgentOrchestrator:
             "queue": queue_items[:25],
             "total_queued": sum(queued_by_role.values()),
             "character": character_store.get().model_dump(mode="json"),
-            "traces": self.get_traces(limit=80),
+            "traces": self.get_traces(limit=120),
             "messages": self.get_messages(limit=50),
         }
 

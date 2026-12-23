@@ -201,7 +201,7 @@ async def proxy_live_voice_ws(
                                     assistant_buf.append(ev["text"])
                                 elif etype == "action_result" and ev.get("text"):
                                     assistant_buf.clear()
-                                    assistant_buf.append(ev["text"])
+                                    assistant_buf.append(ev["text"].rstrip() + "\n")
                                 elif etype in ("turn_complete", "interrupted"):
                                     _flush_turn()
                             except Exception:

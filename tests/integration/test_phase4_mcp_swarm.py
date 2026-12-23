@@ -53,7 +53,7 @@ def test_task_reminder_agent_creates_real_reminder_and_logs_brain_traces():
     agent = TaskReminderAgent(mcp_client=hub, llm_fn=lambda _s, _u: None)
     fake_rem = {"id": "rem-42", "title": "Drink water", "status": "pending", "trigger_at": "2026-12-21T15:00:00+00:00"}
 
-    with patch("mcp_hub.planner_tools._call", return_value=fake_rem) as mock_post:
+    with patch("mcp_hub.planner_tools.service_call", return_value=fake_rem) as mock_post:
         out = agent.run("Remind me in 10 minutes to drink water", correlation_id="corr-rem-42")
 
     assert out["ok"] is True
@@ -254,7 +254,9 @@ def test_memory_agent_periodic_organize_via_mcp():
         "deduplicated_count": 3,
         "expired_working_count": 1,
     }
-    with patch("mcp_hub.namespaces._http_post", return_value=fake_res) as mock_post:
+    with patch("mcp_hub.namespaces._http_post", return_value=fake_res) as mock_post, patch(
+        "decision_router.memory_curator.memory_curator.is_tidy_due", return_value=False
+    ):
         out = agent.organize_memories(correlation_id="corr-memorg-1")
     assert out["ok"] is True
     assert mock_post.called
@@ -399,13 +401,13 @@ def test_consolidate_does_not_promote_non_durable_stm_to_ltm(tmp_path):
     assert repo.get(durable.id).tier == MemoryTier.LONG_TERM
 
 
-def test_noisy_working_note_filter_and_bangla_compound_detection():
+def test_noise_is_no_lasting_fact_and_bangla_compound_detection():
+    from automation_service.domain.memory_budget import is_durable_fact
     from decision_router.agents.supervisor_brain import SupervisorBrain
-    from decision_router.memory_coordinator import CognitiveMemoryCoordinator
 
-    assert CognitiveMemoryCoordinator._is_noisy_working_note("User asked if the research is finished in Bengali.") is True
-    assert CognitiveMemoryCoordinator._is_noisy_working_note("User is feeling impatient about agent progress.") is True
-    assert CognitiveMemoryCoordinator._is_noisy_working_note("Building a FastAPI microservice for bank data.") is False
+    assert is_durable_fact("User asked if the research is finished in Bengali.")[0] is False
+    assert is_durable_fact("User is feeling impatient about agent progress.")[0] is False
+    assert is_durable_fact("User builds a FastAPI microservice for bank data.")[0] is True
 
     pipeline = SupervisorBrain.detect_compound_pipeline(
         "বাংলাদেশে ব্যাংকের অবস্থান নিয়ে ওয়েব রিসার্চ করে নোট আকারে সেভ করে রাখো"

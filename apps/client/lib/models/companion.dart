@@ -6,6 +6,9 @@ class CharacterProfileItem {
   final bool proactiveEnabled;
   final bool awarenessEnabled;
   final bool cameraAwarenessEnabled;
+
+  /// The assistant may turn the Screen switch on by itself when it wants to look.
+  final bool screenAutoEnabled;
   final int minCheckinGapMinutes;
   final double longSessionAlertHours;
   final String mood;
@@ -23,6 +26,7 @@ class CharacterProfileItem {
     this.proactiveEnabled = true,
     this.awarenessEnabled = true,
     this.cameraAwarenessEnabled = false,
+    this.screenAutoEnabled = true,
     this.minCheckinGapMinutes = 12,
     this.longSessionAlertHours = 3.0,
     this.mood = 'calm',
@@ -43,6 +47,7 @@ class CharacterProfileItem {
       proactiveEnabled: json['proactive_enabled'] as bool? ?? true,
       awarenessEnabled: json['awareness_enabled'] as bool? ?? true,
       cameraAwarenessEnabled: json['camera_awareness_enabled'] as bool? ?? false,
+      screenAutoEnabled: json['screen_auto_enabled'] as bool? ?? true,
       minCheckinGapMinutes: (json['min_checkin_gap_minutes'] as num?)?.toInt() ?? 12,
       longSessionAlertHours: (json['long_session_alert_hours'] as num?)?.toDouble() ?? 3.0,
       mood: json['mood'] as String? ?? 'calm',

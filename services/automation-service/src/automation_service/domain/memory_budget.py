@@ -5,6 +5,9 @@ import re
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from contracts.memory.models import MemoryCategory, MemoryEntryResponse, MemoryTier
 
+# Who the user is and how to talk to them: needed in every conversation, whatever it is about.
+_IDENTITY_SLOTS = {"user_name", "name", "preferred_language", "language"}
+
 _TRIVIAL_EXACT = {
     "hi", "hello", "hey", "yo", "ok", "okay", "k", "kk", "thanks", "thank you",
     "thx", "cool", "nice", "good", "great", "awesome", "yes", "yeah", "yep",
@@ -31,6 +34,20 @@ _QUESTION_STARTERS = (
     "what ", "when ", "where ", "who ", "why ", "how ", "can you ", "could you ",
     "would you ", "do you ", "is there ", "are there ", "did you ", "will you ",
     "কি ", "কী ", "কেন ", "কোথায় ", "কখন ", "কিভাবে ",
+)
+
+# "Jarvis cannot see the screen" describes this program, changes with every version and is often simply wrong.
+_ABOUT_THE_ASSISTANT = re.compile(
+    r"^(?:the\s+)?(?:system|assistant|jarvis|ai(?:\s+assistant)?|(?:\w+\s+){0,2}(?:agent|tool)s?)\s+"
+    r"(?:is|are|was|can|can't|cannot|could|does|do|did|has|have|had|lacks?|supports?|currently|now|will|needs?|requires?)\b"
+    r"|^(?:জার্ভিস|সিস্টেম|অ্যাসিস্ট্যান্ট)",
+    re.IGNORECASE,
+)
+_PASSING_STATE = re.compile(
+    r"^(?:the\s+)?user\s+(?:is\s+(?:currently|now|feeling|testing|checking|asking|waiting|happy|unhappy|satisfied|frustrated|confused"
+    r"|impatient|thinking)|expressed|noticed|thanked|confirmed|mentioned\s+that\s+they\s+are|pointed\s+out|wants\s+to\s+know|asked)\b"
+    r"|^ব্যবহারকারী\s+(?:বর্তমানে|এখন)",
+    re.IGNORECASE,
 )
 
 _EXPLICIT_SOURCES = {"manual", "user", "explicit", "consolidated", "session_summary"}
@@ -78,6 +95,10 @@ def is_durable_fact(
         low,
     ):
         return False, "transient_request_or_mood"
+    if _ABOUT_THE_ASSISTANT.search(cleaned):
+        return False, "about_the_assistant"
+    if _PASSING_STATE.search(cleaned):
+        return False, "passing_state"
 
     if re.search(r"\b(?:127\.0\.0\.1:\d+|localhost:\d+|status_code=\d{3}|http/1\.\d)\b", low):
         return False, "transient_system_log"
@@ -95,13 +116,11 @@ def is_durable_fact(
 
 def _core_priority_key(entry: MemoryEntryResponse) -> Tuple[int, float, int, float]:
     tag_set = {t.lower() for t in (entry.tags or [])}
-    is_core = 1 if (
-        "core" in tag_set
-        or "pinned" in tag_set
-        or entry.category in (MemoryCategory.PREFERENCE, MemoryCategory.PROCEDURAL)
-    ) else 0
+    slot = str((entry.metadata or {}).get("slot_key") or "").lower()
+    is_core = 1 if tag_set & {"core", "pinned", "standing_instruction"} or slot in _IDENTITY_SLOTS else 0
+    is_rule = 1 if entry.category in (MemoryCategory.PREFERENCE, MemoryCategory.PROCEDURAL) else 0
     ts = entry.updated_at.timestamp() if entry.updated_at else 0.0
-    return (is_core, float(entry.importance), int(entry.recall_count), ts)
+    return (is_core, float(entry.importance), is_rule, ts)
 
 
 def build_core_memory_block(
@@ -118,7 +137,7 @@ def build_core_memory_block(
 
     eligible = [
         m for m in memories
-        if not m.archived and m.tier in (MemoryTier.LONG_TERM, MemoryTier.WORKING)
+        if not m.archived and m.tier == MemoryTier.LONG_TERM
     ]
     if not eligible:
         return ""

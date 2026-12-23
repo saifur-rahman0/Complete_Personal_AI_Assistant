@@ -32,7 +32,7 @@ class FakeService:
 @pytest.fixture
 def service():
     fake = FakeService()
-    with patch("mcp_hub.planner_tools._call", new=fake):
+    with patch("mcp_hub.planner_tools.service_call", new=fake):
         yield fake
 
 

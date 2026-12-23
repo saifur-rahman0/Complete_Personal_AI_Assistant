@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -94,9 +94,10 @@ class MemoryRecallResponse(BaseModel):
 
 
 class MemoryConsolidateRequest(BaseModel):
-    stm_promotion_threshold: int = Field(default=2, ge=1, description="Recalls needed to auto-promote STM -> LTM")
+    stm_promotion_threshold: int = Field(default=2, ge=1, description="Times the user must have said it to promote STM -> LTM")
     stm_max_active: int = Field(default=20, ge=5, description="Max unarchived STM episodes before archiving older low-importance items")
-    working_ttl_hours: int = Field(default=12, ge=1, description="Hours before stale working memory entries roll into STM/archival")
+    stm_ttl_days: int = Field(default=7, ge=1, description="Days without a change before a short-term entry is archived")
+    working_ttl_hours: int = Field(default=4, ge=1, description="Hours without a change before a working entry is archived")
     summary_notes: List[str] = Field(default_factory=list, description="Optional pre-computed session summaries to store as archival/STM")
 
 
@@ -106,6 +107,35 @@ class MemoryConsolidateResponse(BaseModel):
     deduplicated_count: int = 0
     expired_working_count: int = 0
     notes: List[str] = Field(default_factory=list)
+
+
+class MemoryOperation(BaseModel):
+    """One change to the memories. Nothing is ever deleted: whatever is replaced goes to the archive."""
+
+    op: Literal["add", "archive", "restore"]
+    id: Optional[str] = Field(default=None, description="The entry to archive or restore")
+    content: Optional[str] = Field(default=None, min_length=1, max_length=1000, description="Text of the entry to add")
+    category: MemoryCategory = MemoryCategory.FACT
+    tier: MemoryTier = MemoryTier.LONG_TERM
+    importance: float = Field(default=0.7, ge=0.0, le=1.0)
+    slot_key: Optional[str] = Field(default=None, max_length=60)
+    replaces: List[str] = Field(default_factory=list, description="Ids of the entries that the added one stands for")
+    reason: str = Field(default="", max_length=200)
+    forget: bool = Field(default=False, description="With archive: never recall it again")
+
+
+class MemoryApplyRequest(BaseModel):
+    operations: List[MemoryOperation] = Field(default_factory=list, max_length=400)
+    source: str = Field(default="auto_learned")
+    organized: bool = Field(default=False, description="True when this tidied the whole memory, so the next tidy-up can wait")
+
+
+class MemoryApplyResponse(BaseModel):
+    added: int = 0
+    archived: int = 0
+    restored: int = 0
+    skipped: List[str] = Field(default_factory=list, description="Operations that made no sense, with the reason")
+    entries: List[MemoryEntryResponse] = Field(default_factory=list, description="The entries that were added or restored")
 
 
 class MemoryEventResponse(BaseModel):
@@ -125,3 +155,5 @@ class MemoryStatsResponse(BaseModel):
     archival: int = 0
     auto_learned: int = 0
     total_recalls: int = 0
+    last_organized_at: Optional[datetime] = None
+    stored_since_organized: int = Field(default=0, description="Entries stored since the last tidy-up")

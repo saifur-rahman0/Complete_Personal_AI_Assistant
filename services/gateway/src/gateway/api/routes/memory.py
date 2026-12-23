@@ -2,7 +2,6 @@ import logging
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Request, status
 import httpx
-from gateway.chat_store import chat_store
 from gateway.config import settings
 from gateway.proxy import proxy_request
 
@@ -96,7 +95,7 @@ async def recall_memories(request: Request):
     return await _proxy_automation("POST", "/api/v1/memory/recall", json_body=body)
 
 
-@router.post("/consolidate", summary="Trigger AI memory consolidation and archival digestion")
+@router.post("/consolidate", summary="Quick upkeep of the memory by fixed rules")
 async def consolidate_memories(request: Request):
     try:
         body = await request.json()
@@ -105,19 +104,17 @@ async def consolidate_memories(request: Request):
     except Exception:
         body = {}
 
-    summary_notes = list(body.get("summary_notes") or [])
-    if not summary_notes:
-        # Digest older chat turns beyond the immediate short-term window into archival context
-        msgs = chat_store.get_messages(limit=30)
-        if len(msgs) > 10:
-            older = msgs[:-8]
-            user_lines = [
-                f"{m.get('text', '').strip()[:90]}"
-                for m in older
-                if m.get("role") == "user" and m.get("text")
-            ]
-            if user_lines:
-                digest = f"Archived conversation topics ({len(older)} earlier turns): " + "; ".join(user_lines[-5:])
-                summary_notes.append(digest[:380])
-    body["summary_notes"] = summary_notes
+    # The chat history itself is kept and searchable, so nothing of it is copied into the memory here.
     return await _proxy_automation("POST", "/api/v1/memory/consolidate", json_body=body)
+
+
+@router.post("/organize", summary="Let the assistant merge duplicates and archive noise in the whole memory")
+async def organize_memories():
+    try:
+        resp = await proxy_request(
+            settings.ROUTER_SERVICE_URL, "POST", "/api/v1/router/memory/organize", json_body={}, timeout=200.0
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

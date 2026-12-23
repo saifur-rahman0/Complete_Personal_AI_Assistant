@@ -36,7 +36,7 @@ async def ingest_internal_event(req: InternalEventRequest):
     # Persist proactive check-ins and background multi-agent completion reports to chat history
     if req.event_type == GatewayEventType.PROACTIVE_CHECKIN:
         msg = str(req.payload.get("message") or "").strip()
-        if msg:
+        if msg and not req.payload.get("in_live_session"):
             chat_store.add_message(role="assistant", text=msg, device="assistant")
     elif req.event_type == GatewayEventType.AGENT_COMPLETED:
         msg = str(req.payload.get("message") or "").strip()

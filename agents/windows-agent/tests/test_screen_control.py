@@ -1,5 +1,7 @@
 """Clicking by name, and the checks that look at what is really on the screen."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode, UIElementBox
@@ -108,6 +110,40 @@ def test_assistant_window_is_looked_at_last(monkeypatch):
     monkeypatch.setattr(ui_elements, "list_visible_windows", lambda: windows)
     monkeypatch.setattr(ui_elements, "_is_really_visible", lambda hwnd: True)
     assert [w.hwnd for w in ui_elements.user_windows()] == [3, 1]
+
+
+def _element(label: str, kind: str, top: int = 10) -> UIElementBox:
+    return UIElementBox(label=label, control_type=kind, left=10, top=top, right=90, bottom=top + 20, hwnd=3, source="uiautomation")
+
+
+@pytest.fixture
+def chat_window(monkeypatch):
+    """A chat list in front, without touching the real screen."""
+    window = WindowBox(hwnd=3, title="WhatsApp", left=0, top=0, right=400, bottom=300)
+    shown = [
+        _element("Masud Alam", "text", 60), _element("Rahim", "listitem", 30), _element("Rahim", "text", 30),
+        _element("Far below", "text", 900), _element("(2) WhatsApp", "tabitem"),
+    ]
+    fake_auto = SimpleNamespace(ControlFromHandle=lambda hwnd: hwnd)
+    monkeypatch.setattr(ui_elements, "user_windows", lambda: [window])
+    monkeypatch.setattr(ui_elements, "_taskbar", lambda auto, deadline: [])
+    monkeypatch.setattr(ui_elements, "_walk", lambda auto, root, hwnd, deadline: shown)
+    monkeypatch.setattr(ui_elements, "_with_automation", lambda work, default: work(fake_auto))
+
+
+def test_reading_the_screen_returns_the_names_in_it(chat_window):
+    elements, texts = ui_elements.read_screen()
+    assert [e.label for e in elements] == ["Rahim", "(2) WhatsApp"]
+    assert texts == ["Rahim", "Masud Alam"]
+
+
+def test_a_private_window_is_not_read(chat_window):
+    assert ui_elements.read_screen(private_windows={3}) == ([], [])
+
+
+def test_a_tab_is_found_when_the_user_says_tab(chat_window):
+    found = ui_elements.find_element("WhatsApp tab")
+    assert found is not None and found.label == "(2) WhatsApp"
 
 
 def test_whole_keyboard_is_available():

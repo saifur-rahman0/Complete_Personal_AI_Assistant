@@ -382,8 +382,8 @@ class PostgresMemoryRepository:
         with self._connect() as conn:
             for eid in entry_ids:
                 conn.execute(
-                    "UPDATE memories SET recall_count = recall_count + 1, last_accessed_at = %s, updated_at = %s WHERE id = %s",
-                    (now, now, eid),
+                    "UPDATE memories SET recall_count = recall_count + 1, last_accessed_at = %s WHERE id = %s",
+                    (now, eid),
                 )
                 row = conn.execute(f"SELECT {self._SELECT_COLS} FROM memories WHERE id = %s", (eid,)).fetchone()
                 if row:

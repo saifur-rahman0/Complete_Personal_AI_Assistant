@@ -62,7 +62,7 @@ def test_store_persist_update_and_delete_memory(client, isolated_sqlite_memory):
     assert client.get(f"/api/v1/memory/{entry_id}").status_code == 404
 
 
-def test_cognitive_recall_reinforcement_and_auto_promotion(client):
+def test_recall_counts_but_does_not_promote(client):
     client.post(
         "/api/v1/memory",
         json={
@@ -93,7 +93,8 @@ def test_cognitive_recall_reinforcement_and_auto_promotion(client):
         },
     )
 
-    # Recall repeatedly (3 times) so high-access STM auto-promotes to LTM
+    before = client.get(f"/api/v1/memory/{stm_id}").json()
+    # Being recalled often says nothing about how long something matters, so the tier stays.
     for _ in range(3):
         recall_res = client.post(
             "/api/v1/memory/recall",
@@ -107,8 +108,9 @@ def test_cognitive_recall_reinforcement_and_auto_promotion(client):
         assert "[Long-Term Memory" in body["formatted_context"]
 
     promoted = client.get(f"/api/v1/memory/{stm_id}").json()
-    assert promoted["tier"] == "long_term"
+    assert promoted["tier"] == "short_term"
     assert promoted["recall_count"] >= 3
+    assert promoted["updated_at"] == before["updated_at"]
 
 
 def test_dedup_slot_supersession_and_consolidation(client):

@@ -24,6 +24,7 @@ class AgentRole(str, Enum):
     SUPERVISOR = "supervisor"
     FILE_AGENT = "file_agent"
     DESKTOP_AGENT = "desktop_agent"
+    SCREEN_AGENT = "screen_agent"
     RESEARCH_AGENT = "research_agent"
     SCHEDULER_AGENT = "scheduler_agent"
     MEMORY_AGENT = "memory_agent"

@@ -25,6 +25,7 @@ class CharacterProfile(BaseModel):
     proactive_enabled: bool = Field(default=True)
     awareness_enabled: bool = Field(default=True)
     camera_awareness_enabled: bool = Field(default=False)
+    screen_auto_enabled: bool = Field(default=True, description="The assistant may turn on Screen by itself to look")
     min_checkin_gap_minutes: int = Field(default=12, ge=1, le=180)
     long_session_alert_hours: float = Field(default=3.0, ge=0.25, le=24.0)
     high_cpu_threshold: float = Field(default=85.0, ge=30.0, le=100.0)
@@ -93,5 +94,6 @@ class ProactiveCheckInEvent(BaseModel):
     reason: str = Field(default="awareness_monitor")
     speak_aloud: bool = Field(default=True)
     priority: str = Field(default="normal")
+    in_live_session: bool = Field(default=False, description="A running voice conversation says it, so the chat needs no copy")
     suggested_action: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

@@ -120,7 +120,7 @@ class _CommandHubState extends State<CommandHub> {
                   onDelete: widget.onDeleteVisual,
                 ),
               _HubTab.agents => _AgentsTab(workers: widget.workers),
-              _HubTab.activity => _ActivityTab(traces: widget.traces),
+              _HubTab.activity => _ActivityTab(traces: widget.traces, workers: widget.workers),
             },
           ),
         ],
@@ -385,8 +385,16 @@ class _AgentsTab extends StatelessWidget {
 
 class _ActivityTab extends StatelessWidget {
   final List<AgentTraceItem> traces;
+  final List<AgentWorkerItem> workers;
 
-  const _ActivityTab({required this.traces});
+  const _ActivityTab({required this.traces, required this.workers});
+
+  String _agentName(String role) {
+    for (final worker in workers) {
+      if (worker.role == role) return worker.label;
+    }
+    return role.replaceAll('_', ' ');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -407,8 +415,13 @@ class _ActivityTab extends StatelessWidget {
               Text(clock, style: HudText.label(color: HudColors.teal, size: 10.5, spacing: 0)),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  trace.detail.isEmpty ? trace.title : '${trace.title} — ${trace.detail}',
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(text: '${_agentName(trace.agentRole)}  ', style: const TextStyle(color: HudColors.tealSoft)),
+                      TextSpan(text: trace.detail.isEmpty ? trace.title : '${trace.title} — ${trace.detail}'),
+                    ],
+                  ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: HudColors.text, fontSize: 12, height: 1.3),

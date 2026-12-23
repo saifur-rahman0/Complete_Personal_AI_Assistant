@@ -120,6 +120,42 @@ void main() {
     expect(find.text('Sorting PDFs'), findsOneWidget);
   });
 
+  testWidgets('The activity list says which agent did what', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 640,
+          height: 300,
+          child: CommandHub(
+            suggestions: const [],
+            workers: const [AgentWorkerItem(role: 'screen_agent', label: 'Screen Agent', state: 'idle')],
+            traces: [
+              AgentTraceItem(
+                id: 't1',
+                ts: DateTime(2026, 12, 23, 23, 3),
+                agentRole: 'screen_agent',
+                kind: 'status',
+                title: 'Completed',
+                detail: 'Looked at the screen',
+              ),
+            ],
+            isOnline: true,
+            animate: false,
+            onOpenTasks: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ACTIVITY'));
+    await tester.pump();
+    expect(find.textContaining('Screen Agent  Completed — Looked at the screen'), findsOneWidget);
+  });
+
+  test('Jarvis may turn on Screen himself unless the user forbids it', () {
+    expect(CharacterProfileItem.fromJson(const {}).screenAutoEnabled, isTrue);
+    expect(CharacterProfileItem.fromJson(const {'screen_auto_enabled': false}).screenAutoEnabled, isFalse);
+  });
+
   testWidgets('Animations run while active and stop when paused', (tester) async {
     late ValueListenable<double> seconds;
     Widget clock(bool active) => MaterialApp(

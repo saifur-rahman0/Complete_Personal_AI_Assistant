@@ -9,7 +9,7 @@ import logging
 import re
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 
 from contracts.desktop.models import UIElementBox
 from windows_agent.actions.gui_grounding import WindowBox, list_visible_windows
@@ -23,6 +23,9 @@ _CLICKABLE_TYPES = {
     "button", "splitbutton", "menuitem", "hyperlink", "tabitem", "listitem", "treeitem", "checkbox", "radiobutton",
     "combobox", "edit", "dataitem",
 }
+_TEXT_TYPES = {"text", "listitem", "dataitem", "document", "header", "headeritem"}
+# People name the kind of thing they mean ("the WhatsApp tab"), but the label on the screen does not contain it.
+_KIND_WORDS = re.compile(r"\s+(?:tab|button|window|link|icon|field|box|menu)$", re.IGNORECASE)
 _MIN_SCORE = 0.6
 _FIND_BUDGET_S = 2.5
 _STATE_BUDGET_S = 0.6
@@ -152,20 +155,35 @@ def taskbar_elements() -> List[UIElementBox]:
     return _with_automation(lambda auto: _taskbar(auto, time.monotonic() + _FIND_BUDGET_S), [])
 
 
-def visible_elements(max_elements: int = 40) -> List[UIElementBox]:
-    """What the user can act on: the taskbar plus the controls of the window they are looking at."""
+def _readable_texts(elements: List[UIElementBox], window: WindowBox, limit: int) -> List[str]:
+    """Texts inside the window from top to bottom, each once. Parts that are scrolled away are left out."""
+    texts: Dict[str, None] = {}
+    for e in sorted(elements, key=lambda e: (e.top, e.left)):
+        inside = window.left <= e.center_x <= window.right and window.top <= e.center_y <= window.bottom
+        if inside and e.control_type in _TEXT_TYPES and not e.is_password and len(e.label) > 1:
+            texts.setdefault(e.label)
+    return list(texts)[:limit]
+
+
+def read_screen(
+    max_elements: int = 40, max_texts: int = 70, private_windows: Collection[int] = ()
+) -> Tuple[List[UIElementBox], List[str]]:
+    """
+    What the user can act on (the taskbar plus the controls of the window they are looking at) and what that window says.
+    Nothing is read from a window whose handle is in `private_windows`.
+    """
     windows = user_windows()
 
-    def work(auto: Any) -> List[UIElementBox]:
+    def work(auto: Any) -> Tuple[List[UIElementBox], List[str]]:
         deadline = time.monotonic() + _FIND_BUDGET_S
         bar = _taskbar(auto, deadline)
-        if not windows:
-            return bar
+        if not windows or windows[0].hwnd in private_windows:
+            return bar, []
         front = _walk(auto, auto.ControlFromHandle(windows[0].hwnd), windows[0].hwnd, deadline)
         usable = [e for e in front if e.control_type in _CLICKABLE_TYPES]
-        return bar + usable[: max(5, max_elements - len(bar))]
+        return bar + usable[: max(5, max_elements - len(bar))], _readable_texts(front, windows[0], max_texts)
 
-    return _with_automation(work, [])
+    return _with_automation(work, ([], []))
 
 
 def find_element(query: str) -> Optional[UIElementBox]:
@@ -174,6 +192,7 @@ def find_element(query: str) -> Optional[UIElementBox]:
     A name that includes the word "taskbar" is only looked for there.
     """
     name = re.sub(r"\b(?:taskbar|icon)\b", " ", query, flags=re.IGNORECASE).strip() or query
+    short_name = _KIND_WORDS.sub("", name).strip() or name
     windows = [] if re.search(r"\btaskbar\b", query, re.IGNORECASE) else user_windows()
 
     def work(auto: Any) -> Optional[UIElementBox]:
@@ -183,7 +202,7 @@ def find_element(query: str) -> Optional[UIElementBox]:
         def consider(elements: List[UIElementBox]) -> None:
             nonlocal best
             for element in elements:
-                score = match_score(name, element.label)
+                score = max(match_score(name, element.label), 0.95 * match_score(short_name, element.label))
                 if element.control_type not in _CLICKABLE_TYPES:
                     score -= 0.2
                 if score > best[0]:
