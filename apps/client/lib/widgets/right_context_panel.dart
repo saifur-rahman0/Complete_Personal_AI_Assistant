@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
@@ -63,7 +64,7 @@ class RightContextPanel extends StatelessWidget {
     return Container(
       width: 300,
       decoration: BoxDecoration(
-        color: const Color(0xFF131724),
+        color: HudColors.bar,
         border: Border(left: BorderSide(color: Colors.white.withValues(alpha: 0.07))),
       ),
       child: ListView(
@@ -83,37 +84,37 @@ class RightContextPanel extends StatelessWidget {
                 _QuickControlTile(
                   icon: Icons.monitor_heart_outlined,
                   label: 'Telemetry',
-                  color: const Color(0xFF22D3EE),
+                  color: HudColors.teal,
                   onTap: () => onDispatchCommand('show system telemetry'),
                 ),
                 _QuickControlTile(
                   icon: Icons.search_rounded,
                   label: 'Find PDFs',
-                  color: const Color(0xFFC084FC),
+                  color: HudColors.tealSoft,
                   onTap: () => onDispatchCommand('find all pdf files in downloads'),
                 ),
                 _QuickControlTile(
                   icon: Icons.public_rounded,
                   label: 'Research',
-                  color: const Color(0xFF60A5FA),
+                  color: HudColors.sky,
                   onTap: onOpenResearchModal,
                 ),
                 _QuickControlTile(
                   icon: Icons.alarm_add_outlined,
                   label: 'Remind',
-                  color: const Color(0xFFFBBF24),
+                  color: HudColors.amber,
                   onTap: onOpenReminderModal,
                 ),
                 _QuickControlTile(
                   icon: Icons.checklist_rounded,
                   label: 'Tasks',
-                  color: const Color(0xFF34D399),
+                  color: HudColors.green,
                   onTap: () => onSelectTab(2),
                 ),
                 _QuickControlTile(
                   icon: Icons.sync_rounded,
                   label: 'Sync PC',
-                  color: const Color(0xFFEC4899),
+                  color: HudColors.sky,
                   onTap: onOpenSync,
                 ),
               ],
@@ -136,27 +137,27 @@ class RightContextPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _ContextLineItem(
-                  barColor: const Color(0xFF38BDF8),
+                  barColor: HudColors.sky,
                   label: 'Active',
                   value: activeTask != null ? activeTask.title : 'Idle — Ready for commands',
                 ),
                 if (workingMemory != null) ...[
                   const SizedBox(height: 8),
                   _ContextLineItem(
-                    barColor: const Color(0xFF22D3EE),
+                    barColor: HudColors.teal,
                     label: 'Working Memory',
                     value: '"${workingMemory.content}"',
                   ),
                 ],
                 const SizedBox(height: 8),
                 _ContextLineItem(
-                  barColor: const Color(0xFF6366F1),
+                  barColor: HudColors.tealDeep,
                   label: 'Next Reminder',
                   value: nextReminder != null ? nextReminder.title : 'No upcoming reminders',
                 ),
                 const SizedBox(height: 8),
                 _ContextLineItem(
-                  barColor: const Color(0xFFC084FC),
+                  barColor: HudColors.tealSoft,
                   label: 'Long-Term Memory (${memories.where((m) => !m.archived).length})',
                   value: longTermMemory != null
                       ? '"${longTermMemory.content}"'
@@ -176,7 +177,7 @@ class RightContextPanel extends StatelessWidget {
                   icon: Icons.memory_rounded,
                   label: 'CPU',
                   value: cpuPercent != null ? '${cpuPercent!.toStringAsFixed(0)}%' : '--%',
-                  accentColor: const Color(0xFF38BDF8),
+                  accentColor: HudColors.sky,
                   points: cpuHistory,
                 ),
               ),
@@ -186,7 +187,7 @@ class RightContextPanel extends StatelessWidget {
                   icon: Icons.storage_rounded,
                   label: 'RAM',
                   value: ramPercent != null ? '${ramPercent!.toStringAsFixed(0)}%' : '--%',
-                  accentColor: const Color(0xFFC084FC),
+                  accentColor: HudColors.tealSoft,
                   progressRatio: ramPercent != null ? (ramPercent! / 100.0) : 0.25,
                 ),
               ),
@@ -200,7 +201,7 @@ class RightContextPanel extends StatelessWidget {
                   icon: Icons.battery_charging_full_rounded,
                   label: 'Battery',
                   value: batteryPercent != null ? '$batteryPercent%' : 'AC',
-                  accentColor: const Color(0xFF818CF8),
+                  accentColor: HudColors.sky,
                   points: const [78, 80, 81, 82, 83, 85],
                 ),
               ),
@@ -210,7 +211,7 @@ class RightContextPanel extends StatelessWidget {
                   icon: Icons.bolt_rounded,
                   label: 'AI Latency',
                   value: latencyMs > 0 ? '${latencyMs}ms' : '--ms',
-                  accentColor: const Color(0xFF34D399),
+                  accentColor: HudColors.green,
                   points: latencyHistory,
                 ),
               ),
@@ -250,12 +251,12 @@ class RightContextPanel extends StatelessWidget {
                               CircleAvatar(
                                 radius: 11,
                                 backgroundColor: isUser
-                                    ? const Color(0xFF22D3EE).withValues(alpha: 0.2)
-                                    : const Color(0xFF8B5CF6).withValues(alpha: 0.25),
+                                    ? HudColors.teal.withValues(alpha: 0.2)
+                                    : HudColors.tealDeep.withValues(alpha: 0.25),
                                 child: Icon(
                                   isUser ? Icons.person : Icons.auto_awesome,
                                   size: 12,
-                                  color: isUser ? const Color(0xFF67E8F9) : const Color(0xFFC084FC),
+                                  color: isUser ? HudColors.tealSoft : HudColors.tealSoft,
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -313,7 +314,7 @@ class _PanelSectionCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1F30),
+        color: HudColors.panel,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
@@ -359,7 +360,7 @@ class _QuickControlTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: const Color(0xFF22283D),
+      color: HudColors.raised,
       borderRadius: BorderRadius.circular(11),
       child: InkWell(
         onTap: onTap,

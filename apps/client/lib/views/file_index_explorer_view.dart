@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 
@@ -131,11 +132,11 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141826),
+        backgroundColor: HudColors.field,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
-            const Icon(Icons.description_outlined, color: Color(0xFF22D3EE), size: 20),
+            const Icon(Icons.description_outlined, color: HudColors.teal, size: 20),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -162,7 +163,7 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1A1F30),
+                    color: HudColors.panel,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
@@ -178,13 +179,13 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                   final isReady = embStatus == 'ready';
                   final isPending = embStatus == 'pending_cloud';
                   final badgeColor = isReady
-                      ? const Color(0xFF34D399)
+                      ? HudColors.green
                       : (isPending ? Colors.amberAccent : Colors.grey.shade400);
                   return Container(
                     margin: const EdgeInsets.only(bottom: 10),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF1A1F30),
+                      color: HudColors.panel,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                     ),
@@ -279,7 +280,7 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A1F30),
+              color: HudColors.panel,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),
@@ -288,14 +289,14 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
               runSpacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                _StatChip(label: 'Files', value: '${s?.totalFiles ?? 0}', color: const Color(0xFF22D3EE)),
-                _StatChip(label: 'Chunks', value: '${s?.totalChunks ?? 0}', color: const Color(0xFFC084FC)),
-                _StatChip(label: 'Vectors', value: '${s?.cloudEmbeddedChunks ?? 0}', color: const Color(0xFF34D399)),
+                _StatChip(label: 'Files', value: '${s?.totalFiles ?? 0}', color: HudColors.teal),
+                _StatChip(label: 'Chunks', value: '${s?.totalChunks ?? 0}', color: HudColors.tealSoft),
+                _StatChip(label: 'Vectors', value: '${s?.cloudEmbeddedChunks ?? 0}', color: HudColors.green),
                 _StatChip(label: 'Pending', value: '${s?.pendingCloudChunks ?? 0}', color: Colors.amberAccent),
                 _StatChip(
                   label: 'Drives',
                   value: drives.isEmpty ? '—' : drives.join(', '),
-                  color: const Color(0xFF60A5FA),
+                  color: HudColors.sky,
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton.icon(
@@ -330,9 +331,9 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                         ? 'Hybrid search across names, folders, FTS5 & vectors...'
                         : 'Filter indexed files by name or folder...',
                     hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Color(0xFF22D3EE)),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18, color: HudColors.teal),
                     filled: true,
-                    fillColor: const Color(0xFF141825),
+                    fillColor: HudColors.bar,
                     contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -349,7 +350,7 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
               ChoiceChip(
                 label: Text(_hybridMode ? 'Hybrid Search' : 'Browse', style: const TextStyle(fontSize: 11.5)),
                 selected: _hybridMode,
-                selectedColor: const Color(0xFF8B5CF6).withValues(alpha: 0.35),
+                selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
                 onSelected: (val) {
                   setState(() => _hybridMode = val);
                   _loadAll();
@@ -358,7 +359,7 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
               const SizedBox(width: 8),
               FilledButton(
                 onPressed: _loading ? null : _loadAll,
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6)),
+                style: FilledButton.styleFrom(backgroundColor: HudColors.tealDeep),
                 child: const Text('Go'),
               ),
             ],
@@ -376,7 +377,7 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                         child: ChoiceChip(
                           label: Text(kind.toUpperCase(), style: const TextStyle(fontSize: 10.5)),
                           selected: _selectedKind == kind,
-                          selectedColor: const Color(0xFF22D3EE).withValues(alpha: 0.25),
+                          selectedColor: HudColors.teal.withValues(alpha: 0.25),
                           onSelected: (_) {
                             setState(() => _selectedKind = kind);
                             _loadAll();
@@ -454,13 +455,13 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF171B2A),
+                                color: HudColors.panel,
                                 borderRadius: BorderRadius.circular(11),
                                 border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                               ),
                               child: Row(
                                 children: [
-                                  Icon(_iconForKind(kind), color: const Color(0xFF67E8F9), size: 20),
+                                  Icon(_iconForKind(kind), color: HudColors.tealSoft, size: 20),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
@@ -486,26 +487,26 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                                       margin: const EdgeInsets.only(right: 6),
                                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.2),
+                                        color: HudColors.tealDeep.withValues(alpha: 0.2),
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
                                         'score ${(score as num).toStringAsFixed(2)}',
-                                        style: const TextStyle(color: Color(0xFFC084FC), fontSize: 10),
+                                        style: const TextStyle(color: HudColors.tealSoft, fontSize: 10),
                                       ),
                                     ),
                                   if (chunkCount > 0)
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                       decoration: BoxDecoration(
-                                        color: (vecCount > 0 ? const Color(0xFF34D399) : Colors.amberAccent)
+                                        color: (vecCount > 0 ? HudColors.green : Colors.amberAccent)
                                             .withValues(alpha: 0.14),
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
                                         '$chunkCount ch • $vecCount vec',
                                         style: TextStyle(
-                                          color: vecCount > 0 ? const Color(0xFF34D399) : Colors.amberAccent,
+                                          color: vecCount > 0 ? HudColors.green : Colors.amberAccent,
                                           fontSize: 10,
                                           fontWeight: FontWeight.w600,
                                         ),

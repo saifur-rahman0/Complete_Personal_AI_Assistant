@@ -2,23 +2,30 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
+import 'package:personal_ai_assistant_apps/models/today_item.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
 import 'package:personal_ai_assistant_apps/views/file_index_explorer_view.dart';
 import 'package:personal_ai_assistant_apps/views/skills_plugins_view.dart';
 import 'package:personal_ai_assistant_apps/views/workspace_views.dart';
-import 'package:personal_ai_assistant_apps/widgets/ai_orb.dart';
 import 'package:personal_ai_assistant_apps/widgets/app_sidebar.dart';
 import 'package:personal_ai_assistant_apps/widgets/command_input.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/assistant_panel.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/circuit_nav.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/command_hub.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/conversation_panel.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/hud_top_bar.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/today_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/mini_hud_overlay.dart';
-import 'package:personal_ai_assistant_apps/widgets/right_context_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_bar_widget.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_controls_sheet.dart';
@@ -85,6 +92,9 @@ class _HomeViewState extends State<HomeView> {
 
   int _selectedTab = 0;
 
+  /// True while the conversation is shown next to the page, so there is no need to leave the page for it.
+  bool _hasChatColumn = false;
+
   double? _cpuPercent;
   double? _ramPercent;
   double? _ramTotalGb;
@@ -149,7 +159,7 @@ class _HomeViewState extends State<HomeView> {
       if (!mounted) return;
       setState(() {
         if (_isSleepMode) _isSleepMode = false;
-        if (_selectedTab == 0) _selectedTab = 1;
+        if (_selectedTab == 0 && !_hasChatColumn) _selectedTab = 1;
         _messages.add({
           'role': 'user',
           'text': transcript,
@@ -173,7 +183,7 @@ class _HomeViewState extends State<HomeView> {
       if (!mounted || text.isEmpty) return;
       setState(() {
         if (_isSleepMode) _isSleepMode = false;
-        if (_selectedTab == 0) _selectedTab = 1;
+        if (_selectedTab == 0 && !_hasChatColumn) _selectedTab = 1;
         if (_liveUserBubbleIndex != null && _liveUserBubbleIndex! < _messages.length) {
           _messages[_liveUserBubbleIndex!]['text'] = text;
         } else {
@@ -593,7 +603,7 @@ class _HomeViewState extends State<HomeView> {
     setState(() {
       _isLoading = true;
       if (_isSleepMode) _isSleepMode = false;
-      if (switchToChat && (_selectedTab == 0 || _selectedTab == 5)) {
+      if (switchToChat && !_hasChatColumn && (_selectedTab == 0 || _selectedTab == 5)) {
         _selectedTab = 1;
       }
       _messages.add({
@@ -727,7 +737,7 @@ class _HomeViewState extends State<HomeView> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => AlertDialog(
-          backgroundColor: const Color(0xFF1A1F30),
+          backgroundColor: HudColors.panel,
           title: const Text('Schedule Reminder', style: TextStyle(color: Colors.white)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -747,7 +757,7 @@ class _HomeViewState extends State<HomeView> {
                   const Spacer(),
                   DropdownButton<int>(
                     value: delayMinutes,
-                    dropdownColor: const Color(0xFF22283D),
+                    dropdownColor: HudColors.raised,
                     style: const TextStyle(color: Colors.white),
                     items: const [
                       DropdownMenuItem(value: 1, child: Text('1 min')),
@@ -790,7 +800,7 @@ class _HomeViewState extends State<HomeView> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1F30),
+        backgroundColor: HudColors.panel,
         title: const Text('SSRF-Safe Web Research', style: TextStyle(color: Colors.white)),
         content: TextField(
           controller: queryController,
@@ -820,13 +830,6 @@ class _HomeViewState extends State<HomeView> {
         ],
       ),
     );
-  }
-
-  String _greetingText() {
-    final hour = _now.hour;
-    if (hour < 12) return 'Good morning.\nWhat should we tackle today?';
-    if (hour < 17) return 'Good afternoon.\nWhat should we tackle today?';
-    return 'Good evening.\nWhat should we tackle today?';
   }
 
   String _formattedClock() {
@@ -868,10 +871,11 @@ class _HomeViewState extends State<HomeView> {
       builder: (context, constraints) {
         final isWideDesktop = constraints.maxWidth >= 1080;
         final isMedium = constraints.maxWidth >= 750;
+        _hasChatColumn = isWideDesktop;
 
         if (_isMiniHudMode) {
           return Scaffold(
-            backgroundColor: const Color(0xFF0E111A),
+            backgroundColor: HudColors.background,
             body: MiniHudOverlay(
               characterName: _character.name,
               mood: _character.mood,
@@ -891,11 +895,11 @@ class _HomeViewState extends State<HomeView> {
         }
 
         return Scaffold(
-          backgroundColor: const Color(0xFF0E111A),
+          backgroundColor: HudColors.background,
           drawer: isMedium
               ? null
               : Drawer(
-                  backgroundColor: const Color(0xFF141825),
+                  backgroundColor: HudColors.bar,
                   child: SafeArea(
                     child: AppSidebar(
                       selectedIndex: _selectedTab,
@@ -918,7 +922,7 @@ class _HomeViewState extends State<HomeView> {
           appBar: isMedium
               ? null
               : AppBar(
-                  backgroundColor: const Color(0xFF141825),
+                  backgroundColor: HudColors.bar,
                   title: Text(_tabTitle(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                   actions: [
                     _StatusBadgePill(
@@ -929,82 +933,42 @@ class _HomeViewState extends State<HomeView> {
                     const SizedBox(width: 10),
                   ],
                 ),
-          body: Row(
+          body: Column(
             children: [
-              if (isMedium)
-                AppSidebar(
-                  selectedIndex: _selectedTab,
-                  onSelectTab: _selectTab,
-                  isBackendOnline: _isBackendOnline,
-                  isPaired: apiService.isPaired,
-                  isQuietMode: _isQuietMode,
-                  isSleepMode: _isSleepMode,
-                  onToggleQuiet: () => setState(() => _isQuietMode = !_isQuietMode),
-                  onToggleSleep: () => setState(() => _isSleepMode = !_isSleepMode),
-                  onOpenSync: _showSyncDialog,
-                  pendingApprovalsCount: _pendingApprovals.length,
-                  activeTasksCount: _tasks.where((t) => t.isRunning || t.isPending).length,
-                ),
-
-              // Main Center Workspace
+              if (isMedium) _buildTopBar(),
               Expanded(
-                child: Column(
-                  children: [
-                    if (isMedium) _buildDesktopTopBar(),
-                    if (_screenWatchEnabled || _screenSteps.isNotEmpty || _guideTargetLabel != null)
-                      ScreenCompanionOverlay(
-                        mode: _screenMode,
-                        status: _screenOverlayStatus,
-                        screenWatchEnabled: _screenWatchEnabled,
-                        steps: _screenSteps,
-                        guideLabel: _guideTargetLabel,
-                        guideX: _guideTargetX,
-                        guideY: _guideTargetY,
-                        onStopPanic: _triggerPanicStop,
-                        onModeChanged: _setScreenMode,
-                        onConfirmStep: (step) {
-                          setState(() {
-                            _screenSteps.removeWhere((s) => s.id == step.id);
-                            _screenOverlayStatus = 'Acting';
-                          });
-                        },
-                        onDenyStep: (step) {
-                          setState(() {
-                            _screenSteps.removeWhere((s) => s.id == step.id);
-                            _screenOverlayStatus = 'Paused';
-                          });
-                        },
+                child: Padding(
+                  padding: EdgeInsets.all(isMedium ? 10 : 0),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          children: [
+                            if (_screenWatchEnabled || _screenSteps.isNotEmpty || _guideTargetLabel != null)
+                              _buildScreenOverlay(),
+                            if (_pendingApprovals.isNotEmpty && _selectedTab != 2) _buildApprovalBanner(),
+                            Expanded(child: _buildPage(isWide: isWideDesktop, isMedium: isMedium)),
+                          ],
+                        ),
                       ),
-                    if (_pendingApprovals.isNotEmpty && _selectedTab != 2) _buildApprovalBanner(),
-                    Expanded(child: _buildActiveCenterView()),
-                  ],
+                      if (isWideDesktop && _selectedTab != 1) ...[
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: (constraints.maxWidth * 0.27).clamp(330.0, 480.0),
+                          child: _buildConversationPanel(),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-
-              if (isWideDesktop)
-                RightContextPanel(
-                  tasks: _tasks,
-                  reminders: _reminders,
-                  memories: _memories,
-                  messages: _messages,
-                  cpuPercent: _cpuPercent,
-                  ramPercent: _ramPercent,
-                  batteryPercent: _batteryPercent,
-                  latencyMs: apiService.lastLatencyMs,
-                  cpuHistory: _cpuHistory,
-                  latencyHistory: apiService.latencyHistory,
-                  onDispatchCommand: (cmd) => _handleCommand(cmd),
-                  onSelectTab: _selectTab,
-                  onOpenSync: _showSyncDialog,
-                  onOpenResearchModal: _openResearchDialog,
-                  onOpenReminderModal: _openNewReminderDialog,
-                ),
             ],
           ),
           bottomNavigationBar: isMedium
               ? null
               : NavigationBar(
-                  backgroundColor: const Color(0xFF141825),
+                  backgroundColor: HudColors.bar,
                   selectedIndex: _selectedTab < 4 ? _selectedTab : 0,
                   onDestinationSelected: _selectTab,
                   destinations: [
@@ -1026,129 +990,111 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
-  Widget _buildDesktopTopBar() {
-    return Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF121623),
-        border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
-      ),
-      child: Row(
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 240),
-            child: Text(
-              _tabTitle(),
-              style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                  _StatusBadgePill(
-                    dotColor: _isBackendOnline ? const Color(0xFF34D399) : Colors.redAccent,
-                    label: _isBackendOnline ? (apiService.isPaired ? 'Synced' : 'Online') : 'Offline',
-                    onTap: _showSyncDialog,
-                  ),
-                  const SizedBox(width: 6),
-                  _StatusBadgePill(
-                    dotColor: _character.awarenessEnabled ? const Color(0xFF34D399) : Colors.grey,
-                    icon: Icons.visibility_outlined,
-                    label: _character.awarenessEnabled ? 'Aware On' : 'Aware Off',
-                    onTap: () async {
-                      final updated = await apiService.updateCharacterProfile({
-                        'awareness_enabled': !_character.awarenessEnabled,
-                      });
-                      if (updated != null && mounted) {
-                        setState(() => _character = updated);
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  _StatusBadgePill(
-                    icon: Icons.hub_outlined,
-                    dotColor: const Color(0xFFC084FC),
-                    label: 'Agents: ${_agentWorkers.where((w) => w.isWorking).length}',
-                    onTap: () => _selectTab(2),
-                  ),
-                  const SizedBox(width: 6),
-                  ListenableBuilder(
-                    listenable: voiceController,
-                    builder: (context, _) {
-                      final vs = voiceController.state;
-                      final label = _isSleepMode
-                          ? 'Sleep'
-                          : (vs == VoiceSessionState.listening
-                              ? 'Listening'
-                              : (vs == VoiceSessionState.speaking
-                                  ? 'Speaking'
-                                  : (_isLoading ? 'Thinking...' : 'Voice Ready')));
-                      final dotColor = _isSleepMode
-                          ? Colors.grey
-                          : (vs == VoiceSessionState.listening
-                              ? const Color(0xFF22D3EE)
-                              : (vs == VoiceSessionState.speaking ? const Color(0xFFC084FC) : const Color(0xFF34D399)));
-                      return _StatusBadgePill(
-                        icon: _isSleepMode ? Icons.bedtime_outlined : Icons.graphic_eq_rounded,
-                        dotColor: dotColor,
-                        label: label,
-                        onTap: _openVoiceSettings,
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  _StatusBadgePill(
-                    icon: _screenMode.icon,
-                    dotColor: _screenMode.color,
-                    label: _screenMode.label,
-                    onTap: () {
-                      final nextIdx = (_screenMode.index + 1) % ComputerUseModeUi.values.length;
-                      _setScreenMode(ComputerUseModeUi.values[nextIdx]);
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  _StatusBadgePill(
-                    icon: _screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
-                    dotColor: _screenWatchEnabled ? const Color(0xFF22D3EE) : Colors.grey,
-                    label: _screenWatchEnabled ? 'Screen On' : 'Screen Off',
-                    onTap: _toggleScreenWatch,
-                  ),
-                  const SizedBox(width: 6),
-                  _StatusBadgePill(
-                    icon: Icons.picture_in_picture_alt_rounded,
-                    dotColor: const Color(0xFF22D3EE),
-                    label: 'Mini-HUD',
-                    onTap: () => setState(() => _isMiniHudMode = true),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1A1F30),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                    ),
-                    child: Text(
-                      _formattedClock(),
-                      style: TextStyle(color: Colors.grey.shade300, fontSize: 11.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          ),
-        ],
-      ),
+  Widget _buildScreenOverlay() {
+    return ScreenCompanionOverlay(
+      mode: _screenMode,
+      status: _screenOverlayStatus,
+      screenWatchEnabled: _screenWatchEnabled,
+      steps: _screenSteps,
+      guideLabel: _guideTargetLabel,
+      guideX: _guideTargetX,
+      guideY: _guideTargetY,
+      onStopPanic: _triggerPanicStop,
+      onModeChanged: _setScreenMode,
+      onConfirmStep: (step) {
+        setState(() {
+          _screenSteps.removeWhere((s) => s.id == step.id);
+          _screenOverlayStatus = 'Acting';
+        });
+      },
+      onDenyStep: (step) {
+        setState(() {
+          _screenSteps.removeWhere((s) => s.id == step.id);
+          _screenOverlayStatus = 'Paused';
+        });
+      },
     );
+  }
+
+  Widget _buildTopBar() {
+    final openWork = _pendingApprovals.isNotEmpty
+        ? _pendingApprovals.length
+        : _tasks.where((t) => t.isRunning || t.isPending).length;
+    return HudTopBar(
+      title: _character.name,
+      clock: _formattedClock(),
+      selectedTab: _selectedTab,
+      onSelectTab: _selectTab,
+      destinations: [
+        const HudDestination(0, 'HOME'),
+        const HudDestination(1, 'CHAT'),
+        HudDestination(2, 'TASKS', badge: openWork),
+        const HudDestination(7, 'FILES'),
+        const HudDestination(4, 'SYSTEM'),
+        const HudDestination(5, 'TOOLS'),
+      ],
+      statuses: [
+        HudStatus(
+          icon: _isBackendOnline ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+          label: _isBackendOnline ? (apiService.isPaired ? 'Synced' : 'Online') : 'Offline',
+          tooltip: 'Connection and device sync',
+          color: _isBackendOnline ? HudColors.green : HudColors.red,
+          onTap: _showSyncDialog,
+        ),
+        HudStatus(
+          icon: Icons.visibility_outlined,
+          label: 'Awareness',
+          tooltip: _character.awarenessEnabled ? 'Awareness is on' : 'Awareness is off',
+          color: _character.awarenessEnabled ? HudColors.green : HudColors.textDim,
+          onTap: _toggleAwareness,
+        ),
+        HudStatus(
+          icon: _screenMode.icon,
+          label: _screenMode.label,
+          tooltip: 'Screen control: ${_screenMode.label}. Click to change.',
+          color: _screenMode.color,
+          onTap: () => _setScreenMode(
+            ComputerUseModeUi.values[(_screenMode.index + 1) % ComputerUseModeUi.values.length],
+          ),
+        ),
+        HudStatus(
+          icon: _screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
+          label: 'Screen',
+          tooltip: _screenWatchEnabled ? 'Screen sharing is on' : 'Screen sharing is off',
+          color: _screenWatchEnabled ? HudColors.teal : HudColors.textDim,
+          onTap: _toggleScreenWatch,
+        ),
+        HudStatus(
+          icon: _isQuietMode ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+          label: 'Quiet',
+          tooltip: _isQuietMode ? 'Quiet mode is on' : 'Quiet mode is off',
+          color: _isQuietMode ? HudColors.amber : HudColors.textDim,
+          onTap: () => setState(() => _isQuietMode = !_isQuietMode),
+        ),
+        HudStatus(
+          icon: Icons.picture_in_picture_alt_rounded,
+          label: 'Mini',
+          tooltip: 'Mini window',
+          color: HudColors.textDim,
+          onTap: () => setState(() => _isMiniHudMode = true),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _toggleAwareness() async {
+    final updated = await apiService.updateCharacterProfile({'awareness_enabled': !_character.awarenessEnabled});
+    if (updated != null && mounted) setState(() => _character = updated);
+  }
+
+  void _stopVoice() {
+    if (voiceController.isLiveSession) {
+      unawaited(voiceController.stopLiveSession());
+    } else if (voiceController.isListening) {
+      voiceController.cancelListening();
+    } else {
+      voiceController.stopSpeaking();
+    }
   }
 
   void _setScreenMode(ComputerUseModeUi nextMode) {
@@ -1260,10 +1206,26 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  /// The dashboard draws its own panels; every other page gets one panel with a heading.
+  Widget _buildPage({required bool isWide, required bool isMedium}) {
+    if (_selectedTab == 0) return _buildDashboard(isWide: isWide, isMedium: isMedium);
+    if (!isMedium) return _buildActiveCenterView();
+    return HudPanel(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 13, 14, 11),
+            child: HudHeading(title: _tabTitle().toUpperCase()),
+          ),
+          Container(height: 1, color: HudColors.lineSoft),
+          Expanded(child: _buildActiveCenterView()),
+        ],
+      ),
+    );
+  }
+
   Widget _buildActiveCenterView() {
     switch (_selectedTab) {
-      case 0:
-        return _buildHomeOrbHub();
       case 1:
         return _buildChatView();
       case 2:
@@ -1341,153 +1303,164 @@ class _HomeViewState extends State<HomeView> {
           onRefreshAll: () => _refreshData(forceMemories: true),
         );
       default:
-        return _buildHomeOrbHub();
+        return const SizedBox.shrink();
     }
   }
 
-  Widget _buildHomeOrbHub() {
+  Widget _buildAssistantPanel() {
+    return AssistantPanel(
+      voice: voiceController,
+      name: _character.name,
+      mood: _character.mood,
+      isBusy: _isLoading,
+      isSleeping: _isSleepMode,
+      isQuiet: _isQuietMode,
+      isOnline: _isBackendOnline,
+      onToggleMic: _toggleMicFromUi,
+      onStopVoice: _stopVoice,
+      onToggleSleep: () => setState(() => _isSleepMode = !_isSleepMode),
+    );
+  }
+
+  Widget _buildCommandInput({required bool switchToChat, bool compact = false}) {
     return ListenableBuilder(
       listenable: voiceController,
-      builder: (context, _) {
-        final vState = voiceController.state;
-        final charName = _character.name.toUpperCase();
-        final orbStatus = _isSleepMode
-            ? '$charName • SLEEPING'
-            : (vState == VoiceSessionState.listening
-                ? '$charName • LISTENING...'
-                : (vState == VoiceSessionState.speaking
-                    ? '$charName • SPEAKING...'
-                    : (_isLoading || vState == VoiceSessionState.thinking
-                        ? '$charName • THINKING...'
-                        : '$charName • ${_character.mood.toUpperCase()}')));
+      builder: (context, _) => CommandInput(
+        onSubmitted: (cmd) => _handleCommand(cmd, switchToChat: switchToChat),
+        isLoading: _isLoading,
+        showQuickChips: false,
+        compact: compact,
+        onMicPressed: _toggleMicFromUi,
+        onVoiceSettingsPressed: _openVoiceSettings,
+        isListening: voiceController.isListening,
+        isSpeaking: voiceController.isSpeaking,
+      ),
+    );
+  }
 
-        return Container(
-          decoration: const BoxDecoration(
-            gradient: RadialGradient(
-              center: Alignment(0, -0.15),
-              radius: 1.0,
-              colors: [
-                Color(0xFF1A1D35),
-                Color(0xFF0E111A),
-              ],
+  Widget _buildDashboard({required bool isWide, required bool isMedium}) {
+    if (!isMedium) {
+      return Column(
+        children: [
+          Expanded(child: Padding(padding: const EdgeInsets.all(12), child: _buildAssistantPanel())),
+          _buildCommandInput(switchToChat: true),
+        ],
+      );
+    }
+
+    final animate = !_isSleepMode && !_isQuietMode;
+    final nodes = [
+      CircuitNode(icon: Icons.psychology_outlined, label: 'MEMORY', color: HudColors.teal, onTap: () => _selectTab(3)),
+      CircuitNode(icon: Icons.menu_book_rounded, label: 'SKILLS', color: HudColors.green, onTap: () => _selectTab(8)),
+      CircuitNode(icon: Icons.theater_comedy_outlined, label: 'CHARACTER', color: HudColors.red, onTap: _openVoiceSettings),
+      CircuitNode(icon: Icons.settings_outlined, label: 'SETTINGS', color: HudColors.steel, onTap: () => _selectTab(6)),
+    ];
+    final hub = CommandHub(
+      isOnline: _isBackendOnline,
+      animate: animate,
+      workers: _agentWorkers,
+      traces: _agentTraces,
+      onOpenTasks: () => _selectTab(2),
+      suggestions: [
+        HubSuggestion(label: 'Check how the PC is doing', onTap: () => _handleCommand('Show system telemetry')),
+        HubSuggestion(label: 'Find PDFs in Downloads', onTap: () => _handleCommand('Find all PDF files in Downloads')),
+        HubSuggestion(label: 'Preview a tidy Downloads folder', onTap: () => _handleCommand('Preview organizing Downloads')),
+        HubSuggestion(label: 'Research a topic on the web', onTap: _openResearchDialog),
+      ],
+    );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isWide) ...[
+          SizedBox(
+            width: 250,
+            child: TodayPanel(
+              now: _now,
+              items: pickTodayItems(
+                now: _now,
+                approvals: _pendingApprovals,
+                reminders: _reminders,
+                tasks: _tasks,
+                memories: _memories,
+              ),
+              isOnline: _isBackendOnline,
+              animate: animate,
+              cpuPercent: _cpuPercent,
+              ramPercent: _ramPercent,
+              batteryPercent: _batteryPercent,
+              latencyMs: apiService.lastLatencyMs,
+              onRefresh: () => _refreshData(forceMemories: true),
+              onAddReminder: _openNewReminderDialog,
+              onOpenItem: (kind) => _selectTab(kind == TodayItemKind.memory ? 3 : 2),
             ),
           ),
-          child: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              children: [
+                Expanded(
+                  flex: 11,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const SizedBox(height: 10),
-                      Text(
-                        _greetingText(),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          height: 1.25,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _isSleepMode
-                            ? 'Sleep mode active • Tap the orb or send a command to resume'
-                            : (voiceController.statusMessage ??
-                                'Warm Bangla + English Companion • Tap orb to speak'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey.shade400, fontSize: 13),
-                      ),
-                      const SizedBox(height: 14),
-                      AiOrbWidget(
-                        isThinking: _isLoading ||
-                            vState == VoiceSessionState.listening ||
-                            vState == VoiceSessionState.speaking ||
-                            vState == VoiceSessionState.transcribing,
-                        isSleeping: _isSleepMode,
-                        isQuiet: _isQuietMode,
-                        isOnline: _isBackendOnline,
-                        size: 185,
-                        onTap: () {
-                          if (_isSleepMode) {
-                            setState(() => _isSleepMode = false);
-                          } else {
-                            _toggleMicFromUi();
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        orbStatus,
-                        style: TextStyle(
-                          color: Colors.grey.shade400,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1.8,
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-
-                      // Reference Quick Action Pills
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          _HomePillChip(
-                            icon: Icons.bolt_rounded,
-                            iconColor: const Color(0xFFFBBF24),
-                            label: 'CPU & Performance Check',
-                            onTap: () => _handleCommand('Show system telemetry'),
-                          ),
-                          _HomePillChip(
-                            icon: Icons.picture_as_pdf_outlined,
-                            iconColor: const Color(0xFF22D3EE),
-                            label: 'Find PDFs in Downloads',
-                            onTap: () => _handleCommand('Find all PDF files in Downloads'),
-                          ),
-                          _HomePillChip(
-                            icon: Icons.cleaning_services_outlined,
-                            iconColor: const Color(0xFFC084FC),
-                            label: 'Preview Organize Downloads',
-                            onTap: () => _handleCommand('Preview organizing Downloads'),
-                          ),
-                          _HomePillChip(
-                            icon: Icons.tune_rounded,
-                            iconColor: const Color(0xFF34D399),
-                            label: 'Voice Personality',
-                            onTap: _openVoiceSettings,
-                          ),
-                          _HomePillChip(
-                            icon: Icons.public_rounded,
-                            iconColor: const Color(0xFF60A5FA),
-                            label: 'Web Research',
-                            onTap: _openResearchDialog,
-                          ),
-                        ],
-                      ),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 9, child: CircuitNav(nodes: nodes, active: animate)),
+                      Expanded(flex: 10, child: _buildAssistantPanel()),
                     ],
                   ),
                 ),
-              ),
-
-              CommandInput(
-                onSubmitted: (cmd) => _handleCommand(cmd, switchToChat: true),
-                isLoading: _isLoading,
-                showQuickChips: false,
-                onMicPressed: _toggleMicFromUi,
-                onVoiceSettingsPressed: _openVoiceSettings,
-                isListening: voiceController.isListening,
-                isSpeaking: voiceController.isSpeaking,
-              ),
-            ],
+                // A low window keeps the assistant and drops the hub.
+                if (box.maxHeight > 430) ...[
+                  const SizedBox(height: 10),
+                  Expanded(flex: 9, child: hub),
+                ],
+                if (!isWide) ...[
+                  const SizedBox(height: 10),
+                  _buildCommandInput(switchToChat: true),
+                ],
+              ],
+            ),
           ),
-        );
-      },
+        ),
+      ],
     );
+  }
+
+  Widget _buildConversationPanel() {
+    return ConversationPanel(
+      messages: _buildMessageList(padding: const EdgeInsets.fromLTRB(12, 10, 12, 10)),
+      input: _buildCommandInput(switchToChat: false, compact: true),
+      reminders: _reminders,
+      onExpand: () => _selectTab(1),
+      onClearHistory: _confirmClearChatHistory,
+      onOpenVoiceSettings: _openVoiceSettings,
+      onAddReminder: _openNewReminderDialog,
+      onDismissReminder: _handleDismissReminder,
+    );
+  }
+
+  Future<void> _confirmClearChatHistory() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear the whole chat?', style: TextStyle(color: HudColors.text, fontSize: 17)),
+        content: const Text(
+          'All messages are deleted and cannot be brought back.',
+          style: TextStyle(color: HudColors.textDim),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear', style: TextStyle(color: HudColors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) await _clearChatHistory();
   }
 
   Future<void> _searchChatHistory(String query) async {
@@ -1548,7 +1521,7 @@ class _HomeViewState extends State<HomeView> {
                             )
                           : null,
                       filled: true,
-                      fillColor: const Color(0xFF141826),
+                      fillColor: HudColors.field,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
@@ -1573,66 +1546,54 @@ class _HomeViewState extends State<HomeView> {
                 icon: const Icon(Icons.delete_sweep_outlined, size: 18, color: Colors.white54),
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
-                onPressed: _clearChatHistory,
+                onPressed: _confirmClearChatHistory,
               ),
             ],
           ),
         ),
-        Expanded(
-          child: ListView.builder(
-            controller: _chatScrollController,
-            reverse: true,
-            padding: const EdgeInsets.all(16),
-            itemCount: _messages.length,
-            itemBuilder: (context, index) {
-              final msg = _messages[_messages.length - 1 - index];
-              final isAssistant = msg['role'] != 'user';
-              return DynamicChatBubble(
-                message: msg,
-                onSpeakMessage: isAssistant
-                    ? () => voiceController.speakText(msg['text'] ?? '')
-                    : null,
-                onOpenFile: (path, reveal) async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  final ok = await apiService.openPath(path, reveal: reveal);
-                  if (!mounted) return;
-                  messenger.showSnackBar(
-                    SnackBar(
-                      content: Text(ok ? 'Launched on workstation' : 'Failed to open path: $path'),
-                      backgroundColor: ok ? Colors.teal : Colors.redAccent,
-                      duration: const Duration(seconds: 2),
-                    ),
-                  );
-                },
-              );
-            },
-          ),
-        ),
-        ListenableBuilder(
-          listenable: voiceController,
-          builder: (context, _) => CommandInput(
-            onSubmitted: (cmd) => _handleCommand(cmd, switchToChat: false),
-            isLoading: _isLoading,
-            onMicPressed: _toggleMicFromUi,
-            onVoiceSettingsPressed: _openVoiceSettings,
-            isListening: voiceController.isListening,
-            isSpeaking: voiceController.isSpeaking,
-          ),
-        ),
+        Expanded(child: _buildMessageList(padding: const EdgeInsets.all(16))),
+        _buildCommandInput(switchToChat: false),
       ],
+    );
+  }
+
+  Widget _buildMessageList({required EdgeInsets padding}) {
+    return ListView.builder(
+      controller: _chatScrollController,
+      reverse: true,
+      padding: padding,
+      itemCount: _messages.length,
+      itemBuilder: (context, index) {
+        final msg = _messages[_messages.length - 1 - index];
+        final isAssistant = msg['role'] != 'user';
+        return DynamicChatBubble(
+          message: msg,
+          onSpeakMessage: isAssistant ? () => voiceController.speakText(msg['text'] ?? '') : null,
+          onOpenFile: (path, reveal) async {
+            final messenger = ScaffoldMessenger.of(context);
+            final ok = await apiService.openPath(path, reveal: reveal);
+            if (!mounted) return;
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(ok ? 'Launched on workstation' : 'Failed to open path: $path'),
+                backgroundColor: ok ? Colors.teal : Colors.redAccent,
+                duration: const Duration(seconds: 2),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
 
 class _StatusBadgePill extends StatelessWidget {
   final Color dotColor;
-  final IconData? icon;
   final String label;
   final VoidCallback onTap;
 
   const _StatusBadgePill({
     required this.dotColor,
-    this.icon,
     required this.label,
     required this.onTap,
   });
@@ -1645,73 +1606,24 @@ class _StatusBadgePill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: const Color(0xFF1A1F30),
+          color: HudColors.panel,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[
-              Icon(icon, size: 13, color: dotColor),
-              const SizedBox(width: 5),
-            ] else ...[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
-              ),
-              const SizedBox(width: 6),
-            ],
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
+            ),
+            const SizedBox(width: 6),
             Text(
               label,
               style: TextStyle(color: Colors.grey.shade200, fontSize: 11.5, fontWeight: FontWeight.w500),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HomePillChip extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final VoidCallback onTap;
-
-  const _HomePillChip({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: const Color(0xFF191E2F),
-      borderRadius: BorderRadius.circular(22),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(22),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15, color: iconColor),
-              const SizedBox(width: 7),
-              Text(
-                label,
-                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
-              ),
-            ],
-          ),
         ),
       ),
     );

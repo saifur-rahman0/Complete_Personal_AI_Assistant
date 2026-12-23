@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
 
 class VoiceControlsSheet extends StatelessWidget {
@@ -34,7 +35,7 @@ class VoiceControlsSheet extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.graphic_eq_rounded, color: Color(0xFFC084FC)),
+                  const Icon(Icons.graphic_eq_rounded, color: HudColors.tealSoft),
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
@@ -65,10 +66,10 @@ class VoiceControlsSheet extends StatelessWidget {
                       initialValue: controller.voices.any((v) => v.id == s.voiceId)
                           ? s.voiceId
                           : controller.voices.first.id,
-                      dropdownColor: const Color(0xFF1E2438),
+                      dropdownColor: HudColors.raised,
                       decoration: InputDecoration(
                         filled: true,
-                        fillColor: const Color(0xFF1D2235),
+                        fillColor: HudColors.panel,
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                       ),
                       style: const TextStyle(color: Colors.white, fontSize: 13),
@@ -229,7 +230,7 @@ class VoiceControlsSheet extends StatelessWidget {
                   const SizedBox(width: 10),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF8B5CF6),
+                      backgroundColor: HudColors.tealDeep,
                       foregroundColor: Colors.white,
                     ),
                     onPressed: () {
@@ -274,7 +275,7 @@ class _SliderControl extends StatelessWidget {
         Row(
           children: [
             Expanded(child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12.5))),
-            Text(valueText, style: const TextStyle(color: Color(0xFF22D3EE), fontSize: 12, fontWeight: FontWeight.w600)),
+            Text(valueText, style: const TextStyle(color: HudColors.teal, fontSize: 12, fontWeight: FontWeight.w600)),
           ],
         ),
         SliderTheme(
@@ -287,7 +288,7 @@ class _SliderControl extends StatelessWidget {
             min: min,
             max: max,
             divisions: divisions,
-            activeColor: const Color(0xFF8B5CF6),
+            activeColor: HudColors.tealDeep,
             onChanged: onChanged,
           ),
         ),

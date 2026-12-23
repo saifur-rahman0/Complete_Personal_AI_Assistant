@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
 
 class VoiceBarWidget extends StatelessWidget {
@@ -24,12 +25,12 @@ class VoiceBarWidget extends StatelessWidget {
         final isMuted = controller.settings.isMuted;
 
         final statusColor = isListening
-            ? const Color(0xFF22D3EE)
+            ? HudColors.teal
             : (isSpeaking
-                ? const Color(0xFFC084FC)
+                ? HudColors.tealSoft
                 : (isPaused
                     ? Colors.amberAccent
-                    : (isBusy ? const Color(0xFF60A5FA) : Colors.grey.shade400)));
+                    : (isBusy ? HudColors.sky : Colors.grey.shade400)));
 
         final statusLabel = _stateLabel(state, controller.currentEmotion, isMuted);
 
@@ -37,7 +38,7 @@ class VoiceBarWidget extends StatelessWidget {
           margin: const EdgeInsets.fromLTRB(16, 10, 16, 6),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFF171B2C),
+            color: HudColors.panel,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
               color: (isListening || isSpeaking)
@@ -79,11 +80,11 @@ class VoiceBarWidget extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
                         gradient: (isListening || controller.isLiveSession)
-                            ? const LinearGradient(colors: [Color(0xFF22D3EE), Color(0xFF3B82F6)])
+                            ? const LinearGradient(colors: [HudColors.teal, HudColors.tealDeep])
                             : (isSpeaking
-                                ? const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFFEC4899)])
+                                ? const LinearGradient(colors: [HudColors.tealDeep, HudColors.sky])
                                 : null),
-                        color: (isListening || isSpeaking || controller.isLiveSession) ? null : const Color(0xFF22283D),
+                        color: (isListening || isSpeaking || controller.isLiveSession) ? null : HudColors.raised,
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Row(
@@ -124,14 +125,14 @@ class VoiceBarWidget extends StatelessWidget {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1F2A44),
+                          color: HudColors.raised,
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFF22D3EE).withValues(alpha: 0.4)),
+                          border: Border.all(color: HudColors.teal.withValues(alpha: 0.4)),
                         ),
                         child: const Text(
                           'Send Turn',
                           style: TextStyle(
-                            color: Color(0xFF67E8F9),
+                            color: HudColors.tealSoft,
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
                           ),
@@ -243,7 +244,7 @@ class VoiceBarWidget extends StatelessWidget {
                   // Voice Personality & Controls
                   IconButton(
                     tooltip: 'Voice Personality & Controls',
-                    icon: const Icon(Icons.tune_rounded, color: Color(0xFFC084FC), size: 19),
+                    icon: const Icon(Icons.tune_rounded, color: HudColors.tealSoft, size: 19),
                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     padding: EdgeInsets.zero,
                     onPressed: onOpenVoiceSettings,

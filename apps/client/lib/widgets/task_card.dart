@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
@@ -20,12 +21,12 @@ class TaskCard extends StatelessWidget {
       case 'critical':
         return Colors.redAccent;
       case 'high':
-        return const Color(0xFFFBBF24);
+        return HudColors.amber;
       case 'low':
         return Colors.grey.shade400;
       case 'normal':
       default:
-        return const Color(0xFF60A5FA);
+        return HudColors.sky;
     }
   }
 
@@ -39,7 +40,7 @@ class TaskCard extends StatelessWidget {
       elevation: 2,
       margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      color: const Color(0xFF1B202B),
+      color: HudColors.panel,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -115,12 +116,12 @@ class TaskCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF8B5CF6).withValues(alpha: 0.16),
+                    color: HudColors.tealDeep.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
                     roleLabel,
-                    style: const TextStyle(color: Color(0xFFC084FC), fontSize: 10, fontWeight: FontWeight.w600),
+                    style: const TextStyle(color: HudColors.tealSoft, fontSize: 10, fontWeight: FontWeight.w600),
                   ),
                 ),
                 const Spacer(),
@@ -128,8 +129,8 @@ class TaskCard extends StatelessWidget {
                   TextButton.icon(
                     onPressed: onPromotePriority,
                     style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8), minimumSize: const Size(0, 26)),
-                    icon: const Icon(Icons.arrow_upward_rounded, size: 13, color: Color(0xFFFBBF24)),
-                    label: const Text('Prioritize', style: TextStyle(fontSize: 11, color: Color(0xFFFBBF24))),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 13, color: HudColors.amber),
+                    label: const Text('Prioritize', style: TextStyle(fontSize: 11, color: HudColors.amber)),
                   ),
                 if ((task.isPending || task.isRunning) && onCancel != null)
                   TextButton.icon(

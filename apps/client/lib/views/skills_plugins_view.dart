@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 
 class SkillsPluginsView extends StatefulWidget {
@@ -55,7 +56,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141826),
+        backgroundColor: HudColors.field,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(
           'Skill: ${detail['name'] ?? name}',
@@ -106,7 +107,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          backgroundColor: const Color(0xFF141826),
+          backgroundColor: HudColors.field,
           title: const Text('New Persistent Cron Routine', style: TextStyle(color: Colors.white, fontSize: 16)),
           content: SizedBox(
             width: 380,
@@ -126,7 +127,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   initialValue: actionType,
-                  dropdownColor: const Color(0xFF1A1F30),
+                  dropdownColor: HudColors.panel,
                   items: const [
                     DropdownMenuItem(value: 'proactive_note', child: Text('Proactive Note')),
                     DropdownMenuItem(value: 'daily_digest', child: Text('Daily Digest')),
@@ -210,10 +211,10 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
   Widget _tabChip(int idx, String label, IconData icon) {
     final active = _section == idx;
     return ChoiceChip(
-      avatar: Icon(icon, size: 15, color: active ? const Color(0xFF22D3EE) : Colors.grey.shade400),
+      avatar: Icon(icon, size: 15, color: active ? HudColors.teal : Colors.grey.shade400),
       label: Text(label, style: const TextStyle(fontSize: 12)),
       selected: active,
-      selectedColor: const Color(0xFF8B5CF6).withValues(alpha: 0.28),
+      selectedColor: HudColors.tealDeep.withValues(alpha: 0.28),
       onSelected: (_) => setState(() => _section = idx),
     );
   }
@@ -258,7 +259,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A1F30),
+              color: HudColors.panel,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),
@@ -267,7 +268,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.auto_awesome_rounded, color: Color(0xFFC084FC), size: 18),
+                    const Icon(Icons.auto_awesome_rounded, color: HudColors.tealSoft, size: 18),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -289,7 +290,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
                 ),
                 Text(
                   'Tap to inspect SKILL.md →',
-                  style: TextStyle(color: const Color(0xFF22D3EE).withValues(alpha: 0.9), fontSize: 11),
+                  style: TextStyle(color: HudColors.teal.withValues(alpha: 0.9), fontSize: 11),
                 ),
               ],
             ),
@@ -317,13 +318,13 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF1A1F30),
+            color: HudColors.panel,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
           child: Row(
             children: [
-              const Icon(Icons.extension_rounded, color: Color(0xFF34D399), size: 22),
+              const Icon(Icons.extension_rounded, color: HudColors.green, size: 22),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -361,7 +362,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF1A1F30),
+            color: HudColors.panel,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.3)),
           ),
@@ -408,7 +409,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
                     return Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF171B2A),
+                        color: HudColors.panel,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                       ),
@@ -416,7 +417,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
                         children: [
                           Icon(
                             item['action'] == 'undo_last' ? Icons.undo_rounded : Icons.swap_horiz_rounded,
-                            color: item['action'] == 'undo_last' ? Colors.amberAccent : const Color(0xFF22D3EE),
+                            color: item['action'] == 'undo_last' ? Colors.amberAccent : HudColors.teal,
                             size: 18,
                           ),
                           const SizedBox(width: 10),
@@ -463,7 +464,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF1A1F30),
+            color: HudColors.panel,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -487,12 +488,12 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
                     return Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        color: (ok ? const Color(0xFF34D399) : Colors.redAccent).withValues(alpha: 0.14),
+                        color: (ok ? HudColors.green : Colors.redAccent).withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
                         '${m['name']} • ${m['avg_latency_ms'] ?? 0}ms • ${((m['success_rate'] ?? 1.0) * 100).round()}%',
-                        style: TextStyle(color: ok ? const Color(0xFF34D399) : Colors.redAccent, fontSize: 11.5),
+                        style: TextStyle(color: ok ? HudColors.green : Colors.redAccent, fontSize: 11.5),
                       ),
                     );
                   }).toList(),
@@ -506,7 +507,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF1A1F30),
+            color: HudColors.panel,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -545,7 +546,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
               onPressed: _openAddCronDialog,
               icon: const Icon(Icons.add, size: 15),
               label: const Text('Add Routine', style: TextStyle(fontSize: 12)),
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6)),
+              style: FilledButton.styleFrom(backgroundColor: HudColors.tealDeep),
             ),
           ],
         ),
@@ -557,13 +558,13 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF171B2A),
+                  color: HudColors.panel,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.schedule_rounded, color: Color(0xFF22D3EE), size: 18),
+                    const Icon(Icons.schedule_rounded, color: HudColors.teal, size: 18),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(

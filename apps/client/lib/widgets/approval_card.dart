@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 
 class ApprovalCard extends StatelessWidget {
@@ -22,7 +23,7 @@ class ApprovalCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         side: const BorderSide(color: Colors.amber, width: 1.5),
       ),
-      color: const Color(0xFF1E222D),
+      color: HudColors.raised,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

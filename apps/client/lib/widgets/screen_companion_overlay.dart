@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 
 enum ComputerUseModeUi {
   dryRun('dry_run', 'Dry-run', Color(0xFF94A3B8), Icons.visibility_outlined),
-  guide('guide', 'Guide', Color(0xFF22D3EE), Icons.ads_click_rounded),
-  background('background', 'Background', Color(0xFFA78BFA), Icons.layers_outlined),
+  guide('guide', 'Guide', HudColors.teal, Icons.ads_click_rounded),
+  background('background', 'Background', HudColors.sky, Icons.layers_outlined),
   drive('drive', 'Drive', Color(0xFFF59E0B), Icons.mouse_outlined);
 
   final String wireValue;
@@ -115,7 +116,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       title: const Row(
         children: [
-          Icon(Icons.privacy_tip_outlined, color: Color(0xFF22D3EE), size: 22),
+          Icon(Icons.privacy_tip_outlined, color: HudColors.teal, size: 22),
           SizedBox(width: 10),
           Text('Screen Privacy Consent', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
         ],
@@ -135,13 +136,13 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0E111D),
+                  color: HudColors.field,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.cloud_outlined, color: Color(0xFFA78BFA), size: 18),
+                    const Icon(Icons.cloud_outlined, color: HudColors.sky, size: 18),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -155,7 +156,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
               const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                activeThumbColor: const Color(0xFF22D3EE),
+                activeThumbColor: HudColors.teal,
                 title: const Text('Single-App Private Mode', style: TextStyle(color: Colors.white, fontSize: 13.5)),
                 subtitle: Text('Capture and act on one chosen window only', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
                 value: _singleAppOnly,
@@ -169,7 +170,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
                     hintText: 'Target app title (e.g. VS Code, Chrome)',
                     hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
                     filled: true,
-                    fillColor: const Color(0xFF0E111D),
+                    fillColor: HudColors.field,
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                   ),
@@ -184,7 +185,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
                 children: _excluded
                     .map(
                       (app) => Chip(
-                        backgroundColor: const Color(0xFF20263B),
+                        backgroundColor: HudColors.raised,
                         label: Text(app, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
                         deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.white54),
                         onDeleted: () => setState(() => _excluded.remove(app)),
@@ -205,7 +206,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
                         hintText: 'Add app or title pattern to hide...',
                         hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
                         filled: true,
-                        fillColor: const Color(0xFF0E111D),
+                        fillColor: HudColors.field,
                         isDense: true,
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
                       ),
@@ -230,7 +231,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF22D3EE), foregroundColor: const Color(0xFF0E111A)),
+          style: FilledButton.styleFrom(backgroundColor: HudColors.teal, foregroundColor: HudColors.background),
           onPressed: () => Navigator.of(context).pop(
             ScreenPrivacyConsentResult(
               granted: true,
@@ -279,16 +280,16 @@ class ScreenCompanionOverlay extends StatelessWidget {
   Color _statusColor() {
     switch (status.toLowerCase()) {
       case 'listening':
-        return const Color(0xFF22D3EE);
+        return HudColors.teal;
       case 'thinking':
-        return const Color(0xFFA78BFA);
+        return HudColors.sky;
       case 'acting':
         return const Color(0xFFF59E0B);
       case 'paused':
       case 'stopped':
         return Colors.redAccent;
       default:
-        return const Color(0xFF34D399);
+        return HudColors.green;
     }
   }
 
@@ -326,10 +327,10 @@ class ScreenCompanionOverlay extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF22D3EE).withValues(alpha: 0.14),
+                    color: HudColors.teal.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Text('Watching', style: TextStyle(color: Color(0xFF22D3EE), fontSize: 10.5)),
+                  child: const Text('Watching', style: TextStyle(color: HudColors.teal, fontSize: 10.5)),
                 ),
               const SizedBox(width: 10),
               // Compact mode pills

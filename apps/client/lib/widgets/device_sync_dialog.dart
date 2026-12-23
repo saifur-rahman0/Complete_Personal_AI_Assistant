@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 
 class DeviceSyncDialog extends StatefulWidget {
@@ -254,7 +255,7 @@ class _DeviceSyncDialogState extends State<DeviceSyncDialog> {
                       style: const TextStyle(color: Colors.white, fontSize: 14),
                       decoration: InputDecoration(
                         filled: true,
-                        fillColor: const Color(0xFF0F121A),
+                        fillColor: HudColors.background,
                         hintText: 'http://192.168.1.102:8000',
                         hintStyle: TextStyle(color: Colors.grey.shade600),
                         border: OutlineInputBorder(
@@ -463,7 +464,7 @@ class _DeviceSyncDialogState extends State<DeviceSyncDialog> {
                         decoration: InputDecoration(
                           counterText: '',
                           filled: true,
-                          fillColor: const Color(0xFF0F121A),
+                          fillColor: HudColors.background,
                           hintText: '123456',
                           hintStyle: TextStyle(color: Colors.grey.shade700, letterSpacing: 6),
                           border: OutlineInputBorder(

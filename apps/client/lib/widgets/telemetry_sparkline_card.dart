@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 
 class TelemetrySparklineCard extends StatelessWidget {
   final IconData icon;
@@ -23,7 +24,7 @@ class TelemetrySparklineCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1F30),
+        color: HudColors.panel,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
@@ -69,7 +70,7 @@ class TelemetrySparklineCard extends StatelessWidget {
                   child: Container(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [accentColor, const Color(0xFFEC4899)],
+                        colors: [accentColor, HudColors.sky],
                       ),
                       borderRadius: BorderRadius.circular(6),
                     ),

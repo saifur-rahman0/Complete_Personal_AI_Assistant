@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
@@ -63,13 +64,13 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141826),
+        backgroundColor: HudColors.field,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             Icon(
               Icons.psychology_rounded,
-              color: worker.isWorking ? const Color(0xFF22D3EE) : const Color(0xFFC084FC),
+              color: worker.isWorking ? HudColors.teal : HudColors.tealSoft,
               size: 22,
             ),
             const SizedBox(width: 8),
@@ -91,7 +92,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                     ? 'RUNNING: ${worker.currentTaskTitle ?? "Active task"}'
                     : 'IDLE • Queue: ${worker.queuedCount} • Done: ${worker.completedCount}',
                 style: TextStyle(
-                  color: worker.isWorking ? const Color(0xFF22D3EE) : Colors.grey.shade400,
+                  color: worker.isWorking ? HudColors.teal : Colors.grey.shade400,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -106,7 +107,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
               const SizedBox(height: 14),
               const Text(
                 'THOUGHT & TOOL TIMELINE',
-                style: TextStyle(color: Color(0xFFC084FC), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
+                style: TextStyle(color: HudColors.tealSoft, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
               ),
               const SizedBox(height: 6),
               if (roleTraces.isEmpty)
@@ -125,7 +126,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                         margin: const EdgeInsets.only(bottom: 6),
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1A1F30),
+                          color: HudColors.panel,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.25)),
                         ),
@@ -167,19 +168,19 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
             _ActionPillButton(
               icon: Icons.folder_special_outlined,
               label: 'Organize Downloads',
-              color: const Color(0xFF8B5CF6),
+              color: HudColors.tealDeep,
               onTap: () => widget.onDispatchCommand('Organize my Downloads folder'),
             ),
             _ActionPillButton(
               icon: Icons.picture_as_pdf_outlined,
               label: 'List PDFs',
-              color: const Color(0xFF22D3EE),
+              color: HudColors.teal,
               onTap: () => widget.onDispatchCommand('Find all PDF files in Downloads'),
             ),
             _ActionPillButton(
               icon: Icons.alarm_add_outlined,
               label: 'New Reminder',
-              color: const Color(0xFFFBBF24),
+              color: HudColors.amber,
               onTap: widget.onOpenNewReminder,
             ),
           ],
@@ -208,7 +209,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
             Expanded(
               child: _SectionTitle(
                 title: 'Scheduled Reminders (${widget.reminders.length})',
-                color: const Color(0xFFFBBF24),
+                color: HudColors.amber,
               ),
             ),
             TextButton.icon(
@@ -227,7 +228,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFF1A1F30),
+                color: HudColors.panel,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
                   color: isDue
@@ -239,7 +240,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                 children: [
                   Icon(
                     isDue ? Icons.notifications_active_rounded : Icons.alarm_rounded,
-                    color: isDue ? Colors.amberAccent : const Color(0xFF60A5FA),
+                    color: isDue ? Colors.amberAccent : HudColors.sky,
                     size: 20,
                   ),
                   const SizedBox(width: 12),
@@ -278,7 +279,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
               const Expanded(
                 child: _SectionTitle(
                   title: 'Multi-Agent Swarm Status',
-                  color: Color(0xFFC084FC),
+                  color: HudColors.tealSoft,
                 ),
               ),
               if (widget.deviceActivity != null)
@@ -293,8 +294,8 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
             runSpacing: 10,
             children: widget.agentWorkers.map((w) {
               final activeColor = w.isWorking
-                  ? const Color(0xFF22D3EE)
-                  : (w.isWaitingApproval ? Colors.amberAccent : const Color(0xFF34D399));
+                  ? HudColors.teal
+                  : (w.isWaitingApproval ? Colors.amberAccent : HudColors.green);
               return InkWell(
                 onTap: () => _openAgentBrainDialog(w),
                 borderRadius: BorderRadius.circular(12),
@@ -302,11 +303,11 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                   width: 220,
                   padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1A1F30),
+                    color: HudColors.panel,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
                       color: w.isWorking
-                          ? const Color(0xFF22D3EE).withValues(alpha: 0.65)
+                          ? HudColors.teal.withValues(alpha: 0.65)
                           : Colors.white.withValues(alpha: 0.08),
                     ),
                   ),
@@ -337,7 +338,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                         w.isWorking
                             ? 'Running: ${w.currentTaskTitle ?? 'Active task'}'
                             : 'Queue: ${w.queuedCount} • Done: ${w.completedCount}',
-                        style: TextStyle(color: w.isWorking ? const Color(0xFF22D3EE) : Colors.grey.shade400, fontSize: 11),
+                        style: TextStyle(color: w.isWorking ? HudColors.teal : Colors.grey.shade400, fontSize: 11),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -367,7 +368,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
             Expanded(
               child: _SectionTitle(
                 title: 'Priority Queue & Tasks (${filteredTasks.length})',
-                color: const Color(0xFF22D3EE),
+                color: HudColors.teal,
               ),
             ),
             if (widget.onRefresh != null)
@@ -385,8 +386,8 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
             return ChoiceChip(
               label: Text(f.toUpperCase(), style: const TextStyle(fontSize: 11)),
               selected: selected,
-              selectedColor: const Color(0xFF8B5CF6).withValues(alpha: 0.35),
-              backgroundColor: const Color(0xFF1A1F30),
+              selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
+              backgroundColor: HudColors.panel,
               onSelected: (_) => setState(() => _statusFilter = f),
             );
           }).toList(),
@@ -419,7 +420,7 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF141826),
+        color: HudColors.field,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
@@ -428,12 +429,12 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
         children: [
           Row(
             children: [
-              const Icon(Icons.psychology_rounded, size: 17, color: Color(0xFFC084FC)),
+              const Icon(Icons.psychology_rounded, size: 17, color: HudColors.tealSoft),
               const SizedBox(width: 7),
               const Expanded(
                 child: Text(
                   'LIVE AGENT BRAIN & INTER-AGENT STREAM',
-                  style: TextStyle(color: Color(0xFFC084FC), fontSize: 11.5, fontWeight: FontWeight.bold, letterSpacing: 1.0),
+                  style: TextStyle(color: HudColors.tealSoft, fontSize: 11.5, fontWeight: FontWeight.bold, letterSpacing: 1.0),
                 ),
               ),
               Text(
@@ -456,8 +457,8 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                   ChoiceChip(
                     label: Text(pair.$2, style: const TextStyle(fontSize: 10.5)),
                     selected: _traceKindFilter == pair.$1,
-                    selectedColor: const Color(0xFF8B5CF6).withValues(alpha: 0.35),
-                    backgroundColor: const Color(0xFF1A1F30),
+                    selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
+                    backgroundColor: HudColors.panel,
                     labelStyle: TextStyle(color: _traceKindFilter == pair.$1 ? Colors.white : Colors.grey.shade400),
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) => setState(() => _traceKindFilter = pair.$1),
@@ -477,8 +478,8 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
                   ChoiceChip(
                     label: Text(pair.$2, style: const TextStyle(fontSize: 10.5)),
                     selected: _traceRoleFilter == pair.$1,
-                    selectedColor: const Color(0xFF0891B2).withValues(alpha: 0.35),
-                    backgroundColor: const Color(0xFF1A1F30),
+                    selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
+                    backgroundColor: HudColors.panel,
                     labelStyle: TextStyle(color: _traceRoleFilter == pair.$1 ? Colors.white : Colors.grey.shade400),
                     visualDensity: VisualDensity.compact,
                     onSelected: (_) => setState(() => _traceRoleFilter = pair.$1),
@@ -517,11 +518,11 @@ class _TraceTimelineRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (badge, color) = switch (trace.kind) {
-      'thought' => ('THINK', const Color(0xFFC084FC)),
-      'tool_call' => ('TOOL', const Color(0xFF22D3EE)),
+      'thought' => ('THINK', HudColors.tealSoft),
+      'tool_call' => ('TOOL', HudColors.teal),
       'tool_result' => ('RESULT', Colors.tealAccent),
       'handoff' => ('TALK →', Colors.amberAccent),
-      'reply' => ('REPLY', const Color(0xFF34D399)),
+      'reply' => ('REPLY', HudColors.green),
       'error' => ('ERROR', Colors.redAccent),
       _ => ('STATUS', Colors.lightBlueAccent),
     };
@@ -533,7 +534,7 @@ class _TraceTimelineRow extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 5),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1F30),
+        color: HudColors.panel,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: color.withValues(alpha: 0.22)),
       ),
@@ -611,21 +612,21 @@ const List<_MemoryTierMeta> _kMemoryTiers = [
     title: 'Long-Term Memory',
     shortLabel: 'Long-Term',
     hint: 'All long-term memories (one per line)...',
-    color: Color(0xFF34D399),
+    color: HudColors.green,
   ),
   _MemoryTierMeta(
     key: 'short_term',
     title: 'Short-Term Memory',
     shortLabel: 'Short-Term',
     hint: 'All short-term memories (one per line)...',
-    color: Color(0xFFFBBF24),
+    color: HudColors.amber,
   ),
   _MemoryTierMeta(
     key: 'working',
     title: 'Working Memory',
     shortLabel: 'Working',
     hint: 'All working memories (one per line)...',
-    color: Color(0xFF22D3EE),
+    color: HudColors.teal,
   ),
   _MemoryTierMeta(
     key: 'archival',
@@ -870,7 +871,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1F30),
+        backgroundColor: HudColors.panel,
         title: Text('Clear ${meta.title}?', style: const TextStyle(color: Colors.white, fontSize: 16)),
         content: Text(
           'This will permanently remove all ${_countLines(_savedDocs[meta.key] ?? '')} entries in ${meta.title}. Other sections will not be affected.',
@@ -910,7 +911,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Consolidated: $promoted promoted, $archived archived, $deduped merged.'),
-          backgroundColor: const Color(0xFF6366F1),
+          backgroundColor: HudColors.tealDeep,
         ),
       );
     }
@@ -954,7 +955,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                   _MemoryTierPill(
                     label: 'All ($totalCount)',
                     selected: _activeTabFilter == 'all',
-                    color: const Color(0xFFC084FC),
+                    color: HudColors.tealSoft,
                     onTap: () => setState(() => _activeTabFilter = 'all'),
                   ),
                   for (final meta in _kMemoryTiers)
@@ -967,7 +968,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                   _MemoryTierPill(
                     label: 'Log (${_events.length})',
                     selected: _activeTabFilter == 'events',
-                    color: const Color(0xFFF472B6),
+                    color: HudColors.sky,
                     onTap: () {
                       setState(() => _activeTabFilter = 'events');
                       _loadTelemetry();
@@ -993,12 +994,12 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
               onPressed: _isConsolidating ? null : _runConsolidation,
               icon: _isConsolidating
                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.auto_fix_high_rounded, size: 19, color: Color(0xFFC084FC)),
+                  : const Icon(Icons.auto_fix_high_rounded, size: 19, color: HudColors.tealSoft),
             ),
             ElevatedButton.icon(
               onPressed: () => setState(() => _showComposer = !_showComposer),
               style: ElevatedButton.styleFrom(
-                backgroundColor: _showComposer ? const Color(0xFF2A314A) : const Color(0xFF8B5CF6),
+                backgroundColor: _showComposer ? HudColors.raised : HudColors.tealDeep,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -1015,9 +1016,9 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A1F30),
+              color: HudColors.panel,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.35)),
+              border: Border.all(color: HudColors.tealDeep.withValues(alpha: 0.35)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1030,7 +1031,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                     hintText: 'Write something for Jarvis to remember...',
                     hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
                     filled: true,
-                    fillColor: const Color(0xFF121624),
+                    fillColor: HudColors.field,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                   ),
                 ),
@@ -1039,7 +1040,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                   children: [
                     DropdownButton<String>(
                       value: _selectedTier,
-                      dropdownColor: const Color(0xFF1E2438),
+                      dropdownColor: HudColors.raised,
                       style: const TextStyle(color: Colors.white, fontSize: 12.5),
                       underline: const SizedBox(),
                       items: const [
@@ -1054,7 +1055,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                     const SizedBox(width: 12),
                     DropdownButton<String>(
                       value: _selectedCategory,
-                      dropdownColor: const Color(0xFF1E2438),
+                      dropdownColor: HudColors.raised,
                       style: const TextStyle(color: Colors.white, fontSize: 12.5),
                       underline: const SizedBox(),
                       items: const [
@@ -1071,7 +1072,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                     ElevatedButton(
                       onPressed: _isSaving ? null : _saveQuickMemory,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF8B5CF6),
+                        backgroundColor: HudColors.tealDeep,
                         foregroundColor: Colors.white,
                       ),
                       child: Text(_isSaving ? 'Saving...' : 'Save'),
@@ -1093,13 +1094,13 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                   margin: const EdgeInsets.only(bottom: 8),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF181D2E),
+                    color: HudColors.panel,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.bolt_rounded, size: 15, color: Color(0xFFF472B6)),
+                      const Icon(Icons.bolt_rounded, size: 15, color: HudColors.sky),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(ev.detail, style: const TextStyle(color: Colors.white, fontSize: 13)),
@@ -1115,7 +1116,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
             decoration: InputDecoration(
               hintText: 'Search memories...',
               hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-              prefixIcon: const Icon(Icons.search_rounded, color: Color(0xFFC084FC), size: 20),
+              prefixIcon: const Icon(Icons.search_rounded, color: HudColors.tealSoft, size: 20),
               suffixIcon: isFiltered
                   ? IconButton(
                       tooltip: 'Clear search',
@@ -1124,7 +1125,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                     )
                   : null,
               filled: true,
-              fillColor: const Color(0xFF181D2E),
+              fillColor: HudColors.panel,
               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             ),
@@ -1209,7 +1210,7 @@ class _TierDocumentBox extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF181D2E),
+        color: HudColors.panel,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: dirty
@@ -1288,14 +1289,14 @@ class _TierDocumentBox extends StatelessWidget {
                 style: FilledButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   backgroundColor: meta.color.withValues(alpha: 0.9),
-                  foregroundColor: const Color(0xFF0E121E),
+                  foregroundColor: HudColors.field,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 ),
                 icon: saving
                     ? const SizedBox(
                         width: 12,
                         height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0E121E)),
+                        child: CircularProgressIndicator(strokeWidth: 2, color: HudColors.field),
                       )
                     : const Icon(Icons.save_rounded, size: 14),
                 label: Text(saving ? 'Saving...' : 'Save', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
@@ -1315,7 +1316,7 @@ class _TierDocumentBox extends StatelessWidget {
                 hintText: 'No matching lines in ${meta.title}.',
                 hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
                 filled: true,
-                fillColor: const Color(0xFF111522),
+                fillColor: HudColors.field,
                 contentPadding: const EdgeInsets.all(13),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -1337,7 +1338,7 @@ class _TierDocumentBox extends StatelessWidget {
                 hintText: meta.hint,
                 hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
                 filled: true,
-                fillColor: const Color(0xFF111522),
+                fillColor: HudColors.field,
                 contentPadding: const EdgeInsets.all(13),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -1380,7 +1381,7 @@ class _MemoryTierPill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.22) : const Color(0xFF121624),
+          color: selected ? color.withValues(alpha: 0.22) : HudColors.field,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
             color: selected ? color : Colors.white.withValues(alpha: 0.1),
@@ -1435,7 +1436,7 @@ class SystemIntegrationView extends StatelessWidget {
         Row(
           children: [
             const Expanded(
-              child: _SectionTitle(title: 'Microservices Cluster Health', color: Color(0xFF34D399)),
+              child: _SectionTitle(title: 'Microservices Cluster Health', color: HudColors.green),
             ),
             TextButton.icon(
               onPressed: onRefreshCluster,
@@ -1469,7 +1470,7 @@ class SystemIntegrationView extends StatelessWidget {
         Row(
           children: [
             const Expanded(
-              child: _SectionTitle(title: 'Workstation Telemetry Snapshot', color: Color(0xFF38BDF8)),
+              child: _SectionTitle(title: 'Workstation Telemetry Snapshot', color: HudColors.sky),
             ),
             TextButton.icon(
               onPressed: () => onDispatchCommand('show system telemetry'),
@@ -1481,7 +1482,7 @@ class SystemIntegrationView extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: const Color(0xFF1A1F30),
+            color: HudColors.panel,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -1507,7 +1508,7 @@ class SystemIntegrationView extends StatelessWidget {
             Expanded(
               child: _SectionTitle(
                 title: 'Paired Companion Devices (${pairedDevices.length})',
-                color: const Color(0xFFC084FC),
+                color: HudColors.tealSoft,
               ),
             ),
             TextButton.icon(
@@ -1524,13 +1525,13 @@ class SystemIntegrationView extends StatelessWidget {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1A1F30),
+                  color: HudColors.panel,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.devices_rounded, color: Color(0xFF22D3EE)),
+                    const Icon(Icons.devices_rounded, color: HudColors.teal),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -1561,7 +1562,7 @@ class SystemIntegrationView extends StatelessWidget {
                 margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF161A29),
+                  color: HudColors.panel,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                 ),
@@ -1569,7 +1570,7 @@ class SystemIntegrationView extends StatelessWidget {
                   children: [
                     Text(
                       '${log['status'] ?? 'INFO'}',
-                      style: const TextStyle(color: Color(0xFF34D399), fontSize: 10.5, fontWeight: FontWeight.bold),
+                      style: const TextStyle(color: HudColors.green, fontSize: 10.5, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -1606,56 +1607,56 @@ class MarketToolsView extends StatelessWidget {
         'icon': Icons.cleaning_services_rounded,
         'title': 'Organize Downloads',
         'desc': 'Sort files in Downloads into Documents, Images, Videos & Archives.',
-        'color': const Color(0xFF8B5CF6),
+        'color': HudColors.tealDeep,
         'action': () => onDispatchCommand('Organize my Downloads folder'),
       },
       {
         'icon': Icons.preview_rounded,
         'title': 'Preview Folder Clean',
         'desc': 'Dry-run preview of file organization without moving anything yet.',
-        'color': const Color(0xFF38BDF8),
+        'color': HudColors.sky,
         'action': () => onDispatchCommand('Preview organizing Downloads'),
       },
       {
         'icon': Icons.picture_as_pdf_rounded,
         'title': 'Find All PDFs',
         'desc': 'Zero-token recursive search for PDF files across Downloads.',
-        'color': const Color(0xFFEC4899),
+        'color': HudColors.sky,
         'action': () => onDispatchCommand('Find all PDF files in Downloads'),
       },
       {
         'icon': Icons.monitor_heart_rounded,
         'title': 'System Telemetry',
         'desc': 'Capture live CPU, RAM, Battery & active desktop windows.',
-        'color': const Color(0xFF34D399),
+        'color': HudColors.green,
         'action': () => onDispatchCommand('Show system telemetry'),
       },
       {
         'icon': Icons.public_rounded,
         'title': 'SSRF-Safe Web Research',
         'desc': 'Crawl and synthesize live web summaries safely.',
-        'color': const Color(0xFF60A5FA),
+        'color': HudColors.sky,
         'action': onOpenResearchModal,
       },
       {
         'icon': Icons.alarm_add_rounded,
         'title': 'Schedule Reminder',
         'desc': 'Create persistent PostgreSQL reminders across devices.',
-        'color': const Color(0xFFFBBF24),
+        'color': HudColors.amber,
         'action': onOpenReminderModal,
       },
       {
         'icon': Icons.terminal_rounded,
         'title': 'Launch Terminal',
         'desc': 'Open Windows Terminal via allowlisted Windows Agent.',
-        'color': const Color(0xFFA78BFA),
+        'color': HudColors.sky,
         'action': () => onDispatchCommand('Launch terminal'),
       },
       {
         'icon': Icons.edit_note_rounded,
         'title': 'Launch Notepad',
         'desc': 'Open Notepad immediately on your Windows workstation.',
-        'color': const Color(0xFF22D3EE),
+        'color': HudColors.teal,
         'action': () => onDispatchCommand('Launch notepad'),
       },
     ];
@@ -1673,7 +1674,7 @@ class MarketToolsView extends StatelessWidget {
         final t = tools[idx];
         final color = t['color'] as Color;
         return Material(
-          color: const Color(0xFF1A1F30),
+          color: HudColors.panel,
           borderRadius: BorderRadius.circular(16),
           child: InkWell(
             onTap: t['action'] as VoidCallback,
@@ -1826,7 +1827,7 @@ class _SettingsViewState extends State<SettingsView> {
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xFF1A1F30),
+            color: HudColors.panel,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -1847,7 +1848,7 @@ class _SettingsViewState extends State<SettingsView> {
                       decoration: InputDecoration(
                         hintText: 'http://127.0.0.1:8000',
                         filled: true,
-                        fillColor: const Color(0xFF121624),
+                        fillColor: HudColors.field,
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                       ),
                     ),
@@ -1856,7 +1857,7 @@ class _SettingsViewState extends State<SettingsView> {
                   ElevatedButton(
                     onPressed: _testing ? null : _saveAndTest,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF8B5CF6),
+                      backgroundColor: HudColors.tealDeep,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
                     ),
@@ -1882,8 +1883,8 @@ class _SettingsViewState extends State<SettingsView> {
           title: const Text('Quiet Mode', style: TextStyle(color: Colors.white)),
           subtitle: Text('Subdued orb waveform and minimal visual alerts', style: TextStyle(color: Colors.grey.shade400, fontSize: 12)),
           value: widget.isQuietMode,
-          activeThumbColor: const Color(0xFFC084FC),
-          tileColor: const Color(0xFF1A1F30),
+          activeThumbColor: HudColors.tealSoft,
+          tileColor: HudColors.panel,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           onChanged: (_) => widget.onToggleQuiet(),
         ),
@@ -1892,8 +1893,8 @@ class _SettingsViewState extends State<SettingsView> {
           title: const Text('Sleep Mode', style: TextStyle(color: Colors.white)),
           subtitle: Text('Pauses periodic background polling until woken up', style: TextStyle(color: Colors.grey.shade400, fontSize: 12)),
           value: widget.isSleepMode,
-          activeThumbColor: const Color(0xFF22D3EE),
-          tileColor: const Color(0xFF1A1F30),
+          activeThumbColor: HudColors.teal,
+          tileColor: HudColors.panel,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           onChanged: (_) => widget.onToggleSleep(),
         ),
@@ -1902,7 +1903,7 @@ class _SettingsViewState extends State<SettingsView> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A1F30),
+              color: HudColors.panel,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),
@@ -1923,7 +1924,7 @@ class _SettingsViewState extends State<SettingsView> {
                         decoration: InputDecoration(
                           labelText: 'Companion Name',
                           filled: true,
-                          fillColor: const Color(0xFF121624),
+                          fillColor: HudColors.field,
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                         ),
                       ),
@@ -1936,7 +1937,7 @@ class _SettingsViewState extends State<SettingsView> {
                           widget.onUpdateCharacter!({'name': name});
                         }
                       },
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6), foregroundColor: Colors.white),
+                      style: ElevatedButton.styleFrom(backgroundColor: HudColors.tealDeep, foregroundColor: Colors.white),
                       child: const Text('Save Name'),
                     ),
                   ],
@@ -1971,15 +1972,15 @@ class _SettingsViewState extends State<SettingsView> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF121624),
+                    color: HudColors.field,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.3)),
+                    border: Border.all(color: HudColors.tealDeep.withValues(alpha: 0.3)),
                   ),
                   child: Text(
                     'Companion Bond: ${(widget.characterProfile!.bondLevel * 100).round()}% • '
                     '${widget.characterProfile!.interactionCount} chats'
                     '${widget.characterProfile!.adaptedTraits.isNotEmpty ? " • Mirroring: ${widget.characterProfile!.adaptedTraits.join(', ')}" : ""}',
-                    style: const TextStyle(color: Color(0xFFC084FC), fontSize: 11.5),
+                    style: const TextStyle(color: HudColors.tealSoft, fontSize: 11.5),
                   ),
                 ),
               ],
@@ -1997,7 +1998,7 @@ class _SettingsViewState extends State<SettingsView> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1F30),
+        color: HudColors.panel,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
@@ -2020,7 +2021,7 @@ class _SettingsViewState extends State<SettingsView> {
               ElevatedButton.icon(
                 onPressed: _updatingIndex ? null : () => _patchIndexConfig({'trigger_rescan': true}),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0891B2),
+                  backgroundColor: HudColors.tealDeep,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 ),
@@ -2034,8 +2035,8 @@ class _SettingsViewState extends State<SettingsView> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              _IndexMetricBadge(label: 'Files', value: '${stats.totalFiles}', color: const Color(0xFF22D3EE)),
-              _IndexMetricBadge(label: 'Chunks', value: '${stats.totalChunks}', color: const Color(0xFFA78BFA)),
+              _IndexMetricBadge(label: 'Files', value: '${stats.totalFiles}', color: HudColors.teal),
+              _IndexMetricBadge(label: 'Chunks', value: '${stats.totalChunks}', color: HudColors.sky),
               _IndexMetricBadge(label: 'Vectors', value: '${stats.cloudEmbeddedChunks}', color: Colors.tealAccent),
               _IndexMetricBadge(label: 'Pending', value: '${stats.pendingCloudChunks}', color: Colors.amberAccent),
               if (stats.drives.isNotEmpty)
@@ -2058,7 +2059,7 @@ class _SettingsViewState extends State<SettingsView> {
             title: const Text('Quota-Safe Cloud Embeddings', style: TextStyle(color: Colors.white, fontSize: 13)),
             subtitle: Text('Enriches documents with 768d Gemini vectors at low RPM/RPD caps', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
             value: stats.onlineEmbeddingEnabled,
-            activeThumbColor: const Color(0xFF22D3EE),
+            activeThumbColor: HudColors.teal,
             onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'online_embedding_enabled': v}),
           ),
           const SizedBox(height: 8),
@@ -2072,7 +2073,7 @@ class _SettingsViewState extends State<SettingsView> {
                     hintText: 'Include folder/drive (e.g. D:\\Media)',
                     hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
                     filled: true,
-                    fillColor: const Color(0xFF121624),
+                    fillColor: HudColors.field,
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                   ),
@@ -2089,7 +2090,7 @@ class _SettingsViewState extends State<SettingsView> {
                           _patchIndexConfig({'include_paths': [...stats.includePaths, p]});
                         }
                       },
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6), foregroundColor: Colors.white),
+                style: ElevatedButton.styleFrom(backgroundColor: HudColors.tealDeep, foregroundColor: Colors.white),
                 child: const Text('Include', style: TextStyle(fontSize: 12)),
               ),
             ],
@@ -2103,7 +2104,7 @@ class _SettingsViewState extends State<SettingsView> {
                   .map(
                     (p) => Chip(
                       label: Text(p, style: const TextStyle(color: Colors.white, fontSize: 11)),
-                      backgroundColor: const Color(0xFF121624),
+                      backgroundColor: HudColors.field,
                       deleteIconColor: Colors.grey.shade400,
                       onDeleted: _updatingIndex
                           ? null
@@ -2126,7 +2127,7 @@ class _SettingsViewState extends State<SettingsView> {
                     hintText: 'Exclude folder/pattern (e.g. D:\\Backups)',
                     hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
                     filled: true,
-                    fillColor: const Color(0xFF121624),
+                    fillColor: HudColors.field,
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
                   ),
@@ -2157,7 +2158,7 @@ class _SettingsViewState extends State<SettingsView> {
                   .map(
                     (p) => Chip(
                       label: Text(p, style: const TextStyle(color: Colors.white70, fontSize: 11)),
-                      backgroundColor: const Color(0xFF121624),
+                      backgroundColor: HudColors.field,
                       deleteIconColor: Colors.grey.shade400,
                       onDeleted: _updatingIndex
                           ? null
@@ -2232,7 +2233,7 @@ class _EmptyStateBox extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF161A29),
+        color: HudColors.panel,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
       ),
@@ -2285,12 +2286,12 @@ class _ServiceHealthChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isOnline = status == 'online';
-    final color = isOnline ? const Color(0xFF34D399) : Colors.redAccent;
+    final color = isOnline ? HudColors.green : Colors.redAccent;
     return Container(
       width: 195,
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1F30),
+        color: HudColors.panel,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: color.withValues(alpha: 0.35)),
       ),

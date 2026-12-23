@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
 import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 
@@ -62,7 +63,7 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
         gradient: RadialGradient(
           center: Alignment(0, -0.2),
           radius: 1.0,
-          colors: [Color(0xFF1A1D35), Color(0xFF0E111A)],
+          colors: [HudColors.panel, HudColors.background],
         ),
       ),
       child: Center(
@@ -71,12 +72,12 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
           margin: const EdgeInsets.all(20),
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: const Color(0xFF141825).withValues(alpha: 0.94),
+            color: HudColors.bar.withValues(alpha: 0.94),
             borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: const Color(0xFF8B5CF6).withValues(alpha: 0.45)),
+            border: Border.all(color: HudColors.tealDeep.withValues(alpha: 0.45)),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF8B5CF6).withValues(alpha: 0.22),
+                color: HudColors.tealDeep.withValues(alpha: 0.22),
                 blurRadius: 28,
                 spreadRadius: 2,
               ),
@@ -91,8 +92,8 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
               final dotColor = !widget.isOnline
                   ? Colors.redAccent
                   : (listening
-                      ? const Color(0xFF22D3EE)
-                      : (speaking ? const Color(0xFFC084FC) : const Color(0xFF34D399)));
+                      ? HudColors.teal
+                      : (speaking ? HudColors.tealSoft : HudColors.green));
 
               return Column(
                 mainAxisSize: MainAxisSize.min,
@@ -172,12 +173,12 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                         icon: Icon(
                           widget.screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
                           size: 14,
-                          color: widget.screenWatchEnabled ? const Color(0xFF22D3EE) : Colors.grey.shade400,
+                          color: widget.screenWatchEnabled ? HudColors.teal : Colors.grey.shade400,
                         ),
                         label: Text(
                           widget.screenWatchEnabled ? 'Watch On' : 'Watch',
                           style: TextStyle(
-                            color: widget.screenWatchEnabled ? const Color(0xFF22D3EE) : Colors.grey.shade400,
+                            color: widget.screenWatchEnabled ? HudColors.teal : Colors.grey.shade400,
                             fontSize: 10.5,
                           ),
                         ),
@@ -202,7 +203,7 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                             hintText: 'Quick command to ${widget.characterName}...',
                             hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
                             filled: true,
-                            fillColor: const Color(0xFF0E111A),
+                            fillColor: HudColors.background,
                             contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(14),
@@ -225,14 +226,14 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                           }
                         },
                         style: IconButton.styleFrom(
-                          backgroundColor: listening ? const Color(0xFF0891B2) : const Color(0xFF23283D),
+                          backgroundColor: listening ? HudColors.tealDeep : HudColors.raised,
                         ),
                         icon: Icon(listening ? Icons.mic_rounded : Icons.mic_none_rounded, color: Colors.white, size: 20),
                       ),
                       const SizedBox(width: 6),
                       IconButton.filled(
                         onPressed: _send,
-                        style: IconButton.styleFrom(backgroundColor: const Color(0xFF8B5CF6)),
+                        style: IconButton.styleFrom(backgroundColor: HudColors.tealDeep),
                         icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 20),
                       ),
                     ],

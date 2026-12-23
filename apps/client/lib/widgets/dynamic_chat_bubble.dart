@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 
@@ -42,14 +43,12 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         margin: const EdgeInsets.symmetric(vertical: 6),
         constraints: const BoxConstraints(maxWidth: 680),
         decoration: BoxDecoration(
-          color: isUser ? Colors.cyanAccent.shade700 : const Color(0xFF1B202B),
-          borderRadius: BorderRadius.circular(16).copyWith(
-            bottomRight: isUser ? const Radius.circular(0) : const Radius.circular(16),
-            bottomLeft: !isUser ? const Radius.circular(0) : const Radius.circular(16),
+          color: isUser ? HudColors.tealDeep.withValues(alpha: 0.45) : HudColors.raised.withValues(alpha: 0.75),
+          borderRadius: BorderRadius.circular(8).copyWith(
+            bottomRight: isUser ? const Radius.circular(0) : const Radius.circular(8),
+            bottomLeft: !isUser ? const Radius.circular(0) : const Radius.circular(8),
           ),
-          border: isUser
-              ? null
-              : Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          border: Border.all(color: isUser ? HudColors.line : HudColors.lineSoft),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.2),
@@ -67,7 +66,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   Text(
                     text,
                     style: const TextStyle(
-                      color: Colors.black,
+                      color: HudColors.text,
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
                       height: 1.4,
@@ -78,7 +77,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                     Text(
                       timestamp,
                       style: const TextStyle(
-                        color: Colors.black54,
+                        color: HudColors.textDim,
                         fontSize: 10,
                         fontWeight: FontWeight.w500,
                       ),
@@ -260,7 +259,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           Container(
             height: 36,
             decoration: BoxDecoration(
-              color: const Color(0xFF131720),
+              color: HudColors.bar,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
             ),
@@ -327,9 +326,11 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           children: [
             Icon(Icons.touch_app, size: 13, color: Colors.grey.shade500),
             const SizedBox(width: 4),
-            Text(
-              'Click item or Open button to launch on your workstation.',
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 11, fontStyle: FontStyle.italic),
+            Expanded(
+              child: Text(
+                'Click item or Open button to launch on your workstation.',
+                style: TextStyle(color: Colors.grey.shade500, fontSize: 11, fontStyle: FontStyle.italic),
+              ),
             ),
           ],
         ),
@@ -348,7 +349,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: const Color(0xFF131720),
+          color: HudColors.bar,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
         ),
@@ -431,7 +432,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert, size: 16, color: Colors.grey),
               tooltip: 'Quick Actions',
-              color: const Color(0xFF1B202B),
+              color: HudColors.panel,
               elevation: 8,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
@@ -528,7 +529,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           width: double.infinity,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: const Color(0xFF131720),
+            color: HudColors.bar,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.3)),
           ),
@@ -554,7 +555,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             Container(
               margin: const EdgeInsets.symmetric(vertical: 6),
               decoration: BoxDecoration(
-                color: const Color(0xFF0F121A),
+                color: HudColors.background,
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
               ),
@@ -636,7 +637,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       SnackBar(
         content: Text(reveal ? 'Revealing $name in Explorer...' : 'Opening $name...'),
         duration: const Duration(seconds: 2),
-        backgroundColor: const Color(0xFF1B202B),
+        backgroundColor: HudColors.panel,
       ),
     );
 
@@ -654,7 +655,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           SnackBar(
             content: Text('Copied path: ${file.path}'),
             duration: const Duration(seconds: 2),
-            backgroundColor: const Color(0xFF1B202B),
+            backgroundColor: HudColors.panel,
           ),
         );
         break;
@@ -675,7 +676,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       context: context,
       builder: (dialogCtx) {
         return Dialog(
-          backgroundColor: const Color(0xFF131720),
+          backgroundColor: HudColors.bar,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -784,7 +785,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                         width: double.infinity,
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0F121A),
+                          color: HudColors.background,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                         ),
@@ -826,7 +827,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       context: context,
       builder: (dialogCtx) {
         return AlertDialog(
-          backgroundColor: const Color(0xFF1B202B),
+          backgroundColor: HudColors.panel,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -849,7 +850,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   labelText: 'New file name',
                   labelStyle: const TextStyle(color: Colors.cyanAccent),
                   filled: true,
-                  fillColor: const Color(0xFF131720),
+                  fillColor: HudColors.bar,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                 ),
               ),
@@ -900,7 +901,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       context: context,
       builder: (dialogCtx) {
         return AlertDialog(
-          backgroundColor: const Color(0xFF1B202B),
+          backgroundColor: HudColors.panel,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
             side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
@@ -964,7 +965,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xFF131720),
+          color: HudColors.bar,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         ),
@@ -989,7 +990,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              backgroundColor: const Color(0xFF1B202B),
+              backgroundColor: HudColors.panel,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
                 side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.3)),

@@ -168,14 +168,17 @@ void main() {
     await tester.pumpWidget(const JarvisAssistantApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('Jarvis AI'), findsAtLeastNWidgets(1));
-    expect(find.text('Jarvis AI — Desktop Companion'), findsOneWidget);
+    expect(find.text('JARVIS'), findsOneWidget);
     expect(find.text('JARVIS • CALM'), findsOneWidget);
-    expect(find.text('Quick Controls'), findsOneWidget);
-    expect(find.text('Current Task & Memory'), findsOneWidget);
-    expect(find.text('Recent Activity Feed'), findsOneWidget);
+    expect(find.text('YOUR WORLD'), findsOneWidget);
+    expect(find.textContaining('COMMAND HUB'), findsOneWidget);
+    expect(find.text('Type a message...'), findsOneWidget);
 
-    await tester.tap(find.text('Memory & Knowledge'));
+    await tester.tap(find.text('REMINDERS'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('No reminders yet.'), findsOneWidget);
+
+    await tester.tap(find.text('MEMORY'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Add Memory'), findsOneWidget);
     expect(find.text('Search memories...'), findsOneWidget);
@@ -275,7 +278,7 @@ void main() {
 
     await tester.pumpWidget(const JarvisAssistantApp());
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('Chat & Voice'));
+    await tester.tap(find.text('CHAT').first);
     await tester.pump(const Duration(milliseconds: 100));
 
     final chatListFinder = find.ancestor(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 
 class SidebarNavItem {
   final int index;
@@ -64,7 +65,7 @@ class AppSidebar extends StatelessWidget {
     return Container(
       width: 235,
       decoration: BoxDecoration(
-        color: const Color(0xFF141825),
+        color: HudColors.bar,
         border: Border(right: BorderSide(color: Colors.white.withValues(alpha: 0.07))),
       ),
       child: Column(
@@ -80,13 +81,13 @@ class AppSidebar extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: const LinearGradient(
-                      colors: [Color(0xFF22D3EE), Color(0xFF8B5CF6), Color(0xFFEC4899)],
+                      colors: [HudColors.teal, HudColors.tealDeep, HudColors.sky],
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.45),
+                        color: HudColors.tealDeep.withValues(alpha: 0.45),
                         blurRadius: 12,
                       ),
                     ],
@@ -97,7 +98,7 @@ class AppSidebar extends StatelessWidget {
                 Expanded(
                   child: ShaderMask(
                     shaderCallback: (bounds) => const LinearGradient(
-                      colors: [Color(0xFF67E8F9), Color(0xFFC084FC)],
+                      colors: [HudColors.tealSoft, HudColors.tealSoft],
                     ).createShader(bounds),
                     child: const Text(
                       'Jarvis AI',
@@ -135,12 +136,12 @@ class AppSidebar extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         decoration: BoxDecoration(
                           color: isSelected
-                              ? const Color(0xFF8B5CF6).withValues(alpha: 0.16)
+                              ? HudColors.tealDeep.withValues(alpha: 0.16)
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(11),
                           border: Border.all(
                             color: isSelected
-                                ? const Color(0xFF8B5CF6).withValues(alpha: 0.45)
+                                ? HudColors.tealDeep.withValues(alpha: 0.45)
                                 : Colors.transparent,
                           ),
                         ),
@@ -149,7 +150,7 @@ class AppSidebar extends StatelessWidget {
                             Icon(
                               item.icon,
                               size: 18,
-                              color: isSelected ? const Color(0xFFC084FC) : Colors.grey.shade400,
+                              color: isSelected ? HudColors.tealSoft : Colors.grey.shade400,
                             ),
                             const SizedBox(width: 11),
                             Expanded(
@@ -169,7 +170,7 @@ class AppSidebar extends StatelessWidget {
                                 decoration: BoxDecoration(
                                   color: pendingApprovalsCount > 0 && item.index == 2
                                       ? Colors.amber.withValues(alpha: 0.22)
-                                      : const Color(0xFF22D3EE).withValues(alpha: 0.18),
+                                      : HudColors.teal.withValues(alpha: 0.18),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
@@ -177,7 +178,7 @@ class AppSidebar extends StatelessWidget {
                                   style: TextStyle(
                                     color: pendingApprovalsCount > 0 && item.index == 2
                                         ? Colors.amberAccent
-                                        : const Color(0xFF67E8F9),
+                                        : HudColors.tealSoft,
                                     fontSize: 10,
                                     fontWeight: FontWeight.bold,
                                   ),
@@ -198,7 +199,7 @@ class AppSidebar extends StatelessWidget {
             margin: const EdgeInsets.fromLTRB(10, 8, 10, 12),
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFF1B2032),
+              color: HudColors.panel,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),
@@ -215,8 +216,8 @@ class AppSidebar extends StatelessWidget {
                           children: [
                             CircleAvatar(
                               radius: 15,
-                              backgroundColor: const Color(0xFF8B5CF6).withValues(alpha: 0.25),
-                              child: const Icon(Icons.person_outline, size: 17, color: Color(0xFFC084FC)),
+                              backgroundColor: HudColors.tealDeep.withValues(alpha: 0.25),
+                              child: const Icon(Icons.person_outline, size: 17, color: HudColors.tealSoft),
                             ),
                             Positioned(
                               right: 0,
@@ -227,7 +228,7 @@ class AppSidebar extends StatelessWidget {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: isBackendOnline ? Colors.greenAccent : Colors.redAccent,
-                                  border: Border.all(color: const Color(0xFF1B2032), width: 1.5),
+                                  border: Border.all(color: HudColors.panel, width: 1.5),
                                 ),
                               ),
                             ),
@@ -317,19 +318,19 @@ class _BottomToggleBtn extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
         decoration: BoxDecoration(
           color: active
-              ? const Color(0xFF8B5CF6).withValues(alpha: 0.25)
+              ? HudColors.tealDeep.withValues(alpha: 0.25)
               : Colors.white.withValues(alpha: 0.04),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
             color: active
-                ? const Color(0xFF8B5CF6).withValues(alpha: 0.5)
+                ? HudColors.tealDeep.withValues(alpha: 0.5)
                 : Colors.white.withValues(alpha: 0.08),
           ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 13, color: active ? const Color(0xFFC084FC) : Colors.grey.shade400),
+            Icon(icon, size: 13, color: active ? HudColors.tealSoft : Colors.grey.shade400),
             const SizedBox(width: 4),
             Flexible(
               child: Text(
