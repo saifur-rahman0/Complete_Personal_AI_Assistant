@@ -21,6 +21,7 @@ from decision_router.classifiers.laya_classifier import neural_laya_classifier
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
+from decision_router.visuals import SHOW_VISUAL, build_visual, is_visual_request, publish_visual
 from decision_router.memory_coordinator import memory_coordinator
 
 _INTENT_TO_AGENT_ROLE: Dict[IntentType, str] = {
@@ -96,6 +97,18 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
             structured_action="chat_completion",
             structured_payload={"prompt": prompt_clean},
             latency_ms=0.01,
+        )
+
+    # Requests for a drawing go to the model, whatever the drawing is about ("a chart of my folders" is not a file search)
+    if is_visual_request(prompt_clean):
+        return RouteDecision(
+            intent=IntentType.GENERAL_QUERY,
+            confidence=0.9,
+            target_service="llm-chat",
+            agent_role=_INTENT_TO_AGENT_ROLE.get(IntentType.GENERAL_QUERY, "companion_chat"),
+            requires_deep_reasoning=True,
+            structured_action="chat_completion",
+            structured_payload={"prompt": prompt_clean},
         )
 
     # 1. Neural Laya or Fast Heuristic System One decision
@@ -405,6 +418,17 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
             structured_payload={"title": title, "trigger_at": trigger_iso, "parsed_time_explicit": True},
         )
 
+    if name == SHOW_VISUAL:
+        return RouteDecision(
+            intent=IntentType.GENERAL_QUERY,
+            confidence=0.96,
+            target_service="gateway",
+            agent_role=base_decision.agent_role,
+            priority=prio,
+            structured_action=SHOW_VISUAL,
+            structured_payload=dict(args),
+        )
+
     if name == "copy_files":
         payload = {k: v for k, v in args.items() if v is not None}
         payload.setdefault("require_approval", False)
@@ -507,6 +531,18 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
     return None
 
 
+def _draw_visual(args: Dict[str, Any]) -> str:
+    """Shows a diagram in the app and returns the chat reply for it."""
+    try:
+        visual = build_visual(args)
+    except ValueError as e:
+        logger.info("Diagram from the model was not usable: %s", e)
+        return "I tried to draw that, but the diagram came out incomplete. Please ask me again."
+    if not publish_visual(visual):
+        return "I made the diagram, but could not send it to the app."
+    return visual.summary or f"Here it is in the Visual tab: {visual.title}"
+
+
 def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True) -> DispatchResponse:
     try:
         decision = classify_prompt(req)
@@ -532,6 +568,8 @@ def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True)
 
 
 def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allow_tool_calling: bool = True) -> DispatchResponse:
+    if decision.structured_action == SHOW_VISUAL:
+        return DispatchResponse(decision=decision, task=None, message=_draw_visual(decision.structured_payload))
 
     try:
         task_prio = TaskPriority(str(decision.priority or "normal").lower())

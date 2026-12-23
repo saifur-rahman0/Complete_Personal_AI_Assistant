@@ -124,3 +124,29 @@
 [2026-12-23 17:45:47] [windows-agent]         f"Path '{target}' is outside allowed directories: [{allowed_str}]"
 [2026-12-23 17:45:47] [windows-agent]     )
 [2026-12-23 17:45:47] [windows-agent] windows_agent.safety.SecurityValidationError: Path 'C:\Users\Saifu\AppData\Roaming\Jarvis\reminders' is outside allowed directories: [C:\Users\Saifu\Downloads, C:\Users\Saifu\Documents, C:\Users\Saifu\Desktop, C:\Users\Saifu\Videos, C:\Users\Saifu\Pictures, C:\Users\Saifu\Music, E:\Programs\Machine Learning\personal_AI_assistant\agents\windows-agent, D:\, E:\, F:\, H:\, I:\, J:\]
+[2026-12-23 17:55:19] [windows-agent] 2026-12-23 17:55:19,644 [INFO] windows_agent: Stopping Windows Agent worker...
+[2026-12-23 18:11:06] [windows-agent] <frozen runpy>:128: RuntimeWarning: 'windows_agent.worker' found in sys.modules after import of package 'windows_agent', but prior to execution of 'windows_agent.worker'; this may result in unpredictable behaviour
+[2026-12-23 18:11:06] [windows-agent] 2026-12-23 18:11:06,307 [INFO] windows_agent: Windows Agent parallel worker pool (workers=3) started (device_id='windows-laptop-01')
+[2026-12-23 18:11:06] [windows-agent] 2026-12-23 18:11:06,307 [INFO] windows_agent: Connected to backend (event-driven): http://127.0.0.1:8001
+[2026-12-23 18:11:06] [windows-agent] 2026-12-23 18:11:06,516 [INFO] windows_agent: Allowed roots: ['C:\\Users\\Saifu\\Downloads', 'C:\\Users\\Saifu\\Documents', 'C:\\Users\\Saifu\\Desktop', 'C:\\Users\\Saifu\\Videos', 'C:\\Users\\Saifu\\Pictures', 'C:\\Users\\Saifu\\Music', 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\agents\\windows-agent', 'D:\\', 'E:\\', 'F:\\', 'H:\\', 'I:\\', 'J:\\']
+[2026-12-23 18:11:06] [windows-agent] 2026-12-23 18:11:06,529 [INFO] windows_agent.indexer: Background Cold File Indexer + independent 768d embedder started.
+[2026-12-23 18:11:06] [windows-agent] 2026-12-23 18:11:06,643 [INFO] windows_agent: Listening for tasks via WebSocket push (zero idle polling).
+[2026-12-23 18:11:17] [windows-agent] 2026-12-23 18:11:17,436 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 18:11:24] [windows-agent] 2026-12-23 18:11:24,893 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 18:11:25] [windows-agent] 2026-12-23 18:11:25,554 [INFO] windows_agent.indexer: Independent embedding drain committed 80 vector(s).
+[2026-12-23 18:11:51] [windows-agent] 2026-12-23 18:11:51,568 [WARNING] windows_agent.indexer: Gemini batchEmbedContents HTTP 429 on 'gemini-embedding-2' -> backing off 3600s ({
+[2026-12-23 18:11:51] [windows-agent]   "error": {
+[2026-12-23 18:11:51] [windows-agent]     "code": 429,
+[2026-12-23 18:11:51] [windows-agent]     "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error,)
+[2026-12-23 18:12:14] [windows-agent] 2026-12-23 18:12:14,883 [INFO] windows_agent: Claiming task 2d39fb09-9bf3-42c3-9435-507e90acdf8a [priority=normal]: File Action: List Directory
+[2026-12-23 18:12:14] [windows-agent] 2026-12-23 18:12:14,887 [INFO] windows_agent.executor: Starting execution of task 2d39fb09-9bf3-42c3-9435-507e90acdf8a: 'File Action: List Directory'
+[2026-12-23 18:13:26] [windows-agent] 2026-12-23 18:13:26,398 [INFO] windows_agent: Claiming task 00afac48-f013-471f-bcab-4b4e596fb1fd [priority=normal]: File Action: Find In Files
+[2026-12-23 18:13:26] [windows-agent] 2026-12-23 18:13:26,399 [INFO] windows_agent.executor: Starting execution of task 00afac48-f013-471f-bcab-4b4e596fb1fd: 'File Action: Find In Files'
+[2026-12-23 18:13:45] [windows-agent] 2026-12-23 18:13:45,965 [INFO] windows_agent: Claiming task bb06a91e-39cd-4e16-86e5-c88f6ef36129 [priority=normal]: File Action: Find In Files
+[2026-12-23 18:13:45] [windows-agent] 2026-12-23 18:13:45,966 [INFO] windows_agent.executor: Starting execution of task bb06a91e-39cd-4e16-86e5-c88f6ef36129: 'File Action: Find In Files'
+[2026-12-23 18:29:58] [windows-agent] 2026-12-23 18:29:58,054 [INFO] windows_agent: Claiming task 023b0712-c332-4d9d-9e23-3466c72882ab [priority=normal]: Desktop Action: App Launch
+[2026-12-23 18:29:58] [windows-agent] 2026-12-23 18:29:58,078 [INFO] windows_agent.executor: Starting execution of task 023b0712-c332-4d9d-9e23-3466c72882ab: 'Desktop Action: App Launch'
+[2026-12-23 18:29:58] [windows-agent] 2026-12-23 18:29:58,408 [INFO] windows_agent.tools.app: Launching approved application: ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
+[2026-12-23 18:30:17] [windows-agent] 2026-12-23 18:30:17,065 [INFO] windows_agent: Claiming task 2af37521-e598-4d0e-986e-356c59cb9c6c [priority=normal]: Desktop Action: App Launch
+[2026-12-23 18:30:17] [windows-agent] 2026-12-23 18:30:17,067 [INFO] windows_agent.executor: Starting execution of task 2af37521-e598-4d0e-986e-356c59cb9c6c: 'Desktop Action: App Launch'
+[2026-12-23 18:30:17] [windows-agent] 2026-12-23 18:30:17,115 [INFO] windows_agent.tools.app: Launching approved application: ['C:\\WINDOWS\\system32\\notepad.exe']

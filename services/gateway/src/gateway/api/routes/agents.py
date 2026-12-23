@@ -3,14 +3,16 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Request, status
 import httpx
 from core_security.http_tls import shared_ssl_context
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from contracts.companion import DeviceActivitySnapshot
 from contracts.gateway.models import GatewayEventType
+from contracts.visuals import Visual
 from gateway.chat_store import chat_store
 from gateway.config import settings
 from gateway.proxy import proxy_request
 from gateway.sync import sync_engine
+from gateway.visual_store import visual_store
 
 logger = logging.getLogger("gateway.api.agents")
 router = APIRouter(prefix="/api/v1", tags=["agents"])
@@ -43,6 +45,13 @@ async def ingest_internal_event(req: InternalEventRequest):
         task_obj = req.payload.get("task")
         if isinstance(task_obj, dict):
             chat_store.apply_task_outcomes([task_obj])
+    elif req.event_type == GatewayEventType.VISUAL_CREATED:
+        try:
+            visual = Visual.model_validate(req.payload.get("visual"))
+        except ValidationError as e:
+            # Pydantic's own text would repeat the drawing's content, so only the number of problems is returned.
+            raise HTTPException(status_code=422, detail=f"Invalid visual: {e.error_count()} problem(s)")
+        visual_store.add(visual)
 
     ev = sync_engine.record_event(
         event_type=req.event_type,

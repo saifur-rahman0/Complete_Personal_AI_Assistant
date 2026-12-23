@@ -14,6 +14,7 @@ from decision_router.engines import (
     OpenAICompatibleEngine,
     engine_telemetry,
 )
+from decision_router.visuals import SHOW_VISUAL_TOOL
 
 logger = logging.getLogger("decision_router.llm")
 
@@ -185,6 +186,7 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                     "required": ["query"],
                 },
             },
+            SHOW_VISUAL_TOOL,
         ]
     }
 ]
@@ -609,7 +611,8 @@ class LLMToolExtractor:
             gen_cfg = self._build_generation_config(
                 model_name,
                 temperature=0.4,
-                max_output_tokens=600,
+                # Room for a whole diagram; ordinary replies stay short because the prompt asks for it.
+                max_output_tokens=1800,
             )
             payload = {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -618,7 +621,7 @@ class LLMToolExtractor:
                 "generationConfig": gen_cfg,
             }
             try:
-                with httpx.Client(verify=shared_ssl_context(), timeout=6.5, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=12.0, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (404, 500, 503, 429):
                         self._mark_model_cooldown(model_name, resp.status_code)

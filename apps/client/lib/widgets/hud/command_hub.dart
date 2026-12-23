@@ -2,9 +2,11 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
+import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_clock.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/visual_view.dart';
 
 class HubSuggestion {
   final String label;
@@ -13,9 +15,9 @@ class HubSuggestion {
   const HubSuggestion({required this.label, required this.onTap});
 }
 
-enum _HubTab { commands, agents, activity }
+enum _HubTab { commands, visual, agents, activity }
 
-/// Centre panel under the assistant: things to ask for, the agents and what they have just done.
+/// Centre panel under the assistant: things to ask for, diagrams, the agents and what they have just done.
 class CommandHub extends StatefulWidget {
   final List<HubSuggestion> suggestions;
   final List<AgentWorkerItem> workers;
@@ -23,6 +25,14 @@ class CommandHub extends StatefulWidget {
   final bool isOnline;
   final bool animate;
   final VoidCallback onOpenTasks;
+
+  /// Diagrams, newest first.
+  final List<VisualDiagram> visuals;
+
+  /// A diagram that was just drawn. When it changes, the hub shows that diagram.
+  final String? freshVisualId;
+  final List<HubSuggestion> visualSuggestions;
+  final ValueChanged<VisualDiagram>? onDeleteVisual;
 
   const CommandHub({
     super.key,
@@ -32,6 +42,10 @@ class CommandHub extends StatefulWidget {
     required this.isOnline,
     required this.animate,
     required this.onOpenTasks,
+    this.visuals = const [],
+    this.freshVisualId,
+    this.visualSuggestions = const [],
+    this.onDeleteVisual,
   });
 
   @override
@@ -39,7 +53,17 @@ class CommandHub extends StatefulWidget {
 }
 
 class _CommandHubState extends State<CommandHub> {
-  _HubTab _tab = _HubTab.commands;
+  late _HubTab _tab = widget.freshVisualId == null ? _HubTab.commands : _HubTab.visual;
+  late String? _visualId = widget.freshVisualId;
+
+  @override
+  void didUpdateWidget(covariant CommandHub oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.freshVisualId != null && widget.freshVisualId != oldWidget.freshVisualId) {
+      _tab = _HubTab.visual;
+      _visualId = widget.freshVisualId;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +88,11 @@ class _CommandHubState extends State<CommandHub> {
                   onTap: () => setState(() => _tab = _HubTab.commands),
                 ),
                 HudTab(
+                  label: 'VISUAL',
+                  selected: _tab == _HubTab.visual,
+                  onTap: () => setState(() => _tab = _HubTab.visual),
+                ),
+                HudTab(
                   label: 'AGENTS',
                   badge: working,
                   selected: _tab == _HubTab.agents,
@@ -82,6 +111,14 @@ class _CommandHubState extends State<CommandHub> {
           Expanded(
             child: switch (_tab) {
               _HubTab.commands => _CommandsTab(suggestions: widget.suggestions, animate: widget.animate),
+              _HubTab.visual => _VisualTab(
+                  visuals: widget.visuals,
+                  selectedId: _visualId,
+                  animate: widget.animate,
+                  suggestions: widget.visualSuggestions,
+                  onSelect: (id) => setState(() => _visualId = id),
+                  onDelete: widget.onDeleteVisual,
+                ),
               _HubTab.agents => _AgentsTab(workers: widget.workers),
               _HubTab.activity => _ActivityTab(traces: widget.traces),
             },
@@ -165,6 +202,122 @@ class _CommandsTab extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _VisualTab extends StatelessWidget {
+  final List<VisualDiagram> visuals;
+  final String? selectedId;
+  final bool animate;
+  final List<HubSuggestion> suggestions;
+  final ValueChanged<String> onSelect;
+  final ValueChanged<VisualDiagram>? onDelete;
+
+  const _VisualTab({
+    required this.visuals,
+    required this.selectedId,
+    required this.animate,
+    required this.suggestions,
+    required this.onSelect,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (visuals.isEmpty) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              const Text(
+                'Ask for a drawing',
+                style: TextStyle(color: HudColors.text, fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Steps, cycles, timelines, comparisons, mind maps and charts appear here.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: HudColors.textDim, fontSize: 12),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  for (final suggestion in suggestions)
+                    ActionChip(
+                      label: Text(suggestion.label, style: const TextStyle(color: HudColors.text, fontSize: 12)),
+                      backgroundColor: HudColors.raised,
+                      onPressed: suggestion.onTap,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final index = math.max(0, visuals.indexWhere((v) => v.id == selectedId));
+    final visual = visuals[index];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  visual.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: HudColors.text, fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (visuals.length > 1) ...[
+                HudIconButton(
+                  icon: Icons.chevron_left_rounded,
+                  tooltip: 'Older',
+                  onTap: index + 1 < visuals.length ? () => onSelect(visuals[index + 1].id) : null,
+                ),
+                Text(
+                  '${visuals.length - index}/${visuals.length}',
+                  style: HudText.label(color: HudColors.textDim, size: 10.5, spacing: 0),
+                ),
+                HudIconButton(
+                  icon: Icons.chevron_right_rounded,
+                  tooltip: 'Newer',
+                  onTap: index > 0 ? () => onSelect(visuals[index - 1].id) : null,
+                ),
+              ],
+              HudIconButton(
+                icon: Icons.zoom_out_map_rounded,
+                tooltip: 'Show large',
+                onTap: () => showVisualDialog(context, visual),
+              ),
+              if (onDelete != null)
+                HudIconButton(
+                  icon: Icons.delete_outline_rounded,
+                  tooltip: 'Delete this drawing',
+                  onTap: () => onDelete!(visual),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: GestureDetector(
+            onDoubleTap: () => showVisualDialog(context, visual),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+              child: VisualView(visual: visual, animate: animate),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

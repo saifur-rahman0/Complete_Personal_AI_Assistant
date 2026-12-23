@@ -8,6 +8,7 @@ import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
+import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/models/today_item.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
@@ -25,6 +26,7 @@ import 'package:personal_ai_assistant_apps/widgets/hud/conversation_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_top_bar.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/today_panel.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/visual_view.dart';
 import 'package:personal_ai_assistant_apps/widgets/mini_hud_overlay.dart';
 import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 import 'package:personal_ai_assistant_apps/widgets/voice_bar_widget.dart';
@@ -48,6 +50,8 @@ class _HomeViewState extends State<HomeView> {
   List<AgentWorkerItem> _agentWorkers = [];
   List<AgentTraceItem> _agentTraces = [];
   List<AgentMessageItem> _agentMessages = [];
+  List<VisualDiagram> _visuals = [];
+  String? _freshVisualId;
   CharacterProfileItem _character = const CharacterProfileItem();
   DeviceActivityItem? _deviceActivity;
 
@@ -94,6 +98,9 @@ class _HomeViewState extends State<HomeView> {
 
   /// True while the conversation is shown next to the page, so there is no need to leave the page for it.
   bool _hasChatColumn = false;
+
+  /// Whether the home page has room for the hub, where diagrams are shown.
+  bool _hasHub = false;
 
   double? _cpuPercent;
   double? _ramPercent;
@@ -277,6 +284,12 @@ class _HomeViewState extends State<HomeView> {
       return;
     }
 
+    if (type == 'visual.created') {
+      final visual = VisualDiagram.tryParse(payload['visual']);
+      if (visual != null) _showNewVisual(visual);
+      return;
+    }
+
     if (type == 'telemetry.updated' && payload['activity'] is Map<String, dynamic>) {
       final snap = DeviceActivityItem.fromJson(payload['activity'] as Map<String, dynamic>);
       setState(() {
@@ -375,6 +388,26 @@ class _HomeViewState extends State<HomeView> {
     _chatScrollController.dispose();
     _historySearchController.dispose();
     super.dispose();
+  }
+
+  void _showNewVisual(VisualDiagram visual) {
+    if (_visuals.any((v) => v.id == visual.id)) return;
+    setState(() {
+      _visuals = [visual, ..._visuals];
+      _freshVisualId = visual.id;
+      if (_hasHub || _isMiniHudMode) _selectedTab = 0;
+    });
+    if (!_hasHub && !_isMiniHudMode) unawaited(showVisualDialog(context, visual));
+  }
+
+  Future<void> _deleteVisual(VisualDiagram visual) async {
+    final deleted = await apiService.deleteVisual(visual.id);
+    if (!mounted) return;
+    if (deleted) {
+      setState(() => _visuals = [for (final v in _visuals) if (v.id != visual.id) v]);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not delete the drawing. Try again.')));
+    }
   }
 
   void _selectTab(int idx) {
@@ -496,6 +529,7 @@ class _HomeViewState extends State<HomeView> {
                 apiService.getClusterHealth(),
                 apiService.getAuditLogs(limit: 15),
                 apiService.getAgentsStatus(),
+                apiService.getVisuals(),
               ])
             : await Future.wait([
                 apiService.getTasks(),
@@ -513,6 +547,7 @@ class _HomeViewState extends State<HomeView> {
         final cluster = fetchFull ? results[6] as Map<String, dynamic>? : _clusterHealth;
         final audits = fetchFull ? results[7] as List<Map<String, dynamic>> : _auditLogs;
         final agentPayload = fetchFull ? results[8] as Map<String, dynamic>? : null;
+        final visuals = fetchFull ? results[9] as List<VisualDiagram>? : null;
 
         setState(() {
           _isBackendOnline = true;
@@ -523,6 +558,11 @@ class _HomeViewState extends State<HomeView> {
           _pairedDevices = devices;
           _clusterHealth = cluster;
           _auditLogs = audits;
+          if (visuals != null) {
+            // This list may have been requested just before the newest drawing arrived.
+            final missing = _visuals.where((v) => v.id == _freshVisualId && !visuals.any((other) => other.id == v.id));
+            _visuals = [...missing, ...visuals];
+          }
           if (agentPayload != null) {
             final rawWorkers = (agentPayload['workers'] as List<dynamic>?) ?? [];
             _agentWorkers = rawWorkers
@@ -872,6 +912,8 @@ class _HomeViewState extends State<HomeView> {
         final isWideDesktop = constraints.maxWidth >= 1080;
         final isMedium = constraints.maxWidth >= 750;
         _hasChatColumn = isWideDesktop;
+        // The top bar takes the difference to the height the dashboard asks for.
+        _hasHub = isMedium && constraints.maxHeight > 520;
 
         if (_isMiniHudMode) {
           return Scaffold(
@@ -1366,6 +1408,17 @@ class _HomeViewState extends State<HomeView> {
         HubSuggestion(label: 'Find PDFs in Downloads', onTap: () => _handleCommand('Find all PDF files in Downloads')),
         HubSuggestion(label: 'Preview a tidy Downloads folder', onTap: () => _handleCommand('Preview organizing Downloads')),
         HubSuggestion(label: 'Research a topic on the web', onTap: _openResearchDialog),
+      ],
+      visuals: _visuals,
+      freshVisualId: _freshVisualId,
+      onDeleteVisual: _deleteVisual,
+      visualSuggestions: [
+        for (final prompt in const [
+          'Draw how the water cycle works',
+          'Make a timeline of the Moon landings',
+          'Make a mind map about learning Python',
+        ])
+          HubSuggestion(label: prompt, onTap: () => _handleCommand(prompt)),
       ],
     );
 

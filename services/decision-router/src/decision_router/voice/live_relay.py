@@ -22,6 +22,7 @@ from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.skills import skill_registry
+from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, publish_visual
 from decision_router.voice.echo_guard import SelfEchoGuard
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
 from decision_router.voice.fallback_audio import fallback_audio_pipeline
@@ -274,6 +275,7 @@ def build_live_setup_payload(
         "Capabilities & Honesty Playbook:\n"
         "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), desktop app launch/close & CPU/RAM/battery telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
         "- SCREEN AGENT RULE: You DO have a Screen Agent connected! Whenever the user asks what is on their screen, to look at their screen, click/scroll/type, or guide them on-screen, call `inspect_screen` or `computer_use_action` directly. If `inspect_screen` reports consent/watch is off, tell them warmly to click **Screen Off → Screen On** in the top bar and allow Screen Privacy Consent. NEVER say 'no screen agent is connected'! Also check `actually_executed` in `computer_use_action`'s response: if `mode` is `dry_run` or `guide`, NEVER claim you actually clicked or scrolled—say it was a preview/guide highlight unless `actually_executed: true`!\n"
+        "- DRAWING RULE: You CAN draw. When the user asks to see, draw or map something ('এঁকে দেখাও', 'diagram', 'chart', 'timeline'), or when steps or parts are easier to see than to hear, call `show_visual`. It appears in the app's Visual tab. After `shown: true`, explain it in one or two short sentences instead of reading every item aloud.\n"
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
         "- `delegate_to_agent` goals must stand alone: write them in English and include every name, username, URL and folder from the conversation. Specialists cannot hear the conversation.\n"
         "- When the user asks whether a document CONTAINS something ('আমার সিভিতে গিটহাব লিংক আছে?'), call `find_info_in_files`. `search_indexed_files` only lists files, so NEVER say you checked inside a file after using only that.\n"
@@ -335,6 +337,7 @@ def build_live_setup_payload(
                                 "required": ["action"],
                             },
                         },
+                        SHOW_VISUAL_TOOL,
                         {
                             "name": "delegate_to_agent",
                             "description": (
@@ -1255,6 +1258,26 @@ async def relay_live_voice_session(
                                 },
                             })
                             _launch_bg_delegate(agent_role, goal, wf_id)
+                        elif fn_name == SHOW_VISUAL:
+                            try:
+                                visual = build_visual(args)
+                            except ValueError as e:
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {"shown": False, "error": f"{e} Correct it and call show_visual once more."},
+                                })
+                                continue
+                            shown = await asyncio.to_thread(publish_visual, visual)
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": (
+                                    {"shown": True, "title": visual.title}
+                                    if shown
+                                    else {"shown": False, "error": "The app could not be reached, so nothing is on screen."}
+                                ),
+                            })
                         elif fn_name == "activate_skill":
                             skill_name = str(args.get("name") or "").strip()
                             activated = skill_registry.activate(skill_name)

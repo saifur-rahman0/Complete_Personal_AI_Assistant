@@ -7,6 +7,7 @@ import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/route_result.dart';
 import 'package:personal_ai_assistant_apps/models/sync_event.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
+import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/models/voice_settings.dart';
 
 class ApiService {
@@ -611,6 +612,26 @@ class ApiService {
       }).toList();
     } catch (_) {
       return [];
+    }
+  }
+
+  /// Diagrams the assistant drew, newest first, or null when they could not be loaded.
+  Future<List<VisualDiagram>?> getVisuals() async {
+    try {
+      final data = await _httpGet('$gatewayBaseUrl/api/v1/visuals');
+      if (data is! List) return null;
+      return data.map(VisualDiagram.tryParse).nonNulls.toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> deleteVisual(String id) async {
+    try {
+      await _httpRequest('DELETE', '$gatewayBaseUrl/api/v1/visuals/${Uri.encodeComponent(id)}');
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
