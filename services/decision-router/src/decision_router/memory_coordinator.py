@@ -4,6 +4,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.memory.models import (
     MemoryCategory,
     MemoryConsolidateRequest,
@@ -73,7 +74,7 @@ class CognitiveMemoryCoordinator:
                     include_archival=True,
                     reinforce=True,
                 )
-                with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=1.6) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=1.6) as client:
                     resp = client.post("/api/v1/memory/recall", json=req.model_dump(mode="json"))
                     if resp.status_code == 200:
                         recalled = MemoryRecallResponse(**resp.json())
@@ -143,7 +144,7 @@ class CognitiveMemoryCoordinator:
                 tags=tags or [],
                 metadata=metadata or {},
             )
-            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
                 resp = client.post("/api/v1/memory", json=payload.model_dump(mode="json"))
                 if resp.status_code in (200, 201):
                     return resp.json()
@@ -157,7 +158,7 @@ class CognitiveMemoryCoordinator:
             return []
         try:
             req = MemorySearchRequest(query=query, include_archived=True, limit=limit, min_similarity=0.12)
-            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=2.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=2.0) as client:
                 resp = client.post("/api/v1/memory/search", json=req.model_dump(mode="json"))
                 if resp.status_code == 200:
                     return resp.json().get("results", [])
@@ -355,7 +356,7 @@ class CognitiveMemoryCoordinator:
                     self._learned_turn_counter += 1
                     should_consolidate = self._learned_turn_counter % 8 == 0
                 if should_consolidate and time.monotonic() >= self._service_down_until:
-                    with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
+                    with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
                         client.post(
                             "/api/v1/memory/consolidate",
                             json=MemoryConsolidateRequest().model_dump(mode="json"),

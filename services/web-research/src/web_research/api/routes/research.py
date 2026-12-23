@@ -21,7 +21,7 @@ class ExtractUrlRequest(BaseModel):
     summary="Safely crawl and extract clean markdown from a single URL",
 )
 def extract_url(req: ExtractUrlRequest) -> WebSourceResult:
-    res = safe_crawler.fetch_page(req.url)
+    res = safe_crawler.read_url(req.url)
     if res.content_markdown:
         res.content_markdown = wrap_untrusted_content(res.content_markdown, source=f"web:{req.url}")
     return res

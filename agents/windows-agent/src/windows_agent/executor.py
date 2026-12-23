@@ -96,6 +96,8 @@ class TaskExecutor:
                     self._handle_search(task, payload)
                 elif action == FileActionType.READ_FILE:
                     self._handle_read_file(task, payload)
+                elif action == FileActionType.FIND_IN_FILES:
+                    self._handle_find_in_files(task, payload)
                 elif action == FileActionType.OPEN_FILE:
                     self._handle_open_file(task, payload)
                 elif action == FileActionType.MOVE_FILE:
@@ -254,6 +256,20 @@ class TaskExecutor:
             status=TaskStatus.COMPLETED,
             result_summary=summary,
             result_data={"type": "file_content", **result},
+        )
+
+    def _handle_find_in_files(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
+        paths = payload.get("file_paths")
+        looking_for = str(payload.get("looking_for") or "").strip()
+        if not isinstance(paths, list) or not paths or not looking_for:
+            raise ValueError("Both 'file_paths' and 'looking_for' are required.")
+        files = self.tools.find_in_documents([str(p) for p in paths[:20]], looking_for)
+        matched = sum(bool(f["matches"]) for f in files)
+        self.client.update_task(
+            task.id,
+            status=TaskStatus.COMPLETED,
+            result_summary=f"Checked {len(files)} document(s) for '{looking_for}': found in {matched}.",
+            result_data={"type": "find_in_files", "files": files},
         )
 
     def _handle_move(self, task: TaskResponse, payload: Dict[str, Any]) -> None:

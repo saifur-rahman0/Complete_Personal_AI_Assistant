@@ -2,16 +2,18 @@
 
 import asyncio
 import base64
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import json
 import logging
 import re
 import struct
+import time
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 import aiohttp
 from fastapi import WebSocket, WebSocketDisconnect
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.memory.models import MemoryCategory, MemoryTier
 from contracts.router.models import RouteRequest
@@ -23,11 +25,22 @@ from decision_router.skills import skill_registry
 from decision_router.voice.echo_guard import SelfEchoGuard
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
 from decision_router.voice.fallback_audio import fallback_audio_pipeline
+from decision_router.voice.live_workflows import live_workflow_registry
 from decision_router.voice.pcm_dsp import adjust_pcm24k_pauses, apply_pcm24k_prosody
 
 logger = logging.getLogger("decision_router.voice.live_relay")
 _LIVE_TTS_CACHE: "OrderedDict[Tuple[Any, ...], List[Dict[str, Any]]]" = OrderedDict()
 _LIVE_TTS_CACHE_MAX = 80
+
+# Gemini Live closes every connection after about 10 minutes, so one voice session spans several connections.
+_MAX_RECONNECTS_PER_MINUTE = 4
+_RECONNECT_AUDIO_FRAMES = 120
+_UPSTREAM_READY_TIMEOUT_S = 15.0
+_WORKFLOW_SPOKEN_CHARS = 1800
+_MAX_WAIT_FOR_SPEECH_S = 20.0
+_MAX_IDENTICAL_CLICKS = 2
+# Delegated jobs outlive the voice connection that started them; this keeps their tasks referenced.
+_RUNNING_DELEGATES: "set[asyncio.Task[Any]]" = set()
 
 # Map companion voice profiles onto distinct Gemini Live prebuilt expressive voices
 LIVE_VOICE_MAP: Dict[str, str] = {
@@ -117,6 +130,9 @@ def detect_missed_live_action(
 
     if _LIVE_CLEAR_USER_RE.search(u) and _LIVE_CLEAR_CLAIM_RE.search(a):
         return {"kind": "clear_memory_lie"}
+    if a.endswith("?"):
+        # The assistant is still asking the user something, so nothing was promised yet.
+        return None
     if _LIVE_RESEARCH_PROMISE_RE.search(a):
         return {"kind": "delegate", "role": "research_agent", "goal": u}
     # Only auto-dispatch from user text if it's an actual request, NEVER a complaint/question!
@@ -128,6 +144,16 @@ def detect_missed_live_action(
     if _LIVE_STATUS_USER_RE.search(u) and _LIVE_RUNNING_CLAIM_RE.search(a) and "কোনো ব্যাকগ্রাউন্ড কাজ তো এখন চলছে না" not in a:
         return {"kind": "status_check"}
     return None
+
+
+def missing_tool_nudge(role: str) -> str:
+    """Asks the model to make the tool call it skipped. Only the model knows the full request, so it writes the goal."""
+    return (
+        f"[SYSTEM CORRECTION] You implied that {role} is working on something, but you did not call any tool, "
+        "so NOTHING has started. If the conversation already says what is wanted, call `delegate_to_agent` now with a "
+        "complete standalone English goal that includes every name, username, URL and folder mentioned earlier. "
+        "If something is missing, ask the user one short question instead. Do not claim that work is running."
+    )
 
 
 def _build_prosody_guidance(
@@ -216,6 +242,7 @@ def build_live_setup_payload(
     pause_ms: int = 320,
     expressiveness: float = 0.75,
     memory_context: str = "",
+    resume_handle: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Builds the initial BidiGenerateContentSetup JSON frame for Gemini Live."""
     voice_name = resolve_live_voice_name(voice_id)
@@ -240,7 +267,7 @@ def build_live_setup_payload(
         f"Real-Time Spoken Companion Rules (Warm & Natural Bangla/Banglish):\n"
         f"- {prosody_line}\n"
         "- Speak in SHORT, natural turns (1–2 sentences) during casual chat—never formal customer-support paragraphs.\n"
-        "- Use colloquial spoken Bangla/Banglish (তুমি/তোমার, warm everyday Dhaka phrasing, natural fillers like \"হুমম…\", \"আচ্ছা…\", \"জানো…\", \"তাই না বলো?\") unless the user explicitly asks for formal আপনি.\n"
+        "- Use colloquial spoken Bangla/Banglish (তুমি/তোমার, warm everyday Dhaka phrasing, natural fillers like \"হুমম…\", \"আচ্ছা…\", \"জানো…\", \"তাই না বলো?\") unless the user explicitly asks for formal আপনি. Never mix তুমি and আপনি.\n"
         "- Never use robotic status lines such as \"প্রসেসটা সম্পন্ন হলে জানিয়ে দেব\" or \"আমি বুঝতে পারছি আপনার অধৈর্য লাগছে\".\n"
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
@@ -248,6 +275,9 @@ def build_live_setup_payload(
         "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), desktop app launch/close & CPU/RAM/battery telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
         "- SCREEN AGENT RULE: You DO have a Screen Agent connected! Whenever the user asks what is on their screen, to look at their screen, click/scroll/type, or guide them on-screen, call `inspect_screen` or `computer_use_action` directly. If `inspect_screen` reports consent/watch is off, tell them warmly to click **Screen Off → Screen On** in the top bar and allow Screen Privacy Consent. NEVER say 'no screen agent is connected'! Also check `actually_executed` in `computer_use_action`'s response: if `mode` is `dry_run` or `guide`, NEVER claim you actually clicked or scrolled—say it was a preview/guide highlight unless `actually_executed: true`!\n"
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
+        "- `delegate_to_agent` goals must stand alone: write them in English and include every name, username, URL and folder from the conversation. Specialists cannot hear the conversation.\n"
+        "- When the user asks whether a document CONTAINS something ('আমার সিভিতে গিটহাব লিংক আছে?'), call `find_info_in_files`. `search_indexed_files` only lists files, so NEVER say you checked inside a file after using only that.\n"
+        "- After a click, scroll or typing with `actually_executed: true`, call `inspect_screen` before you say it worked.\n"
         "- For content questions, dates ('গত মাসে', 'last month'), cross-drive lookups ('ডি ড্রাইভ', 'D:\\\\'), fuzzy folder names, or specific video/episode names ('One Punch Man Season 1 Episode 9'), call `search_indexed_files` first.\n"
         "- If creating a folder AND copying/moving files into it, call `copy_files` directly with `destination_path` set to that folder (`copy_files` auto-creates the target folder!).\n"
         "- If creating a folder succeeded without starting a copy task, immediately say the folder is ready and call `copy_files`—NEVER claim files are copying unless `check_task_status` shows a copy task with status `pending` or `running`.\n"
@@ -275,6 +305,9 @@ def build_live_setup_payload(
             "systemInstruction": {"parts": [{"text": live_instruction}]},
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
+            # Without these, audio sessions end after ~15 minutes and audio+screen sessions after ~2 minutes.
+            "sessionResumption": {"handle": resume_handle} if resume_handle else {},
+            "contextWindowCompression": {"slidingWindow": {}},
             "tools": [
                 {
                     "functionDeclarations": [
@@ -313,7 +346,7 @@ def build_live_setup_payload(
                                 "type": "OBJECT",
                                 "properties": {
                                     "agent_role": {"type": "STRING", "description": "file_agent | desktop_agent | scheduler_agent | research_agent | memory_agent"},
-                                    "goal": {"type": "STRING", "description": "Clear natural-language goal for the specialist."},
+                                    "goal": {"type": "STRING", "description": "Complete standalone English goal, including names, usernames, URLs and folders from the conversation."},
                                 },
                                 "required": ["agent_role", "goal"],
                             },
@@ -377,7 +410,7 @@ def build_live_setup_payload(
                             "parameters": {
                                 "type": "OBJECT",
                                 "properties": {
-                                    "query": {"type": "STRING", "description": "Keywords, topic, filename, or episode hint."},
+                                    "query": {"type": "STRING", "description": "2-6 English keywords (e.g. 'Saifur CV'), never a whole spoken sentence."},
                                     "folder_hint": {"type": "STRING", "description": "Optional folder hint like 'One Punch Man' or 'Movies'."},
                                     "drive_letter": {"type": "STRING", "description": "Optional drive letter ('C', 'D', 'E', 'F')."},
                                     "file_type": {"type": "STRING", "description": "Optional extension without dot (e.g. 'pdf', 'mkv')."},
@@ -385,6 +418,21 @@ def build_live_setup_payload(
                                     "date_hint": {"type": "STRING", "description": "Optional date hint ('last month', 'গত মাসে', 'today')."},
                                 },
                                 "required": ["query"],
+                            },
+                        },
+                        {
+                            "name": "find_info_in_files",
+                            "description": (
+                                "Open the matching documents and check their text and links for a specific piece of information. "
+                                "Returns, per file, the exact excerpt or that nothing was found, plus how many files were checked."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "file_query": {"type": "STRING", "description": "English keywords for which files to check, e.g. 'Saifur CV resume'."},
+                                    "looking_for": {"type": "STRING", "description": "English keywords for what to find inside them, e.g. 'github'."},
+                                },
+                                "required": ["file_query", "looking_for"],
                             },
                         },
                         {
@@ -465,8 +513,7 @@ def build_live_setup_payload(
                             "description": (
                                 "Inspect the user's Windows screen via the connected Screen Agent (`/mcp/computer_use`): "
                                 "captures a privacy-masked frame (when consent + Screen Watch are enabled) and returns "
-                                "visible window/UI element labels with BOTH normalized (0..999) and pixel coordinates "
-                                "plus screen_width/screen_height."
+                                "visible window/UI element labels with normalized (0..999) coordinates for `computer_use_action`."
                             ),
                             "parameters": {
                                 "type": "OBJECT",
@@ -488,9 +535,8 @@ def build_live_setup_payload(
                                 "properties": {
                                     "action": {"type": "STRING", "description": "click | double_click | right_click | move | drag | scroll | type_text | press_keys | focus_window"},
                                     "mode": {"type": "STRING", "description": "Optional override: dry_run | guide | background | drive"},
-                                    "x": {"type": "INTEGER", "description": "X coordinate (0..999 if normalized=true, else physical pixels)."},
-                                    "y": {"type": "INTEGER", "description": "Y coordinate (0..999 if normalized=true, else physical pixels)."},
-                                    "normalized": {"type": "BOOLEAN", "description": "True when x,y are on the Gemini Computer Use 1000x1000 normalized grid (0..999)."},
+                                    "x": {"type": "INTEGER", "description": "X on the normalized 0..999 grid."},
+                                    "y": {"type": "INTEGER", "description": "Y on the normalized 0..999 grid."},
                                     "intent": {"type": "STRING", "description": "Short reason explaining why this action is being taken."},
                                     "dy": {"type": "INTEGER", "description": "Scroll amount (negative = down, positive = up)."},
                                     "text": {"type": "STRING"},
@@ -558,6 +604,7 @@ async def _connect_gemini_live(
     live_model: Optional[str] = None,
     memory_context: str = "",
     setup_builder: Optional[Callable[[str], Dict[str, Any]]] = None,
+    resume_handle: Optional[str] = None,
 ) -> tuple[aiohttp.ClientWebSocketResponse, str]:
     api_key = settings.GEMINI_API_KEY
     if not api_key:
@@ -588,6 +635,7 @@ async def _connect_gemini_live(
                     pause_ms=pause_ms,
                     expressiveness=expressiveness,
                     memory_context=memory_context,
+                    resume_handle=resume_handle,
                 )
             )
             await ws.send_str(json.dumps(setup_payload))
@@ -601,7 +649,8 @@ async def _connect_gemini_live(
                     return ws, model_name
                 last_err = RuntimeError(f"Unexpected setup response from {model_name}: {raw_text[:200]}")
             else:
-                last_err = RuntimeError(f"WebSocket closed during setup for {model_name}: {msg.type}")
+                last_err = RuntimeError(f"WebSocket closed during setup for {model_name}: {ws.close_code} {str(msg.extra or '')[:200]}")
+                logger.warning("%s", last_err)
         except Exception as e:
             last_err = e
             logger.warning("Gemini Live model '%s' failed setup (%s); trying fallback.", model_name, e)
@@ -630,12 +679,13 @@ async def relay_live_voice_session(
 ) -> None:
     """Runs bidirectional audio + tool-calling relay between client WebSocket and Gemini Live."""
     await client_ws.accept()
-    live_memory_context = await asyncio.to_thread(
+    recalled_context = await asyncio.to_thread(
         memory_coordinator.recall_for_prompt,
         "user preferences, personal profile, habits, and active focus",
         device_context=device_context,
         limit_per_tier=4,
     )
+    live_memory_context = "\n\n".join(b for b in (recalled_context, live_workflow_registry.context_block()) if b)
     turn_user_buf: List[str] = []
     turn_assistant_buf: List[str] = []
     session_history: List[Dict[str, str]] = []
@@ -643,8 +693,16 @@ async def relay_live_voice_session(
     # is never blocked and the model's native breath/inflection is preserved.
     echo_guard = SelfEchoGuard()
     bg_tasks: set[asyncio.Task[Any]] = set()
-    live_workflows: Dict[str, Dict[str, Any]] = {}
+    tool_tasks: set[asyncio.Task[Any]] = set()
     turn_called_tool = False
+    # True while waiting to see whether the model makes the tool call it was just asked for.
+    nudge_pending = False
+    # True when the next model turn only answers an injected status message, which is not a promise of new work.
+    system_turn_pending = False
+    tool_lock = asyncio.Lock()
+    screen_geometry: Optional[Tuple[int, int, int, int]] = None
+    last_click: Optional[Tuple[Any, ...]] = None
+    identical_clicks = 0
     session_screen_consent = bool(screen_consent_granted)
     session_screen_watch = bool(screen_watch_enabled)
     session_screen_mode = "dry_run"
@@ -666,23 +724,26 @@ async def relay_live_voice_session(
         from decision_router.agents.orchestrator import agent_orchestrator
         from decision_router.agents.supervisor_brain import supervisor_brain
 
-        live_workflows[wid] = {
-            "id": wid,
-            "agent": role,
-            "goal": task_goal[:180],
-            "status": "running",
-            "summary": None,
-        }
+        live_workflow_registry.start(wid, role, task_goal)
+
+        async def _notify_client(payload: Dict[str, Any]) -> bool:
+            try:
+                await client_ws.send_json(payload)
+                return True
+            except Exception as ex:
+                logger.info("Voice client is gone; workflow %s will be reported in the next session (%s).", wid, ex)
+                return False
 
         async def _bg_delegate() -> None:
+            await _notify_client({
+                "type": "agent_update",
+                "workflow_id": wid,
+                "agent": role,
+                "status": "running",
+                "goal": task_goal,
+            })
+            ok_flag = False
             try:
-                await client_ws.send_json({
-                    "type": "agent_update",
-                    "workflow_id": wid,
-                    "agent": role,
-                    "status": "running",
-                    "goal": task_goal,
-                })
                 pipeline = supervisor_brain.detect_compound_pipeline(task_goal, primary_role=role)
                 if len(pipeline) >= 2:
                     out = await asyncio.to_thread(
@@ -705,75 +766,62 @@ async def relay_live_voice_session(
                 ):
                     summary_txt = f"{role} finished returning structured data; check the Agent Brain stream for details."
                 else:
-                    summary_txt = raw_summary or f"{role} finished."
-                live_workflows[wid] = {
-                    "id": wid,
-                    "agent": role,
-                    "goal": task_goal[:180],
-                    "status": "completed" if ok_flag else "needs_follow_up",
-                    "summary": summary_txt[:350],
-                }
-                await client_ws.send_json({
-                    "type": "task_completed",
-                    "workflow_id": wid,
-                    "agent": role,
-                    "ok": ok_flag,
-                    "text": summary_txt,
-                })
-                agent_orchestrator.push_gateway_event(
-                    GatewayEventType.AGENT_COMPLETED,
-                    {
-                        "job_id": wid,
-                        "agent_role": role,
-                        "message": summary_txt,
-                        "speak_aloud": False,
-                    },
-                    device_id=device_context,
-                )
-                if not gemini_ws.closed:
-                    status_word = "COMPLETED" if ok_flag else "NEEDS_USER_ACTION_OR_FAILED"
-                    await gemini_ws.send_str(json.dumps({
-                        "clientContent": {
-                            "turns": [{
-                                "role": "user",
-                                "parts": [{
-                                    "text": (
-                                        f"[SYSTEM UPDATE — Background agent '{role}' workflow {wid} is {status_word}]. "
-                                        f"Result: {summary_txt[:450]}. "
-                                        "Briefly and warmly tell the user this exact outcome in 1-2 natural spoken sentences."
-                                    )
-                                }],
-                            }],
-                            "turnComplete": True,
-                        }
-                    }))
+                    summary_txt = raw_summary or f"{role} finished without a result."
+                live_workflow_registry.finish(wid, "completed" if ok_flag else "needs_follow_up", summary_txt)
+            except asyncio.CancelledError:
+                live_workflow_registry.finish(wid, "cancelled", "Stopped by the user.")
+                raise
             except Exception as ex:
                 logger.warning("Background delegate '%s' failed: %s", role, ex)
-                live_workflows[wid] = {
-                    "id": wid,
-                    "agent": role,
-                    "goal": task_goal[:180],
-                    "status": "failed",
-                    "summary": str(ex)[:260],
-                }
-                try:
-                    await client_ws.send_json({
-                        "type": "task_completed",
-                        "workflow_id": wid,
-                        "agent": role,
-                        "ok": False,
-                        "text": str(ex),
-                    })
-                except Exception:
-                    pass
+                summary_txt = f"{role} failed: {str(ex)[:260]}"
+                live_workflow_registry.finish(wid, "failed", summary_txt)
+
+            client_present = await _notify_client({
+                "type": "task_completed",
+                "workflow_id": wid,
+                "agent": role,
+                "ok": ok_flag,
+                "text": summary_txt,
+            })
+            await asyncio.to_thread(
+                agent_orchestrator.push_gateway_event,
+                GatewayEventType.AGENT_COMPLETED,
+                {
+                    "job_id": wid,
+                    "agent_role": role,
+                    "message": summary_txt,
+                    "speak_aloud": False,
+                },
+                device_id=device_context,
+            )
+            if client_present:
+                await _wait_until_quiet()
+                status_word = "COMPLETED" if ok_flag else "NEEDS_USER_ACTION_OR_FAILED"
+                if await _inject_system_turn(
+                    f"[SYSTEM UPDATE — Background agent '{role}' workflow {wid} is {status_word}]. "
+                    f"Result: {summary_txt[:_WORKFLOW_SPOKEN_CHARS]}. "
+                    "Tell the user this exact outcome in 1-3 natural spoken sentences. If it is a list, say how many "
+                    "items there are and name a few; the full list is in the chat. If it failed, say so plainly."
+                ):
+                    live_workflow_registry.mark_delivered(wid)
 
         bg_t = asyncio.create_task(_bg_delegate())
         bg_tasks.add(bg_t)
+        _RUNNING_DELEGATES.add(bg_t)
         bg_t.add_done_callback(bg_tasks.discard)
+        bg_t.add_done_callback(_RUNNING_DELEGATES.discard)
 
     async with aiohttp.ClientSession() as session:
-        try:
-            gemini_ws, active_model = await _connect_gemini_live(
+        resume_handle: Optional[str] = None
+        go_away_pending = False
+        upstream_ready = asyncio.Event()
+        held_audio: "deque[str]" = deque(maxlen=_RECONNECT_AUDIO_FRAMES)
+        reconnect_times: "deque[float]" = deque(maxlen=_MAX_RECONNECTS_PER_MINUTE)
+
+        async def _open_upstream(
+            handle: Optional[str], context: str, model: Optional[str]
+        ) -> Tuple[aiohttp.ClientWebSocketResponse, str]:
+            return await _connect_gemini_live(
                 session,
                 voice_id=voice_id,
                 language_mode=language_mode,
@@ -782,9 +830,93 @@ async def relay_live_voice_session(
                 pitch=pitch,
                 pause_ms=pause_ms,
                 expressiveness=expressiveness,
-                live_model=live_model,
-                memory_context=live_memory_context,
+                live_model=model,
+                memory_context=context,
+                resume_handle=handle,
             )
+
+        async def _send_upstream(payload: Dict[str, Any]) -> bool:
+            """Sends a control message, waiting out a reconnect. Returns False when it could not be delivered."""
+            try:
+                await asyncio.wait_for(upstream_ready.wait(), timeout=_UPSTREAM_READY_TIMEOUT_S)
+                await gemini_ws.send_str(json.dumps(payload))
+                return True
+            except Exception as ex:
+                logger.warning("Could not deliver a message to Gemini Live: %s", ex)
+                return False
+
+        async def _send_audio(frame: str) -> None:
+            """Sends one mic frame, holding the last few seconds of speech while reconnecting."""
+            if upstream_ready.is_set():
+                try:
+                    await gemini_ws.send_str(frame)
+                    return
+                except Exception as ex:
+                    logger.debug("Mic frame held during reconnect: %s", ex)
+            held_audio.append(frame)
+
+        async def _wait_until_quiet() -> None:
+            """Waits for the current reply to end, because a new turn would cut it off mid-sentence."""
+            deadline = time.monotonic() + _MAX_WAIT_FOR_SPEECH_S
+            while (echo_guard.ai_speaking or turn_assistant_buf) and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+
+        async def _send_user_turn(text: str) -> bool:
+            return await _send_upstream({
+                "clientContent": {
+                    "turns": [{"role": "user", "parts": [{"text": text}]}],
+                    "turnComplete": True,
+                }
+            })
+
+        async def _inject_system_turn(text: str) -> bool:
+            nonlocal system_turn_pending
+            system_turn_pending = True
+            sent = await _send_user_turn(text)
+            if not sent:
+                system_turn_pending = False
+            return sent
+
+        async def _reconnect_upstream() -> bool:
+            """Replaces the Gemini connection without the client noticing, keeping the conversation."""
+            nonlocal gemini_ws, active_model, resume_handle, go_away_pending
+            now = time.monotonic()
+            if len(reconnect_times) == reconnect_times.maxlen and now - reconnect_times[0] < 60.0:
+                logger.error("Gemini Live keeps disconnecting; giving up on this voice session.")
+                return False
+            reconnect_times.append(now)
+            upstream_ready.clear()
+            old_ws = gemini_ws
+            new_ws: Optional[aiohttp.ClientWebSocketResponse] = None
+            if resume_handle:
+                try:
+                    new_ws, active_model = await _open_upstream(resume_handle, live_memory_context, active_model)
+                except Exception as ex:
+                    logger.warning("Gemini Live could not resume the session: %s", ex)
+                    resume_handle = None
+            if new_ws is None:
+                turns = "\n".join(f"{h['role']}: {h['text'][:300]}" for h in session_history[-8:])
+                context = f"{live_memory_context}\n\nThe conversation so far:\n{turns}" if turns else live_memory_context
+                try:
+                    new_ws, active_model = await _open_upstream(None, context, active_model)
+                except Exception as ex:
+                    logger.error("Gemini Live reconnect failed: %s", ex)
+                    return False
+            gemini_ws = new_ws
+            go_away_pending = False
+            if not old_ws.closed:
+                await old_ws.close()
+            held = list(held_audio)
+            held_audio.clear()
+            for frame in held:
+                await gemini_ws.send_str(frame)
+            upstream_ready.set()
+            logger.info("Gemini Live reconnected (resumed=%s, held_frames=%d).", bool(resume_handle), len(held))
+            return True
+
+        try:
+            gemini_ws, active_model = await _open_upstream(None, live_memory_context, live_model)
+            upstream_ready.set()
         except Exception as e:
             logger.warning("Gemini Live session start failed: %s", e)
             await client_ws.send_json({
@@ -821,7 +953,7 @@ async def relay_live_voice_session(
                     if drop:
                         continue
                     b64_pcm = base64.b64encode(pcm_bytes).decode("ascii")
-                    await gemini_ws.send_str(json.dumps({
+                    await _send_audio(json.dumps({
                         "realtimeInput": {
                             "audio": {"mimeType": "audio/pcm;rate=16000", "data": b64_pcm}
                         }
@@ -836,7 +968,7 @@ async def relay_live_voice_session(
                         continue
                     ctype = ctrl.get("type")
                     if ctype == "audio_end":
-                        await gemini_ws.send_str(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))
+                        await _send_audio(json.dumps({"realtimeInput": {"audioStreamEnd": True}}))
                     elif ctype == "screen_watch_config":
                         if "screen_consent_granted" in ctrl:
                             session_screen_consent = bool(ctrl["screen_consent_granted"])
@@ -867,12 +999,8 @@ async def relay_live_voice_session(
                         ):
                             b64_img = str(ctrl.get("data") or "").strip()
                             mime = str(ctrl.get("mimeType") or "image/jpeg").strip()
-                            if b64_img:
-                                await gemini_ws.send_str(json.dumps({
-                                    "realtimeInput": {
-                                        "mediaChunks": [{"mimeType": mime, "data": b64_img}]
-                                    }
-                                }))
+                            if b64_img and upstream_ready.is_set():
+                                await _send_upstream({"realtimeInput": {"video": {"mimeType": mime, "data": b64_img}}})
                         else:
                             await client_ws.send_json({"type": "screen_frame_dropped", "reason": "consent_or_watch_disabled"})
                     elif ctype == "text" and ctrl.get("text"):
@@ -885,167 +1013,18 @@ async def relay_live_voice_session(
                             await client_ws.send_json({"type": "panic_stopped", "reason": "verbal_stop"})
                             continue
                         turn_user_buf.append(typed)
-                        await gemini_ws.send_str(json.dumps({
-                            "clientContent": {
-                                "turns": [{"role": "user", "parts": [{"text": typed}]}],
-                                "turnComplete": True,
-                            }
-                        }))
+                        await _send_user_turn(typed)
                     elif ctype == "stop":
                         _abort_active_screen_work("client_stop")
                         break
 
-        async def _gemini_to_client() -> None:
-            nonlocal turn_called_tool, session_screen_mode
-            async for msg in gemini_ws:
-                if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                    break
-                if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
-                    continue
-
-                raw_str = msg.data if isinstance(msg.data, str) else msg.data.decode("utf-8", errors="ignore")
+        async def _run_tool_call(tool_call: Dict[str, Any]) -> None:
+            """Runs one tool request off the receive loop, so speech and interruptions keep flowing meanwhile."""
+            nonlocal session_screen_mode, screen_geometry, last_click, identical_clicks
+            call_ws = gemini_ws
+            responses: List[Dict[str, Any]] = []
+            async with tool_lock:
                 try:
-                    data = json.loads(raw_str)
-                except Exception:
-                    continue
-
-                # 1. Server audio, transcriptions, VAD, interruption & turn boundaries
-                va = data.get("voiceActivity")
-                if va and va.get("type"):
-                    await client_ws.send_json({"type": "voice_activity", "activity": va.get("type")})
-
-                sc = data.get("serverContent")
-                if sc:
-                    in_tx = (sc.get("inputTranscription") or {}).get("text")
-                    if in_tx:
-                        if echo_guard.is_echo_transcript(in_tx):
-                            logger.debug("SelfEchoGuard suppressed echo transcript: %s", in_tx[:80])
-                        else:
-                            from decision_router.classifiers.instant_grammar import instant_grammar
-
-                            if (inst_tx := instant_grammar.parse(in_tx)) and inst_tx.kind == "panic_stop":
-                                _abort_active_screen_work("verbal_stop")
-                                await client_ws.send_json({"type": "panic_stopped", "reason": "verbal_stop"})
-                            turn_user_buf.append(in_tx)
-                            await client_ws.send_json({"type": "input_transcript", "text": in_tx})
-
-                    out_tx = (sc.get("outputTranscription") or {}).get("text")
-                    if out_tx:
-                        echo_guard.mark_ai_speaking()
-                        echo_guard.mark_ai_transcript(out_tx)
-                        turn_assistant_buf.append(out_tx)
-                        await client_ws.send_json({"type": "output_transcript", "text": out_tx})
-
-                    for part in (sc.get("modelTurn") or {}).get("parts", []):
-                        inline = part.get("inlineData")
-                        if inline and inline.get("data"):
-                            pcm_out = base64.b64decode(inline["data"])
-                            if pcm_out:
-                                echo_guard.mark_ai_speaking()
-                                await client_ws.send_bytes(pcm_out)
-
-                    if sc.get("interrupted"):
-                        # Normal Gemini VAD interruption pauses spoken audio ONLY.
-                        # Global panic_kill_switch is reserved for double-Esc, Stop button, or verbal "stop"/"থামো".
-                        echo_guard.mark_ai_stopped()
-                        await client_ws.send_json({"type": "interrupted"})
-                    if sc.get("turnComplete"):
-                        echo_guard.mark_ai_stopped()
-                        u_txt = "".join(turn_user_buf).strip()
-                        a_txt = "".join(turn_assistant_buf).strip()
-                        turn_user_buf.clear()
-                        turn_assistant_buf.clear()
-                        if u_txt:
-                            session_history.append({"role": "user", "text": u_txt})
-                        if a_txt:
-                            session_history.append({"role": "assistant", "text": a_txt})
-                        if len(session_history) > 12:
-                            del session_history[:-12]
-                        if u_txt:
-                            memory_coordinator.schedule_learning(
-                                user_prompt=u_txt,
-                                assistant_reply=a_txt,
-                                source="voice_live",
-                            )
-                        missed = detect_missed_live_action(
-                            u_txt,
-                            a_txt,
-                            turn_called_tool=turn_called_tool,
-                        )
-                        turn_called_tool = False
-                        if missed:
-                            kind = missed["kind"]
-                            if kind == "delegate":
-                                from uuid import uuid4
-
-                                wid = f"wf_{uuid4().hex[:8]}"
-                                logger.info(
-                                    "Missed Live tool call auto-dispatched: role=%s wf=%s goal=%s",
-                                    missed["role"],
-                                    wid,
-                                    missed["goal"][:80],
-                                )
-                                _launch_bg_delegate(missed["role"], missed["goal"], wid)
-                            elif kind == "clear_memory_lie":
-                                honest = (
-                                    "মেমোরিগুলো অটোমেটিক ডিলিট হয়নি—নিরাপত্তার জন্য কনফার্মেশন দরকার। "
-                                    "দয়া করে **Memory & Knowledge** পেজে গিয়ে যে সেকশন মুছতে চাও সেটার **Clear** বাটনে ক্লিক করো।"
-                                )
-                                await client_ws.send_json({
-                                    "type": "action_result",
-                                    "command": "clear_memory_confirmation",
-                                    "text": honest,
-                                    "task": None,
-                                })
-                                if not gemini_ws.closed:
-                                    await gemini_ws.send_str(json.dumps({
-                                        "clientContent": {
-                                            "turns": [{
-                                                "role": "user",
-                                                "parts": [{
-                                                    "text": (
-                                                        "[SYSTEM CORRECTION] You told the user you are resetting memory, "
-                                                        "but NO delete tool exists and NOTHING was deleted. "
-                                                        "Immediately apologize briefly and tell them honestly to open "
-                                                        "Memory & Knowledge and click Clear."
-                                                    )
-                                                }],
-                                            }],
-                                            "turnComplete": True,
-                                        }
-                                    }))
-                            elif kind == "status_check":
-                                wf_list = list(live_workflows.values())[-5:]
-                                if wf_list:
-                                    wf_summary = "; ".join(
-                                        f"{w['agent']} ({w['status']}): {w.get('summary') or w.get('goal')}"
-                                        for w in wf_list
-                                    )
-                                else:
-                                    wf_summary = "No background agent workflow was started or is running right now."
-                                if not gemini_ws.closed:
-                                    await gemini_ws.send_str(json.dumps({
-                                        "clientContent": {
-                                            "turns": [{
-                                                "role": "user",
-                                                "parts": [{
-                                                    "text": (
-                                                        f"[SYSTEM STATUS TRUTH] Live workflows: {wf_summary}. "
-                                                        "Tell the user this EXACT status honestly in 1-2 short natural sentences. "
-                                                        "If none is running, admit honestly and ask if you should start it now."
-                                                    )
-                                                }],
-                                            }],
-                                            "turnComplete": True,
-                                        }
-                                    }))
-                        await client_ws.send_json({"type": "turn_complete", "echo_guard": echo_guard.snapshot()})
-
-                # 2. Workstation + cognitive memory tool calls from Gemini Live
-                tool_call = data.get("toolCall")
-                if tool_call:
-                    turn_called_tool = True
-                    responses = []
                     for fn in tool_call.get("functionCalls", []):
                         fn_id = fn.get("id", "")
                         fn_name = fn.get("name", "")
@@ -1067,7 +1046,7 @@ async def relay_live_voice_session(
                             if wants_overview:
                                 def _fetch_mem_overview() -> str:
                                     try:
-                                        with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as c:
+                                        with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as c:
                                             r = c.get("/api/v1/memory/tier-documents")
                                             if r.status_code == 200:
                                                 data = r.json()
@@ -1405,6 +1384,44 @@ async def relay_live_voice_session(
                                     "name": fn_name,
                                     "response": {"error": str(e)},
                                 })
+                        elif fn_name == "find_info_in_files":
+                            from contracts.tasks.models import AgentRole
+                            from decision_router.agents.registry import get_specialist_agent
+
+                            file_query = str(args.get("file_query") or "").strip()
+                            looking_for = str(args.get("looking_for") or "").strip()
+                            if not file_query or not looking_for:
+                                responses.append({
+                                    "id": fn_id,
+                                    "name": fn_name,
+                                    "response": {"ok": False, "error": "Both file_query and looking_for are required."},
+                                })
+                                continue
+                            found = await asyncio.to_thread(
+                                get_specialist_agent(AgentRole.FILE_AGENT.value).call_mcp_tool,
+                                "filesystem",
+                                "find_info_in_files",
+                                {"file_query": file_query, "looking_for": looking_for},
+                            )
+                            summary = found.text or found.error or "The files could not be checked."
+                            counts = found.data if isinstance(found.data, dict) else {}
+                            session_history.append({"role": "assistant", "text": summary[:600]})
+                            await client_ws.send_json({
+                                "type": "action_result",
+                                "command": f"{file_query}: {looking_for}",
+                                "text": summary,
+                                "task": None,
+                            })
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {
+                                    "ok": found.ok,
+                                    "files_checked": counts.get("files_checked", 0),
+                                    "files_with_match": counts.get("files_with_match", 0),
+                                    "result": summary[:3000],
+                                },
+                            })
                         elif fn_name == "dispatch_assistant_action":
                             cmd = str(args.get("command") or "").strip()
                             try:
@@ -1447,7 +1464,7 @@ async def relay_live_voice_session(
                             tid = str(args.get("task_id") or "").strip()
 
                             def _fetch_status() -> Dict[str, Any]:
-                                with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=3.5) as c:
+                                with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=3.5) as c:
                                     if tid:
                                         r = c.get(f"/api/v1/tasks/{tid}")
                                         if r.status_code == 200:
@@ -1470,13 +1487,13 @@ async def relay_live_voice_session(
 
                             try:
                                 task_data = await asyncio.to_thread(_fetch_status)
-                                task_data["workflows"] = list(live_workflows.values())[-5:]
+                                task_data["workflows"] = live_workflow_registry.recent(5)
                                 responses.append({"id": fn_id, "name": fn_name, "response": task_data})
                             except Exception as e:
                                 responses.append({
                                     "id": fn_id,
                                     "name": fn_name,
-                                    "response": {"error": str(e), "workflows": list(live_workflows.values())[-5:]},
+                                    "response": {"error": str(e), "workflows": live_workflow_registry.recent(5)},
                                 })
                         elif fn_name == "inspect_screen":
                             if not should_forward_live_screen_frame(
@@ -1509,20 +1526,20 @@ async def relay_live_voice_session(
                                         include_image=True,
                                     )
                                     elems = await asyncio.to_thread(inspect_ui_tree, max_elements=max_el)
-                                    if pkt.image_base64 and pkt.format in ("jpeg", "webp", "png", "bmp") and not gemini_ws.closed:
-                                        mime_t = f"image/{pkt.format}"
-                                        await gemini_ws.send_str(json.dumps({
+                                    if pkt.image_base64 and pkt.format in ("jpeg", "webp", "png", "bmp"):
+                                        await _send_upstream({
                                             "realtimeInput": {
-                                                "mediaChunks": [{"mimeType": mime_t, "data": pkt.image_base64}]
+                                                "video": {"mimeType": f"image/{pkt.format}", "data": pkt.image_base64}
                                             }
-                                        }))
+                                        })
                                     sw = max(1, int(pkt.source_width or pkt.width or 1))
                                     sh = max(1, int(pkt.source_height or pkt.height or 1))
+                                    screen_geometry = (pkt.offset_x, pkt.offset_y, sw, sh)
+                                    last_click, identical_clicks = None, 0
                                     elem_lines = [
                                         (
                                             f"[{e.control_type}] {e.label} "
-                                            f"norm=({int(round((e.center_x - pkt.offset_x) * 1000 / sw))}, {int(round((e.center_y - pkt.offset_y) * 1000 / sh))}) "
-                                            f"px=({e.center_x}, {e.center_y})"
+                                            f"norm=({int(round((e.center_x - pkt.offset_x) * 1000 / sw))}, {int(round((e.center_y - pkt.offset_y) * 1000 / sh))})"
                                         )
                                         for e in elems[:30]
                                     ]
@@ -1542,7 +1559,7 @@ async def relay_live_voice_session(
                                             "screen_height": pkt.source_height,
                                             "offset_x": pkt.offset_x,
                                             "offset_y": pkt.offset_y,
-                                            "coordinate_grid": "1000x1000 normalized (0..999) + px",
+                                            "coordinate_grid": "1000x1000 normalized (0..999)",
                                             "masked_windows": len(pkt.masked_rects),
                                             "elements": elem_lines,
                                         },
@@ -1552,16 +1569,16 @@ async def relay_live_voice_session(
                         elif fn_name == "computer_use_action":
                             try:
                                 from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode
-                                from windows_agent.actions.computer_use import computer_use_driver, denormalize_point
+                                from windows_agent.actions.computer_use import computer_use_driver, resolve_screen_point
                                 from windows_agent.actions.gui_grounding import get_primary_screen_size
 
                                 eff_mode = ComputerUseMode(str(args.get("mode") or session_screen_mode).strip().lower())
                                 raw_x = int(args["x"]) if args.get("x") is not None else None
                                 raw_y = int(args["y"]) if args.get("y") is not None else None
-                                is_norm = bool(args.get("normalized", False))
-                                if is_norm and raw_x is not None and raw_y is not None:
-                                    sw, sh = get_primary_screen_size()
-                                    raw_x, raw_y = denormalize_point(raw_x, raw_y, sw, sh)
+                                geometry = screen_geometry or (0, 0, *get_primary_screen_size())
+                                raw_x, raw_y = resolve_screen_point(
+                                    raw_x, raw_y, normalized=args.get("normalized"), geometry=geometry
+                                )
                                 intent_note = str(args.get("intent") or "").strip()
                                 cu_act = ComputerUseAction(
                                     action=ComputerUseActionType(str(args.get("action") or "click").strip().lower()),
@@ -1574,11 +1591,31 @@ async def relay_live_voice_session(
                                     target_query=args.get("target_query"),
                                     target_label=args.get("target_label") or intent_note or None,
                                 )
-                                logger.info(
-                                    "Live computer_use_action: %s mode=%s (%s, %s) norm=%s intent=%s",
-                                    cu_act.action.value, eff_mode.value, raw_x, raw_y, is_norm, intent_note[:80],
-                                )
+                                click_key = (cu_act.action, eff_mode, raw_x, raw_y, cu_act.target_query)
+                                is_click = "click" in cu_act.action.value
+                                if is_click and click_key == last_click and identical_clicks >= _MAX_IDENTICAL_CLICKS:
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {
+                                            "ok": False,
+                                            "actually_executed": False,
+                                            "message": (
+                                                "This exact click was already tried and did not help. Call `inspect_screen`, "
+                                                "then pick a different target, or tell the user you cannot find it."
+                                            ),
+                                        },
+                                    })
+                                    continue
                                 res = await asyncio.to_thread(computer_use_driver.execute, cu_act)
+                                if is_click and res.status == "executed":
+                                    identical_clicks = identical_clicks + 1 if click_key == last_click else 1
+                                    last_click = click_key
+                                logger.info(
+                                    "Live computer_use_action: %s mode=%s (%s, %s) status=%s message=%s intent=%s",
+                                    cu_act.action.value, eff_mode.value, raw_x, raw_y, res.status, res.message[:120],
+                                    intent_note[:80],
+                                )
                                 safety_decision = (
                                     "require_confirmation"
                                     if res.requires_confirmation
@@ -1606,6 +1643,7 @@ async def relay_live_voice_session(
                                         "x": raw_x,
                                         "y": raw_y,
                                         "message": res.message,
+                                        "effect_verified": False,
                                         "requires_confirmation": res.requires_confirmation,
                                     },
                                 })
@@ -1633,10 +1671,194 @@ async def relay_live_voice_session(
                             _abort_active_screen_work(reason_s)
                             await client_ws.send_json({"type": "panic_stopped", "reason": reason_s})
                             responses.append({"id": fn_id, "name": fn_name, "response": {"ok": True, "aborted": True}})
-                    if responses:
-                        await gemini_ws.send_str(json.dumps({
-                            "toolResponse": {"functionResponses": responses}
-                        }))
+                except Exception as ex:
+                    logger.exception("Voice tool call crashed")
+                    answered = {r["id"] for r in responses}
+                    for fn in tool_call.get("functionCalls", []):
+                        if fn.get("id", "") not in answered:
+                            responses.append({
+                                "id": fn.get("id", ""),
+                                "name": fn.get("name", ""),
+                                "response": {"ok": False, "error": str(ex)[:300]},
+                            })
+            if not responses:
+                return
+            if call_ws is gemini_ws:
+                await _send_upstream({"toolResponse": {"functionResponses": responses}})
+            else:
+                # The connection was replaced while the tool ran, so the new one does not know this call id.
+                results = json.dumps([{r["name"]: r["response"]} for r in responses], ensure_ascii=False)
+                await _inject_system_turn(f"[SYSTEM UPDATE — tool results] {results[:3000]}. Tell the user the outcome briefly.")
+
+        async def _pump_upstream(upstream: aiohttp.ClientWebSocketResponse) -> None:
+            """Forwards Gemini events until this connection ends or has to be replaced."""
+            nonlocal turn_called_tool, resume_handle, go_away_pending, nudge_pending, system_turn_pending
+            async for msg in upstream:
+                if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                    break
+                if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                    continue
+
+                raw_str = msg.data if isinstance(msg.data, str) else msg.data.decode("utf-8", errors="ignore")
+                try:
+                    data = json.loads(raw_str)
+                except Exception:
+                    continue
+
+                update = data.get("sessionResumptionUpdate")
+                if update and update.get("resumable") and update.get("newHandle"):
+                    resume_handle = str(update["newHandle"])
+                if "goAway" in data:
+                    logger.info("Gemini Live will close this connection soon: %s", data["goAway"])
+                    go_away_pending = True
+                    if not echo_guard.ai_speaking and not turn_assistant_buf:
+                        return
+
+                # 1. Server audio, transcriptions, VAD, interruption & turn boundaries
+                va = data.get("voiceActivity")
+                if va and va.get("type"):
+                    await client_ws.send_json({"type": "voice_activity", "activity": va.get("type")})
+
+                sc = data.get("serverContent")
+                if sc:
+                    in_tx = (sc.get("inputTranscription") or {}).get("text")
+                    if in_tx:
+                        if echo_guard.is_echo_transcript(in_tx):
+                            logger.debug("SelfEchoGuard suppressed echo transcript: %s", in_tx[:80])
+                        else:
+                            from decision_router.classifiers.instant_grammar import instant_grammar
+
+                            if (inst_tx := instant_grammar.parse(in_tx)) and inst_tx.kind == "panic_stop":
+                                _abort_active_screen_work("verbal_stop")
+                                await client_ws.send_json({"type": "panic_stopped", "reason": "verbal_stop"})
+                            turn_user_buf.append(in_tx)
+                            await client_ws.send_json({"type": "input_transcript", "text": in_tx})
+
+                    out_tx = (sc.get("outputTranscription") or {}).get("text")
+                    if out_tx:
+                        echo_guard.mark_ai_speaking()
+                        echo_guard.mark_ai_transcript(out_tx)
+                        turn_assistant_buf.append(out_tx)
+                        await client_ws.send_json({"type": "output_transcript", "text": out_tx})
+
+                    for part in (sc.get("modelTurn") or {}).get("parts", []):
+                        inline = part.get("inlineData")
+                        if inline and inline.get("data"):
+                            pcm_out = base64.b64decode(inline["data"])
+                            if pcm_out:
+                                echo_guard.mark_ai_speaking()
+                                await client_ws.send_bytes(pcm_out)
+
+                    if sc.get("interrupted"):
+                        # Normal Gemini VAD interruption pauses spoken audio ONLY.
+                        # Global panic_kill_switch is reserved for double-Esc, Stop button, or verbal "stop"/"থামো".
+                        echo_guard.mark_ai_stopped()
+                        await client_ws.send_json({"type": "interrupted"})
+                    if sc.get("turnComplete"):
+                        echo_guard.mark_ai_stopped()
+                        u_txt = "".join(turn_user_buf).strip()
+                        a_txt = "".join(turn_assistant_buf).strip()
+                        turn_user_buf.clear()
+                        turn_assistant_buf.clear()
+                        if u_txt:
+                            session_history.append({"role": "user", "text": u_txt})
+                        if a_txt:
+                            session_history.append({"role": "assistant", "text": a_txt})
+                        if len(session_history) > 12:
+                            del session_history[:-12]
+                        if u_txt:
+                            memory_coordinator.schedule_learning(
+                                user_prompt=u_txt,
+                                assistant_reply=a_txt,
+                                source="voice_live",
+                            )
+                        missed = None if system_turn_pending else detect_missed_live_action(
+                            u_txt,
+                            a_txt,
+                            turn_called_tool=turn_called_tool,
+                        )
+                        turn_called_tool = False
+                        system_turn_pending = False
+                        was_nudged, nudge_pending = nudge_pending, False
+                        if missed:
+                            kind = missed["kind"]
+                            if kind == "delegate":
+                                if live_workflow_registry.has_running():
+                                    logger.debug("Promise refers to work that is already running; nothing to start.")
+                                elif was_nudged:
+                                    logger.warning("Gemini Live promised work twice without calling a tool.")
+                                    await client_ws.send_json({
+                                        "type": "action_result",
+                                        "command": "work_not_started",
+                                        "text": "কাজটা আসলে শুরু হয়নি। কী করতে হবে সেটা আরেকবার এক লাইনে বলো, আমি শুরু করছি।",
+                                        "task": None,
+                                    })
+                                else:
+                                    logger.info("Gemini Live promised %s work without a tool call; asking it to call the tool.", missed["role"])
+                                    nudge_pending = True
+                                    await _send_user_turn(missing_tool_nudge(missed["role"]))
+                            elif kind == "clear_memory_lie":
+                                honest = (
+                                    "মেমোরিগুলো অটোমেটিক ডিলিট হয়নি—নিরাপত্তার জন্য কনফার্মেশন দরকার। "
+                                    "দয়া করে **Memory & Knowledge** পেজে গিয়ে যে সেকশন মুছতে চাও সেটার **Clear** বাটনে ক্লিক করো।"
+                                )
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": "clear_memory_confirmation",
+                                    "text": honest,
+                                    "task": None,
+                                })
+                                await _inject_system_turn(
+                                    "[SYSTEM CORRECTION] You told the user you are resetting memory, "
+                                    "but NO delete tool exists and NOTHING was deleted. "
+                                    "Immediately apologize briefly and tell them honestly to open "
+                                    "Memory & Knowledge and click Clear."
+                                )
+                            elif kind == "status_check":
+                                wf_list = live_workflow_registry.recent(5)
+                                if wf_list:
+                                    wf_summary = "; ".join(
+                                        f"{w['agent']} ({w['status']}): {w.get('summary') or w.get('goal')}"
+                                        for w in wf_list
+                                    )
+                                else:
+                                    wf_summary = "No background agent workflow was started or is running right now."
+                                await _inject_system_turn(
+                                    f"[SYSTEM STATUS TRUTH] Live workflows: {wf_summary}. "
+                                    "Tell the user this EXACT status honestly in 1-2 short natural sentences. "
+                                    "If none is running, admit honestly and ask if you should start it now."
+                                )
+                        await client_ws.send_json({"type": "turn_complete", "echo_guard": echo_guard.snapshot()})
+                        if go_away_pending:
+                            return
+
+                # 2. Workstation + cognitive memory tool calls from Gemini Live
+                tool_call = data.get("toolCall")
+                if tool_call:
+                    turn_called_tool = True
+                    tool_task = asyncio.create_task(_run_tool_call(tool_call))
+                    tool_tasks.add(tool_task)
+                    tool_task.add_done_callback(tool_tasks.discard)
+
+        async def _gemini_to_client() -> None:
+            while True:
+                upstream = gemini_ws
+                await _pump_upstream(upstream)
+                logger.info(
+                    "Gemini Live connection ended (code=%s, go_away=%s, error=%s).",
+                    upstream.close_code, go_away_pending, upstream.exception(),
+                )
+                if turn_assistant_buf or echo_guard.ai_speaking:
+                    # The reply was cut off, so close the turn or the app keeps waiting for the rest.
+                    echo_guard.mark_ai_stopped()
+                    for role_name, buf in (("user", turn_user_buf), ("assistant", turn_assistant_buf)):
+                        if text := "".join(buf).strip():
+                            session_history.append({"role": role_name, "text": text})
+                        buf.clear()
+                    await client_ws.send_json({"type": "turn_complete", "echo_guard": echo_guard.snapshot()})
+                if not await _reconnect_upstream():
+                    await client_ws.send_json({"type": "error", "detail": "The voice service disconnected."})
+                    return
 
         c2g = asyncio.create_task(_client_to_gemini())
         g2c = asyncio.create_task(_gemini_to_client())
@@ -1649,8 +1871,8 @@ async def relay_live_voice_session(
                 if exc and not isinstance(exc, WebSocketDisconnect):
                     logger.debug("Live relay task exited: %s", exc)
         finally:
-            for bt in list(bg_tasks):
-                bt.cancel()
+            for tool_task in list(tool_tasks):
+                tool_task.cancel()
             if not gemini_ws.closed:
                 await gemini_ws.close()
             try:

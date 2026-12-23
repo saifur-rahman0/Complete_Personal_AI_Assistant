@@ -11,6 +11,7 @@ import threading
 from typing import Any, Callable, Deque, Dict, List, Optional
 from uuid import uuid4
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.companion import (
     AgentMessageEntry,
@@ -361,7 +362,7 @@ class AgentOrchestrator:
 
         def _post() -> None:
             try:
-                with httpx.Client(base_url=gateway_url, timeout=2.5) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=gateway_url, timeout=2.5) as client:
                     client.post(
                         "/api/v1/internal/events",
                         json={
@@ -488,7 +489,7 @@ class AgentOrchestrator:
         active_by_role: Dict[str, Dict[str, Any]] = {}
         task_service_reachable = False
         try:
-            with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=2.5) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=2.5) as client:
                 r = client.get("/api/v1/tasks")
                 if r.status_code == 200:
                     task_service_reachable = True

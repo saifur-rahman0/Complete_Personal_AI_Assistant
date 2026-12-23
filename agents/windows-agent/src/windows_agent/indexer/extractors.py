@@ -19,6 +19,8 @@ ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz"}
 
 OPENXML_EXTS = {".docx", ".xlsx", ".pptx"}
 PLAIN_TEXT_EXTS = {".txt", ".md", ".csv", ".srt", ".vtt", ".log"} | CODE_EXTS
+_MAX_PLAIN_TEXT_CHARS = 220_000
+_MAX_LINKS = 60
 CONTENT_EXTRACTABLE_EXTS = {".pdf"} | OPENXML_EXTS | PLAIN_TEXT_EXTS
 
 
@@ -219,6 +221,61 @@ def _extract_openxml_text(file_path: Path) -> str:
         return ""
 
 
+def extract_document_text(file_path: Path) -> str:
+    """Returns the plain text of a supported document, or an empty string."""
+    ext = file_path.suffix.lower()
+    if ext == ".pdf":
+        return _extract_pdf_text(file_path)
+    if ext in OPENXML_EXTS:
+        return _extract_openxml_text(file_path)
+    if ext in PLAIN_TEXT_EXTS:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read(_MAX_PLAIN_TEXT_CHARS)
+    return ""
+
+
+def extract_document_links(file_path: Path) -> List[str]:
+    """
+    Returns hyperlink targets from a PDF or Office file. A CV often shows only the word "GitHub",
+    with the address stored in the link and absent from the text.
+    """
+    ext = file_path.suffix.lower()
+    try:
+        if ext == ".pdf":
+            links = _pdf_links(file_path)
+        elif ext in OPENXML_EXTS:
+            links = _openxml_links(file_path)
+        else:
+            return []
+    except Exception as e:
+        logger.debug("Link extraction skipped on '%s': %s", file_path.name, e)
+        return []
+    return list(dict.fromkeys(links))[:_MAX_LINKS]
+
+
+def _pdf_links(file_path: Path) -> List[str]:
+    from pypdf import PdfReader
+
+    links: List[str] = []
+    for page in PdfReader(str(file_path)).pages[:40]:
+        for ref in page.get("/Annots") or []:
+            action = ref.get_object().get("/A")
+            uri = action.get_object().get("/URI") if action else None
+            if uri:
+                links.append(str(uri))
+    return links
+
+
+def _openxml_links(file_path: Path) -> List[str]:
+    links: List[str] = []
+    with zipfile.ZipFile(file_path, "r") as zf:
+        for name in [n for n in zf.namelist() if n.endswith(".rels")][:60]:
+            for rel in ET.fromstring(zf.read(name)):
+                if str(rel.get("Type") or "").endswith("/hyperlink") and rel.get("Target"):
+                    links.append(str(rel.get("Target")))
+    return links
+
+
 def extract_file_chunks(
     file_path: Path,
     *,
@@ -246,11 +303,14 @@ def extract_file_chunks(
     elif ext in PLAIN_TEXT_EXTS:
         try:
             with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-                raw_text = f.read(220_000)
+                raw_text = f.read(_MAX_PLAIN_TEXT_CHARS)
         except OSError:
             raw_text = ""
 
     raw_text = raw_text.strip()
+    links = extract_document_links(file_path) if raw_text else []
+    if links:
+        raw_text = f"Links: {' '.join(links)}\n{raw_text}"
     if not raw_text:
         if pdf_meta.get("pdf_status") == "scanned_image_no_text":
             return [f"{header}\n[PDF: scanned_image_no_text — metadata indexed; OCR not installed]"], False

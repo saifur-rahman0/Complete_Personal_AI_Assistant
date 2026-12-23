@@ -8,6 +8,7 @@ class FileActionType(str, Enum):
     LIST_DIRECTORY = "list_directory"
     SEARCH_FILES = "search_files"
     READ_FILE = "read_file"
+    FIND_IN_FILES = "find_in_files"
     OPEN_FILE = "open_file"
     MOVE_FILE = "move_file"
     COPY_FILE = "copy_file"

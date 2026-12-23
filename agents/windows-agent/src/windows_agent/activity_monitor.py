@@ -5,6 +5,7 @@ import platform
 import time
 from typing import Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.companion import DeviceActivitySnapshot
 from windows_agent.config import settings
@@ -126,7 +127,7 @@ class DeviceActivityMonitor:
     def tick(self) -> Optional[DeviceActivitySnapshot]:
         """Samples activity, pushes latest snapshot to Gateway, and evaluates proactive speech if thresholds cross."""
         try:
-            with httpx.Client(base_url=settings.ROUTER_SERVICE_URL, timeout=3.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=3.0) as client:
                 char_res = client.get("/api/v1/router/character")
                 char_cfg = char_res.json() if char_res.status_code == 200 else {}
         except Exception:
@@ -140,7 +141,7 @@ class DeviceActivityMonitor:
         if now_mono - self._last_snapshot_push >= 15.0:
             self._last_snapshot_push = now_mono
             try:
-                with httpx.Client(base_url=settings.GATEWAY_URL, timeout=2.5) as g_client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.GATEWAY_URL, timeout=2.5) as g_client:
                     g_client.post("/api/v1/activity/snapshot", json=snap.model_dump(mode="json"))
             except Exception:
                 pass
@@ -174,7 +175,7 @@ class DeviceActivityMonitor:
 
         mins_ago = (now_mono - self._last_checkin_at) / 60.0 if self._last_checkin_at is not None else None
         try:
-            with httpx.Client(base_url=settings.ROUTER_SERVICE_URL, timeout=8.0) as r_client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=8.0) as r_client:
                 res = r_client.post(
                     "/api/v1/router/proactive/evaluate",
                     json={

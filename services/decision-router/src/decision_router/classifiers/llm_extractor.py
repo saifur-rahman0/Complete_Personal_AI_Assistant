@@ -4,6 +4,7 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 from decision_router.config import settings
 from decision_router.engines import (
     EngineRegistry,
@@ -288,7 +289,7 @@ class LLMToolExtractor:
         self._promoted_until: float = 0.0
 
         def _client_factory(**kw: Any) -> httpx.Client:
-            return httpx.Client(**kw)
+            return httpx.Client(verify=shared_ssl_context(), **kw)
 
         local_registry = EngineRegistry(health_ttl_s=1.0)
         local_registry.register(
@@ -409,7 +410,7 @@ class LLMToolExtractor:
                 max_output_tokens=512,
             )
             try:
-                with httpx.Client(timeout=12.0, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=12.0, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (404, 500, 503, 429):
                         self._mark_model_cooldown(model_name, resp.status_code)
@@ -617,7 +618,7 @@ class LLMToolExtractor:
                 "generationConfig": gen_cfg,
             }
             try:
-                with httpx.Client(timeout=6.5, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=6.5, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (404, 500, 503, 429):
                         self._mark_model_cooldown(model_name, resp.status_code)
@@ -692,7 +693,7 @@ class LLMToolExtractor:
                 "generationConfig": gen_cfg,
             }
             try:
-                with httpx.Client(timeout=5.5, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=5.5, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     # If systemInstruction returned 400 on older endpoint, fallback without systemInstruction
                     if resp.status_code == 400 and "systemInstruction" in payload:
@@ -747,7 +748,7 @@ class LLMToolExtractor:
             "max_tokens": 400,
         }
         try:
-            with httpx.Client(base_url=base_url, timeout=6.0, headers=headers) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=base_url, timeout=6.0, headers=headers) as client:
                 resp = client.post("/chat/completions", json=payload)
                 resp.raise_for_status()
                 data = resp.json()
@@ -780,7 +781,7 @@ class LLMToolExtractor:
             "options": {"temperature": 0.7},
         }
         try:
-            with httpx.Client(base_url=self.base_url, timeout=4.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=4.0) as client:
                 resp = client.post("/api/chat", json=payload)
                 resp.raise_for_status()
                 data = resp.json()
@@ -841,7 +842,7 @@ class LLMToolExtractor:
                     response_mime_type="application/json",
                 )
                 try:
-                    with httpx.Client(timeout=6.0, headers=headers) as client:
+                    with httpx.Client(verify=shared_ssl_context(), timeout=6.0, headers=headers) as client:
                         resp = client.post(url, json=payload)
                         if resp.status_code in (404, 500, 503, 429):
                             self._mark_model_cooldown(model_name, resp.status_code)
@@ -869,7 +870,7 @@ class LLMToolExtractor:
         }
 
         try:
-            with httpx.Client(base_url=self.base_url, timeout=4.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=4.0) as client:
                 resp = client.post("/api/chat", json=payload)
                 resp.raise_for_status()
                 data = resp.json()
@@ -932,7 +933,7 @@ Instructions:
                         max_output_tokens=450,
                     )
                     try:
-                        with httpx.Client(timeout=6.0, headers=headers) as client:
+                        with httpx.Client(verify=shared_ssl_context(), timeout=6.0, headers=headers) as client:
                             resp = client.post(url, json=payload)
                             if resp.status_code in (404, 500, 503, 429):
                                 self._mark_model_cooldown(model_name, resp.status_code)
@@ -959,7 +960,7 @@ Instructions:
                 "stream": False,
                 "options": {"temperature": 0.4},
             }
-            with httpx.Client(base_url=self.base_url, timeout=4.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=4.0) as client:
                 resp = client.post("/api/chat", json=payload)
                 if resp.status_code == 200:
                     data = resp.json()
@@ -1005,7 +1006,7 @@ Instructions:
                 response_mime_type="application/json",
             )
             try:
-                with httpx.Client(timeout=5.0, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=5.0, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (404, 500, 503, 429):
                         self._mark_model_cooldown(model_name, resp.status_code)
@@ -1087,7 +1088,7 @@ Instructions:
                 response_mime_type="application/json",
             )
             try:
-                with httpx.Client(timeout=5.5, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=5.5, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (404, 500, 503, 429):
                         self._mark_model_cooldown(model_name, resp.status_code)

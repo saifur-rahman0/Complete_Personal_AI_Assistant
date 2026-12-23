@@ -1,7 +1,9 @@
 from fastapi import APIRouter, HTTPException, Request, status
 import httpx
+from core_security.http_tls import shared_ssl_context
 from gateway.audit import audit_logger
 from gateway.config import settings
+from gateway.proxy import proxy_request
 
 router = APIRouter(prefix="/api/v1/devices", tags=["devices"])
 
@@ -13,7 +15,7 @@ async def initiate_pairing(request: Request):
     except Exception:
         body = {}
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
             resp = await client.post("/api/v1/devices/pair/init", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -30,7 +32,7 @@ async def confirm_pairing(request: Request):
     except Exception:
         body = {}
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
             resp = await client.post("/api/v1/devices/pair/confirm", json=body)
             resp.raise_for_status()
             data = resp.json()
@@ -57,7 +59,7 @@ async def auto_pair(request: Request):
     except Exception:
         body = {}
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
             resp = await client.post("/api/v1/devices/pair/auto", json=body)
             resp.raise_for_status()
             data = resp.json()
@@ -80,9 +82,8 @@ async def auto_pair(request: Request):
 @router.get("/paired", summary="List paired devices")
 async def list_paired_devices():
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
-            resp = await client.get("/api/v1/devices/paired")
-            resp.raise_for_status()
-            return resp.json()
+        resp = await proxy_request(settings.TASK_SERVICE_URL, "GET", "/api/v1/devices/paired")
+        resp.raise_for_status()
+        return resp.json()
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

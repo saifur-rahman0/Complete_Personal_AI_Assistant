@@ -6,6 +6,7 @@ import logging
 from typing import Any, Dict, List, Optional, Set
 from uuid import uuid4
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from mcp_core.protocol import (
     METHOD_TOOLS_CALL,
@@ -36,7 +37,7 @@ class MCPClientHub:
         self,
         hub_base_url: str = "http://127.0.0.1:8005",
         *,
-        timeout_s: float = 12.0,
+        timeout_s: float = 45.0,
     ) -> None:
         self.hub_base_url = hub_base_url.rstrip("/")
         self.timeout_s = timeout_s
@@ -106,7 +107,7 @@ class MCPClientHub:
 
         url = f"{self.hub_base_url}/mcp/{ns}"
         headers = {"Content-Type": "application/json", "X-Correlation-ID": corr_id}
-        with httpx.Client(timeout=self.timeout_s, trust_env=False) as client:
+        with httpx.Client(verify=shared_ssl_context(), timeout=self.timeout_s, trust_env=False) as client:
             resp = client.post(url, json=req.model_dump(mode="json"), headers=headers)
             resp.raise_for_status()
             return JsonRpcResponse(**resp.json())

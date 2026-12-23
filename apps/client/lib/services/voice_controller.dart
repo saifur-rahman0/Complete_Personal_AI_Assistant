@@ -124,6 +124,11 @@ class VoiceController extends ChangeNotifier {
   String _screenMode = 'dry_run';
   void Function(Map<String, dynamic> event)? onScreenEvent;
   int _liveGeneration = 0;
+  static const int _liveConnectAttempts = 2;
+  static const Duration _liveConnectTimeout = Duration(seconds: 8);
+  static const Duration _liveReadyTimeout = Duration(seconds: 20);
+  static const int _maxLiveDropsPerMinute = 3;
+  final List<DateTime> _liveDropTimes = [];
   WebSocket? _liveWs;
   StreamSubscription<Uint8List>? _micStreamSub;
   StreamSubscription<dynamic>? _liveWsSub;
@@ -393,20 +398,7 @@ class VoiceController extends ChangeNotifier {
       _statusMessage = 'Connecting Gemini 4 Live...';
       notifyListeners();
 
-      WebSocket? connectedWs;
-      for (final uri in apiService.buildLiveVoiceUris(
-        _settings,
-        screenConsentGranted: _screenConsentGranted,
-        screenWatchEnabled: _screenWatchEnabled,
-      )) {
-        try {
-          connectedWs = await WebSocket.connect(uri.toString()).timeout(const Duration(seconds: 5));
-          break;
-        } catch (_) {
-          connectedWs = null;
-        }
-      }
-
+      final connectedWs = await _connectLiveSocket();
       if (connectedWs == null) {
         await startListening(forceStandard: true);
         return;
@@ -477,18 +469,12 @@ class VoiceController extends ChangeNotifier {
             } catch (_) {}
           }
         },
-        onError: (_) {
-          if (!readyCompleter.isCompleted) readyCompleter.complete(false);
-          unawaited(stopLiveSession());
-        },
-        onDone: () {
-          if (!readyCompleter.isCompleted) readyCompleter.complete(false);
-          unawaited(stopLiveSession());
-        },
+        onError: (_) => _onLiveSocketClosed(readyCompleter, sessionGen),
+        onDone: () => _onLiveSocketClosed(readyCompleter, sessionGen),
         cancelOnError: true,
       );
 
-      final isReady = await readyCompleter.future.timeout(const Duration(seconds: 7), onTimeout: () => false);
+      final isReady = await readyCompleter.future.timeout(_liveReadyTimeout, onTimeout: () => false);
       if (!isReady || !_isLiveSession) {
         await stopLiveSession();
         await startListening(forceStandard: true);
@@ -536,6 +522,53 @@ class VoiceController extends ChangeNotifier {
       await stopLiveSession();
       await startListening(forceStandard: true);
     }
+  }
+
+  /// Opens the voice socket through the gateway, which is also what saves the conversation.
+  Future<WebSocket?> _connectLiveSocket() async {
+    final uri = apiService.buildLiveVoiceUri(
+      _settings,
+      screenConsentGranted: _screenConsentGranted,
+      screenWatchEnabled: _screenWatchEnabled,
+    );
+    for (int attempt = 0; attempt < _liveConnectAttempts; attempt++) {
+      final pending = WebSocket.connect(uri.toString());
+      try {
+        return await pending.timeout(_liveConnectTimeout);
+      } on TimeoutException {
+        // The socket may still open later. Close it, or a second assistant would be listening.
+        unawaited(pending.then((ws) => ws.close(), onError: (_) {}));
+      } catch (_) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      }
+    }
+    return null;
+  }
+
+  /// Reconnects when the connection drops during a conversation, so the user does not have to restart it.
+  void _onLiveSocketClosed(Completer<bool> ready, int sessionGen) {
+    if (sessionGen != _liveGeneration) return;
+    if (!ready.isCompleted) {
+      ready.complete(false);
+      return;
+    }
+    if (!_isLiveSession) return;
+    unawaited(_restartDroppedLiveSession());
+  }
+
+  Future<void> _restartDroppedLiveSession() async {
+    final now = DateTime.now();
+    _liveDropTimes.removeWhere((t) => now.difference(t) > const Duration(minutes: 1));
+    _liveDropTimes.add(now);
+    await stopLiveSession();
+    if (_liveDropTimes.length > _maxLiveDropsPerMinute) {
+      _statusMessage = 'Voice disconnected. Tap the mic to start again.';
+      notifyListeners();
+      return;
+    }
+    _statusMessage = 'Voice connection lost, reconnecting...';
+    notifyListeners();
+    await startLiveSession();
   }
 
   void _processLiveMicChunk(Uint8List pcmChunk) {
@@ -836,6 +869,12 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
+  @visibleForTesting
+  int get liveGeneration => _liveGeneration;
+
+  @visibleForTesting
+  void handleLiveControlEventForTest(Map<String, dynamic> data) => _handleLiveControlEvent(data);
+
   void _handleLiveControlEvent(Map<String, dynamic> data) {
     final type = data['type'] as String? ?? '';
     if (type == 'voice_activity') {
@@ -918,7 +957,8 @@ class VoiceController extends ChangeNotifier {
         unawaited(onStreamCompleted!());
       }
     } else if (type == 'barge_in' || type == 'interrupted') {
-      _liveGeneration++;
+      // Do not change _liveGeneration here: it identifies the session, and the socket listener drops
+      // every event of an older generation, so the assistant would stay silent after one interruption.
       _liveTurnAudioStarted = false;
       _aiPlaybackEndAt = null;
       _pcmPlaybackBuf.clear();

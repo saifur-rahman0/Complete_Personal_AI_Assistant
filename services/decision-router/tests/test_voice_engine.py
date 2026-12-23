@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
+import time
 import pytest
 
 from decision_router.main import create_app
@@ -572,6 +573,7 @@ def test_live_expressive_voice_skills_tools_and_character_profile():
 
 
 def test_live_relay_bypasses_dsp_and_handles_new_tools(client):
+    import asyncio
     import base64
     import json
     import aiohttp
@@ -634,7 +636,7 @@ def test_live_relay_bypasses_dsp_and_handles_new_tools(client):
 
         async def __anext__(self):
             if not self._msgs:
-                raise StopAsyncIteration
+                await asyncio.Event().wait()  # an idle connection stays open
             return self._msgs.pop(0)
 
     fake_ws = _FakeGeminiWs()
@@ -668,12 +670,12 @@ def test_live_relay_bypasses_dsp_and_handles_new_tools(client):
             assert ready["type"] == "ready"
             audio_out = ws.receive_bytes()
             assert audio_out == pcm_sample
-            act1 = ws.receive_json()
-            assert act1["type"] == "action_result"
-            act2 = ws.receive_json()
-            assert act2["type"] == "action_result"
-            done = ws.receive_json()
-            assert done["type"] == "turn_complete"
+            # Tools run beside the conversation, so their results may arrive before or after the turn ends.
+            events = [ws.receive_json()["type"] for _ in range(3)]
+            assert sorted(events) == ["action_result", "action_result", "turn_complete"]
+            deadline = time.monotonic() + 3
+            while not any("toolResponse" in f for f in fake_ws.sent) and time.monotonic() < deadline:
+                time.sleep(0.01)
 
     assert mock_exec.call_count == 2
     tool_res_frames = [f for f in fake_ws.sent if "toolResponse" in f]

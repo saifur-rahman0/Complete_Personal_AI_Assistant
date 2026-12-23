@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 from fastapi import APIRouter
 import httpx
+from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 
 from contracts.companion import CharacterMood, CharacterProfile, DeviceActivitySnapshot, ProactiveCheckInEvent
@@ -328,7 +329,7 @@ def notify_reminder_due(req: ReminderDueRequest) -> Dict[str, Any]:
     gw = (settings.GATEWAY_URL or "").strip().rstrip("/")
     if gw:
         try:
-            with httpx.Client(base_url=gw, timeout=2.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=gw, timeout=2.0) as client:
                 r = client.get("/api/v1/chats", params={"limit": 6})
                 if r.status_code == 200:
                     data = r.json()

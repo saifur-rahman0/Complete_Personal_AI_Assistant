@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.gateway.models import (
     GatewayEventType,
     GatewaySyncEvent,
@@ -111,7 +112,7 @@ class SyncEngine:
                 approval_id = item.payload.get("approval_id")
                 approved = item.payload.get("approved", True)
                 reason = item.payload.get("reason")
-                with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
                     res = client.post(
                         f"/api/v1/approvals/{approval_id}/resolve",
                         json={"approved": approved, "reason": reason},
@@ -121,7 +122,7 @@ class SyncEngine:
             elif item.action_type == "dispatch_prompt":
                 prompt = item.payload.get("prompt")
                 device_context = item.payload.get("device_context", "android")
-                with httpx.Client(base_url=settings.ROUTER_SERVICE_URL, timeout=10.0) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=10.0) as client:
                     res = client.post(
                         "/api/v1/router/dispatch",
                         json={"prompt": prompt, "device_context": device_context},
@@ -130,7 +131,7 @@ class SyncEngine:
 
             elif item.action_type == "dismiss_reminder":
                 reminder_id = item.payload.get("reminder_id")
-                with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
                     res = client.post(f"/api/v1/reminders/{reminder_id}/dismiss", json={})
                     return res.status_code == 200
 

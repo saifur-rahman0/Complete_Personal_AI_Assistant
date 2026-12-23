@@ -1051,7 +1051,8 @@ class ApiService {
   }
 
   /// Builds primary Gateway and fallback Router WebSocket URIs for Gemini 4 Live audio.
-  List<Uri> buildLiveVoiceUris(
+  /// Voice always goes through the gateway. Connecting straight to the router would leave the conversation unsaved.
+  Uri buildLiveVoiceUri(
     VoiceSettings settings, {
     bool screenConsentGranted = false,
     bool screenWatchEnabled = false,
@@ -1072,16 +1073,9 @@ class ApiService {
       'screen_watch_enabled': screenWatchEnabled ? 'true' : 'false',
     };
 
-    Uri toWsUri(String httpBase, String path) {
-      final parsed = Uri.parse(httpBase);
-      final wsScheme = parsed.scheme == 'https' ? 'wss' : 'ws';
-      return parsed.replace(scheme: wsScheme, path: path, queryParameters: query);
-    }
-
-    return [
-      toWsUri(gatewayBaseUrl, '/api/v1/voice/ws/live'),
-      toWsUri(routerServiceBaseUrl, '/api/v1/router/voice/ws/live'),
-    ];
+    final parsed = Uri.parse(gatewayBaseUrl);
+    final wsScheme = parsed.scheme == 'https' ? 'wss' : 'ws';
+    return parsed.replace(scheme: wsScheme, path: '/api/v1/voice/ws/live', queryParameters: query);
   }
 
   /// Builds Gateway WebSocket URI for real-time agent queue & proactive companion events.

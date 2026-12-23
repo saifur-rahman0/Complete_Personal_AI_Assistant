@@ -300,11 +300,9 @@ void main() {
 
     const settings = VoiceSettings(voiceId: 'bd_mix_female', geminiLiveMode: true);
     expect(settings.geminiLiveMode, isTrue);
-    final uris = ApiService().buildLiveVoiceUris(settings);
-    expect(uris.length, 2);
-    expect(uris[0].scheme, 'ws');
-    expect(uris[0].path, '/api/v1/voice/ws/live');
-    expect(uris[1].path, '/api/v1/router/voice/ws/live');
+    final uri = ApiService().buildLiveVoiceUri(settings);
+    expect(uri.scheme, 'ws');
+    expect(uri.path, '/api/v1/voice/ws/live');
 
     final controller = VoiceController();
     addTearDown(controller.dispose);
@@ -312,6 +310,16 @@ void main() {
       home: Scaffold(body: VoiceControlsSheet(controller: controller)),
     ));
     expect(find.text('Gemini 4 Live Voice (Real-time emotional audio)'), findsOneWidget);
+  });
+
+  test('An interruption keeps the voice session listening to later events', () {
+    final controller = VoiceController();
+    addTearDown(controller.dispose);
+    final session = controller.liveGeneration;
+    for (final type in ['interrupted', 'barge_in']) {
+      controller.handleLiveControlEventForTest({'type': type});
+    }
+    expect(controller.liveGeneration, session);
   });
 
   test('WindowsPcmPlayer continuous PCM sink lifecycle', () {

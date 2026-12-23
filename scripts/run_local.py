@@ -65,7 +65,7 @@ SERVICES = [
         ],
         "cwd": ROOT_DIR / "services" / "gateway",
         "env": {
-            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'services' / 'gateway' / 'src'}",
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'services' / 'gateway' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
             "ROUTER_SERVICE_URL": "http://127.0.0.1:8002",
             "AUTOMATION_SERVICE_URL": "http://127.0.0.1:8003",
@@ -133,7 +133,7 @@ SERVICES = [
         ],
         "cwd": ROOT_DIR / "services" / "automation-service",
         "env": {
-            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'services' / 'automation-service' / 'src'}",
+            "PYTHONPATH": f"{ROOT_DIR / 'packages' / 'contracts' / 'src'};{ROOT_DIR / 'packages' / 'core-security' / 'src'};{ROOT_DIR / 'services' / 'automation-service' / 'src'}",
             "TASK_SERVICE_URL": "http://127.0.0.1:8001",
             "ROUTER_SERVICE_URL": "http://127.0.0.1:8002",
             "GATEWAY_URL": "http://127.0.0.1:8000",

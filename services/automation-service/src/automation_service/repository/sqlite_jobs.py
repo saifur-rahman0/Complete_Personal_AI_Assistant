@@ -9,6 +9,7 @@ import threading
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 import httpx
+from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 
 from contracts.db import resolve_unified_db_path
@@ -338,7 +339,7 @@ class CheckpointedJobRunner:
             return "skipped", "ROUTER_SERVICE_URL not configured"
 
         try:
-            with httpx.Client(base_url=router_url, timeout=8.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=router_url, timeout=8.0) as client:
                 if job.action_type in ("reminder_ping", "proactive_note"):
                     msg = str(job.payload.get("message") or job.name)
                     r = client.post(

@@ -1,6 +1,7 @@
 import logging
 from fastapi import APIRouter, HTTPException, Request, status
 import httpx
+from core_security.http_tls import shared_ssl_context
 from gateway.config import settings
 from gateway.proxy import proxy_request
 
@@ -29,7 +30,7 @@ async def list_reminders(request: Request):
 async def create_reminder(request: Request):
     body = await request.json()
     try:
-        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
             resp = await client.post("/api/v1/reminders", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -40,7 +41,7 @@ async def create_reminder(request: Request):
 @router.get("/due", summary="List due reminders")
 async def list_due_reminders():
     try:
-        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
             resp = await client.get("/api/v1/reminders/due")
             resp.raise_for_status()
             return resp.json()
@@ -51,7 +52,7 @@ async def list_due_reminders():
 @router.post("/{reminder_id}/dismiss", summary="Dismiss due reminder")
 async def dismiss_reminder(reminder_id: str):
     try:
-        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
             resp = await client.post(f"/api/v1/reminders/{reminder_id}/dismiss", json={})
             resp.raise_for_status()
             return resp.json()

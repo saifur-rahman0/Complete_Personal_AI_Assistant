@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import unicodedata
 from uuid import uuid4
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.files import FileHybridMatch, FileHybridSearchRequest, FileHybridSearchResponse
 from core_security.taint import detect_prompt_injection, wrap_untrusted_content
@@ -21,6 +22,7 @@ from contracts.tasks.models import (
     TaskTargetDevice,
 )
 from decision_router.agents.orchestrator import agent_orchestrator
+from decision_router.agents.search_keywords import extract_search_keywords
 from decision_router.classifiers.llm_extractor import format_local_datetime_context, llm_extractor
 from decision_router.config import settings
 
@@ -355,7 +357,7 @@ class AutonomousFileAgent:
                 "outputDimensionality": 768,
             }
             try:
-                with httpx.Client(timeout=2.5, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=2.5, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code == 404:
                         continue
@@ -372,7 +374,7 @@ class AutonomousFileAgent:
         if self._search_fn is not None:
             return self._search_fn(req)
         try:
-            with httpx.Client(base_url=self._automation_url, timeout=4.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=self._automation_url, timeout=4.0) as client:
                 resp = client.post("/api/v1/files/search", json=req.model_dump(mode="json"))
                 if resp.status_code == 200:
                     return FileHybridSearchResponse(**resp.json())
@@ -397,7 +399,7 @@ class AutonomousFileAgent:
             payload={"action": action, **payload},
         )
         try:
-            with httpx.Client(base_url=self._task_url, timeout=5.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=self._task_url, timeout=5.0) as client:
                 resp = client.post("/api/v1/tasks", json=task_create.model_dump(mode="json"))
                 resp.raise_for_status()
                 created = TaskResponse(**resp.json())
@@ -483,7 +485,7 @@ class AutonomousFileAgent:
 
     def _get_index_stats(self) -> Dict[str, Any]:
         try:
-            with httpx.Client(base_url=self._automation_url, timeout=3.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=self._automation_url, timeout=3.0) as client:
                 r = client.get("/api/v1/files/index/stats")
                 if r.status_code == 200:
                     return r.json()
@@ -1087,7 +1089,8 @@ class FileAgent(
     system_prompt = (
         "You are FileAgent. You search indexed & live files across C/D/E/F drives, list directories, "
         "read previews (marked untrusted), open files, copy/move files, create folders, organize "
-        "directories, and undo actions strictly via `/mcp/filesystem`. Never claim files are copied "
+        "directories, and undo actions strictly via `/mcp/filesystem`. Search with a few English keywords, never a whole "
+        "sentence. To check whether documents contain something, call `find_info_in_files`. Never claim files are copied "
         "or found unless the MCP tool returned ok=True."
     )
 
@@ -1107,10 +1110,17 @@ class FileAgent(
                 "tool": "undo_last",
                 "arguments": {},
             }
+        keywords = extract_search_keywords(goal)
+        if not keywords:
+            return {
+                "thought": "The request does not name anything to search for",
+                "action": "final",
+                "answer": "Which file should I look for? Please give me a name or a topic.",
+            }
         return {
-            "thought": f"Searching indexed files via MCP filesystem for '{goal[:60]}'",
+            "thought": f"Searching indexed files via MCP filesystem for '{' '.join(keywords)}'",
             "action": "call_tool",
             "namespace": "filesystem",
             "tool": "search_indexed_files",
-            "arguments": {"query": goal, "limit": 12},
+            "arguments": {"query": " ".join(keywords), "limit": 12},
         }

@@ -8,6 +8,7 @@ import time
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 import httpx
+from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 
 from contracts.desktop.models import DesktopActionType
@@ -15,7 +16,9 @@ from core_security.confirm_tokens import confirm_token_manager
 from mcp_core.protocol import MCPStreamEvent, ToolCallResult
 from mcp_core.server import MCPNamespaceServer
 from mcp_hub.config import settings
+from mcp_hub.document_lookup import find_info_in_files
 from mcp_hub.events import mcp_event_hub
+from mcp_hub.web_tools import page_result, search_result
 
 
 # ----------------------------- HTTP helpers -----------------------------
@@ -28,14 +31,14 @@ def _headers(correlation_id: Optional[str]) -> Dict[str, str]:
 
 
 def _http_post(base_url: str, path: str, body: Dict[str, Any], *, correlation_id: Optional[str] = None, timeout: float = 10.0) -> Any:
-    with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, trust_env=False) as c:
+    with httpx.Client(verify=shared_ssl_context(), base_url=base_url.rstrip("/"), timeout=timeout, trust_env=False) as c:
         r = c.post(path, json=body, headers=_headers(correlation_id))
         r.raise_for_status()
         return r.json()
 
 
 def _http_get(base_url: str, path: str, *, params: Optional[Dict[str, Any]] = None, correlation_id: Optional[str] = None, timeout: float = 6.0) -> Any:
-    with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, trust_env=False) as c:
+    with httpx.Client(verify=shared_ssl_context(), base_url=base_url.rstrip("/"), timeout=timeout, trust_env=False) as c:
         r = c.get(path, params=params, headers=_headers(correlation_id))
         r.raise_for_status()
         return r.json()
@@ -125,6 +128,11 @@ class _SearchIndexedArgs(BaseModel):
     file_type: Optional[str] = None
     media_kind: Optional[str] = None
     limit: int = Field(default=12, ge=1, le=50)
+
+
+class _FindInfoArgs(BaseModel):
+    file_query: str = Field(..., min_length=2, max_length=200, description="Keywords for which files to check")
+    looking_for: str = Field(..., min_length=2, max_length=100, description="Keywords for what to find inside them")
 
 
 class _LiveSearchArgs(BaseModel):
@@ -323,6 +331,32 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
             correlation_id=correlation_id,
         ),
         args_model=_SearchIndexedArgs,
+        read_only=True,
+    )
+    fs.register_tool(
+        "find_info_in_files",
+        "Open the documents matching file_query and report, per file, whether looking_for appears in the text or links.",
+        lambda a, correlation_id=None: find_info_in_files(
+            a.file_query,
+            a.looking_for,
+            search=lambda query: _http_post(
+                settings.AUTOMATION_SERVICE_URL,
+                "/api/v1/files/search",
+                {"query": query, "limit": 50},
+                correlation_id=correlation_id,
+            ),
+            read_documents=lambda paths, looking_for: _run_agent_task(
+                "File Action: Find In Files",
+                f"Look for '{looking_for}' in {len(paths)} documents",
+                "find_in_files",
+                {"file_paths": paths, "looking_for": looking_for},
+                agent_role="file_agent",
+                wait_seconds=30.0,
+                correlation_id=correlation_id,
+            ),
+        ),
+        args_model=_FindInfoArgs,
+        taint_output="untrusted",
         read_only=True,
     )
     fs.register_tool(
@@ -610,13 +644,13 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     web.register_tool(
         "web_search",
         "Search the web and return a clean summary + prompt_safe_summary.",
-        lambda a, correlation_id=None: _http_post(
+        lambda a, correlation_id=None: search_result(_http_post(
             settings.WEB_RESEARCH_SERVICE_URL,
             "/api/v1/research/search",
             a.model_dump(),
             correlation_id=correlation_id,
-            timeout=15.0,
-        ),
+            timeout=40.0,
+        )),
         args_model=_WebSearchArgs,
         taint_output="untrusted",
         read_only=True,
@@ -624,13 +658,13 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     web.register_tool(
         "extract_page",
         "Safely crawl and extract markdown from a single URL.",
-        lambda a, correlation_id=None: _http_post(
+        lambda a, correlation_id=None: page_result(_http_post(
             settings.WEB_RESEARCH_SERVICE_URL,
             "/api/v1/research/extract",
             a.model_dump(),
             correlation_id=correlation_id,
-            timeout=12.0,
-        ),
+            timeout=20.0,
+        )),
         args_model=_ExtractUrlArgs,
         taint_output="untrusted",
         read_only=True,

@@ -306,11 +306,16 @@ class BaseSpecialistAgent:
                 # Still queued or waiting for approval: report that instead of retrying and duplicating it.
                 final_reply = res.text
                 break
+            if res.final_answer:
+                # A complete list or lookup: rewriting it would cost an LLM call and drop items.
+                final_reply = res.text
+                turn_taint = TaintLevel.UNTRUSTED if res.taint_level == TaintLevel.UNTRUSTED.value else turn_taint
+                break
             if res.taint_level == TaintLevel.UNTRUSTED.value:
                 turn_taint = TaintLevel.UNTRUSTED
                 safe_obs = wrap_untrusted_content(res.text or json.dumps(res.data)[:600], source=f"mcp:{ns}.{t_name}")
             else:
-                safe_obs = (res.text or json.dumps(res.data, ensure_ascii=False))[:600]
+                safe_obs = (res.text or json.dumps(res.data, ensure_ascii=False))[:2000]
             scratchpad.append(f"Step {step} ({ns}.{t_name}, ok={res.ok}): {safe_obs}")
 
         if not final_reply:

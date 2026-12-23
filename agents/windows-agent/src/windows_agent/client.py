@@ -1,6 +1,7 @@
 import time
 from typing import Any, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.approvals.models import ApprovalResponse, ApprovalStatus
 from contracts.tasks.models import TaskResponse, TaskStatus, TaskUpdateRequest
 from windows_agent.config import settings
@@ -19,7 +20,7 @@ class TaskServiceClient:
         if status:
             params["status"] = status.value
 
-        with httpx.Client(base_url=self.base_url, timeout=10.0) as client:
+        with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=10.0) as client:
             resp = client.get("/api/v1/tasks", params=params)
             resp.raise_for_status()
             data = resp.json()
@@ -27,7 +28,7 @@ class TaskServiceClient:
 
     def get_task(self, task_id: str) -> Optional[TaskResponse]:
         """Gets a single task by ID."""
-        with httpx.Client(base_url=self.base_url, timeout=10.0) as client:
+        with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=10.0) as client:
             resp = client.get(f"/api/v1/tasks/{task_id}")
             if resp.status_code == 404:
                 return None
@@ -49,7 +50,7 @@ class TaskServiceClient:
             result_data=result_data,
             error_message=error_message,
         )
-        with httpx.Client(base_url=self.base_url, timeout=10.0) as client:
+        with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=10.0) as client:
             resp = client.patch(
                 f"/api/v1/tasks/{task_id}",
                 json=payload.model_dump(exclude_unset=True),
@@ -71,14 +72,14 @@ class TaskServiceClient:
             "description": description,
             "details": details or {},
         }
-        with httpx.Client(base_url=self.base_url, timeout=10.0) as client:
+        with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=10.0) as client:
             resp = client.post("/api/v1/approvals", json=body)
             resp.raise_for_status()
             return ApprovalResponse(**resp.json())
 
     def get_approval(self, approval_id: str) -> Optional[ApprovalResponse]:
         """Gets current approval status."""
-        with httpx.Client(base_url=self.base_url, timeout=10.0) as client:
+        with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=10.0) as client:
             resp = client.get(f"/api/v1/approvals/{approval_id}")
             if resp.status_code == 404:
                 return None

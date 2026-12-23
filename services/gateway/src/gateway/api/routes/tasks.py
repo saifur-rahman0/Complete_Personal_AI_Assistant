@@ -2,6 +2,7 @@ import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request, Response, status
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.gateway.models import GatewayEventType
 from gateway.audit import audit_logger
 from gateway.chat_store import chat_store
@@ -35,7 +36,7 @@ async def list_tasks(request: Request):
 @router.get("/tasks/{task_id}", summary="Get task by ID")
 async def get_task(task_id: str):
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
             resp = await client.get(f"/api/v1/tasks/{task_id}")
             resp.raise_for_status()
             data = resp.json()
@@ -51,7 +52,7 @@ async def get_task(task_id: str):
 async def update_task(task_id: str, request: Request):
     body = await request.json()
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
             resp = await client.patch(f"/api/v1/tasks/{task_id}", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -64,7 +65,7 @@ async def update_task(task_id: str, request: Request):
 @router.post("/tasks/{task_id}/cancel", summary="Cancel queued or active task")
 async def cancel_task(task_id: str):
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
             resp = await client.post(f"/api/v1/tasks/{task_id}/cancel")
             resp.raise_for_status()
             return resp.json()
@@ -77,7 +78,7 @@ async def cancel_task(task_id: str):
 @router.delete("/tasks/{task_id}", summary="Delete a task")
 async def delete_task(task_id: str):
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
             resp = await client.delete(f"/api/v1/tasks/{task_id}")
             resp.raise_for_status()
             return resp.json()
@@ -107,7 +108,7 @@ async def list_approvals(request: Request):
 async def resolve_approval(approval_id: str, request: Request):
     body = await request.json()
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=8.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=8.0) as client:
             resp = await client.post(f"/api/v1/approvals/{approval_id}/resolve", json=body)
             resp.raise_for_status()
             data = resp.json()

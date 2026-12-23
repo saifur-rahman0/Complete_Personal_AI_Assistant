@@ -10,6 +10,9 @@ class WebSourceResult(BaseModel):
     snippet: str = Field(default="", description="Brief preview snippet")
     status: str = Field(default="success", description="Status: 'success', 'blocked_ssrf', 'error'")
     error_message: Optional[str] = None
+    is_complete_answer: bool = Field(
+        default=False, description="True when the content is structured data that must be shown as is, not re-summarised"
+    )
 
 
 class ResearchRequest(BaseModel):
@@ -22,6 +25,7 @@ class ResearchRequest(BaseModel):
 class ResearchReport(BaseModel):
     id: str = Field(..., description="Unique research report ID")
     query: str = Field(..., description="Original research query")
+    status: str = Field(default="completed", description="'completed', or 'failed' when no source could be read")
     summary: str = Field(..., description="Clean synthesized summary of findings for user chat display")
     prompt_safe_summary: str = Field(
         default="",

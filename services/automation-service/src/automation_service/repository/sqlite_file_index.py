@@ -85,6 +85,28 @@ def normalize_media_query_tokens(text: str) -> Tuple[str, List[str]]:
     return raw, list(dict.fromkeys(episode_codes))
 
 
+# Windows bookkeeping files list other files' names, so they match almost every query.
+_SYSTEM_FILES = ("desktop.ini", "thumbs.db", ".ds_store")
+_SNIPPET_CHARS = 450
+
+
+def _relevance_from_bm25(rank: float, best_rank: float) -> float:
+    """Maps an FTS5 bm25 rank (more negative is better) onto 0.25..1.0 relative to the best match."""
+    if best_rank >= 0.0:
+        return 0.25
+    return max(0.25, min(1.0, rank / best_rank))
+
+
+def _snippet_around_match(text: str, tokens: List[str]) -> str:
+    """Returns the part of a chunk that contains the searched words, instead of always its first lines."""
+    low = text.lower()
+    positions = [pos for pos in (low.find(t) for t in tokens if len(t) >= 2) if pos >= 0]
+    header_end = text.find("]\n") + 2 if text.startswith("[File:") else 0
+    in_body = [pos for pos in positions if pos >= header_end]
+    start = max(0, min(in_body) - 80) if in_body else 0
+    return text[start:start + _SNIPPET_CHARS]
+
+
 def _parse_iso(val: Optional[str]) -> Optional[datetime]:
     if not val:
         return None
@@ -364,7 +386,7 @@ class SqliteFileIndexRepository:
                     FROM file_chunks fc
                     JOIN files f ON f.id = fc.file_id
                     WHERE fc.embedding_status = 'pending_cloud'
-                    ORDER BY f.mtime_utc DESC, fc.chunk_index ASC
+                    ORDER BY (f.media_kind = 'document') DESC, f.mtime_utc DESC, fc.chunk_index ASC
                     LIMIT ?
                     """,
                     (limit,),
@@ -434,8 +456,8 @@ class SqliteFileIndexRepository:
                     return FileHybridSearchResponse(query=req.query, results=[], total_indexed_files=0)
 
                 # Build optional SQL metadata filter
-                clauses: List[str] = []
-                params: List[Any] = []
+                clauses: List[str] = [f"lower(f.file_name) NOT IN ({','.join('?' for _ in _SYSTEM_FILES)})"]
+                params: List[Any] = list(_SYSTEM_FILES)
                 if req.drive_letter and req.drive_letter.strip():
                     clauses.append("f.drive_letter = ?")
                     params.append(req.drive_letter.strip().rstrip(":").upper())
@@ -472,11 +494,11 @@ class SqliteFileIndexRepository:
                             """,
                             [fts_expr, *params],
                         ).fetchall()
+                        best_rank = float(fts_rows[0]["rank_score"] or 0.0) if fts_rows else 0.0
                         for fr in fts_rows:
                             fid = fr["id"]
                             if fid not in fts_ids:
-                                # bm25 is negative when closer match in FTS5
-                                fts_ids[fid] = max(0.25, min(1.0, 1.0 / (1.0 + abs(float(fr["rank_score"] or 0.0)))))
+                                fts_ids[fid] = _relevance_from_bm25(float(fr["rank_score"] or 0.0), best_rank)
                     except Exception:
                         pass
 
@@ -589,7 +611,7 @@ class SqliteFileIndexRepository:
                 scored.append(
                     FileHybridMatch(
                         file=f_rec,
-                        matched_chunk=(best_chunk_text[:450] if best_chunk_text else None),
+                        matched_chunk=(_snippet_around_match(best_chunk_text, q_tokens) if best_chunk_text else None),
                         score=round(max(0.0, min(1.5, total_score)), 4),
                         match_reasons=reasons,
                     )

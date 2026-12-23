@@ -50,3 +50,90 @@
 [2026-12-23 00:22:57] [web-research] INFO:     Waiting for application startup.
 [2026-12-23 00:22:57] [web-research] INFO:     Application startup complete.
 [2026-12-23 00:22:57] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
+[2026-12-23 16:20:07] [web-research] INFO:     Started server process [20268]
+[2026-12-23 16:20:07] [web-research] INFO:     Waiting for application startup.
+[2026-12-23 16:20:07] [web-research] INFO:     Application startup complete.
+[2026-12-23 16:20:07] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
+[2026-12-23 16:21:22] [web-research] INFO:     127.0.0.1:2873 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:21:42] [web-research] INFO:     127.0.0.1:2919 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:05] [web-research] INFO:     127.0.0.1:2959 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:30] [web-research] INFO:     127.0.0.1:3002 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:49] [web-research] INFO:     127.0.0.1:3041 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:03] [web-research] INFO:     127.0.0.1:3070 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:22] [web-research] INFO:     127.0.0.1:3112 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:46] [web-research] INFO:     127.0.0.1:3158 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:08] [web-research] INFO:     127.0.0.1:3201 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:30] [web-research] INFO:     127.0.0.1:3239 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:50] [web-research] INFO:     127.0.0.1:2491 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:07] [web-research] INFO:     127.0.0.1:2522 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:24] [web-research] INFO:     127.0.0.1:2554 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:32] [web-research] 2026-12-23 16:25:32,129 [INFO] httpx: HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent "HTTP/1.1 429 Too Many Requests"
+[2026-12-23 16:25:32] [web-research] 2026-12-23 16:25:32,132 [WARNING] web_research.crawler: Gemini Google Search grounding HTTP 429: {
+[2026-12-23 16:25:32] [web-research]   "error": {
+[2026-12-23 16:25:32] [web-research]     "code": 429,
+[2026-12-23 16:25:32] [web-research]     "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error,
+[2026-12-23 16:25:35] [web-research] 2026-12-23 16:25:35,639 [INFO] httpx: HTTP Request: GET https://html.duckduckgo.com/html/?q=%E0%A6%93%E0%A6%95%E0%A7%87%2C+%E0%A6%AC%E0%A7%81%E0%A6%9D%E0%A6%A4%E0%A7%87+%E0%A6%AA%E0%A6%BE%E0%A6%B0%E0%A6%9B%E0%A6%BF%E0%A5%A4+%E0%A6%86%E0%A6%9A%E0%A7%8D%E0%A6%9B%E0%A6%BE%2C+%E0%A6%A4%E0%A7%81%E0%A6%AE%E0%A6%BF+%E0%A6%86%E0%A6%AE%E0%A6%BE%E0%A6%B0+%E0%A6%9C%E0%A6%A8%E0%A7%8D%E0%A6%AF+%E0%A6%93%E0%A7%9F%E0%A7%87%E0%A6%AC+%E0%A6%B0%E0%A6%BF%E0%A6%B8%E0%A6%BE%E0%A6%B0%E0%A7%8D%E0%A6%9A+%E0%A6%95%E0%A6%B0%E0%A7%8B+%E0%A6%A4%E0%A6%BE%E0%A6%B9%E0%A6%B2%E0%A7%87%E0%A5%A4 "HTTP/1.1 202 Accepted"
+[2026-12-23 16:25:37] [web-research] 2026-12-23 16:25:37,598 [INFO] httpx: HTTP Request: GET https://en.wikipedia.org/w/api.php?action=opensearch&search=%E0%A6%93%E0%A6%95%E0%A7%87%2C+%E0%A6%AC%E0%A7%81%E0%A6%9D%E0%A6%A4%E0%A7%87+%E0%A6%AA%E0%A6%BE%E0%A6%B0%E0%A6%9B%E0%A6%BF%E0%A5%A4+%E0%A6%86%E0%A6%9A%E0%A7%8D%E0%A6%9B%E0%A6%BE%2C+%E0%A6%A4%E0%A7%81%E0%A6%AE%E0%A6%BF+%E0%A6%86%E0%A6%AE%E0%A6%BE%E0%A6%B0+%E0%A6%9C%E0%A6%A8%E0%A7%8D%E0%A6%AF+%E0%A6%93%E0%A7%9F%E0%A7%87%E0%A6%AC+%E0%A6%B0%E0%A6%BF%E0%A6%B8%E0%A6%BE%E0%A6%B0%E0%A7%8D%E0%A6%9A+%E0%A6%95%E0%A6%B0%E0%A7%8B+%E0%A6%A4%E0%A6%BE%E0%A6%B9%E0%A6%B2%E0%A7%87%E0%A5%A4&limit=3&namespace=0&format=json "HTTP/1.1 403 Forbidden"
+[2026-12-23 16:25:37] [web-research] INFO:     127.0.0.1:2569 - "POST /api/v1/research/search HTTP/1.1" 200 OK
+[2026-12-23 16:26:04] [web-research] INFO:     127.0.0.1:2636 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:26:34] [web-research] INFO:     127.0.0.1:2692 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:27:25] [web-research] INFO:     127.0.0.1:2774 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:27:38] [web-research] INFO:     127.0.0.1:2795 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:04] [web-research] INFO:     127.0.0.1:2863 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:24] [web-research] INFO:     127.0.0.1:2914 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:37] [web-research] INFO:     127.0.0.1:2953 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:53] [web-research] INFO:     127.0.0.1:2980 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:04] [web-research] INFO:     127.0.0.1:3010 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:19] [web-research] INFO:     127.0.0.1:3039 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:40] [web-research] INFO:     127.0.0.1:3084 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:54] [web-research] INFO:     127.0.0.1:3114 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:30:16] [web-research] INFO:     127.0.0.1:3159 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:30:31] [web-research] INFO:     127.0.0.1:3194 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:31:02] [web-research] INFO:     127.0.0.1:6550 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:09] [web-research] INFO:     127.0.0.1:6109 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:23] [web-research] INFO:     127.0.0.1:6140 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:38] [web-research] INFO:     127.0.0.1:6175 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:53] [web-research] INFO:     127.0.0.1:6206 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:07] [web-research] INFO:     127.0.0.1:6234 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:37] [web-research] INFO:     127.0.0.1:11485 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:58] [web-research] INFO:     127.0.0.1:14468 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:24] [web-research] INFO:     127.0.0.1:14520 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:37] [web-research] INFO:     127.0.0.1:14545 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:50] [web-research] INFO:     127.0.0.1:8826 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [web-research] INFO:     127.0.0.1:8854 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:30] [web-research] INFO:     127.0.0.1:8897 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [web-research] INFO:     127.0.0.1:8937 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [web-research] INFO:     127.0.0.1:8969 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:21] [web-research] INFO:     127.0.0.1:8998 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:34] [web-research] 2026-12-23 16:36:34,158 [INFO] httpx: HTTP Request: GET https://github.com/saifur-rahman0/ "HTTP/1.1 200 OK"
+[2026-12-23 16:36:37] [web-research] 2026-12-23 16:36:37,234 [INFO] httpx: HTTP Request: GET https://html.duckduckgo.com/html/?q=Browse+the+GitHub+profile+at+https%3A%2F%2Fgithub.com%2Fsaifur-rahman0%2F+and+list+all+public+repositories+available. "HTTP/1.1 202 Accepted"
+[2026-12-23 16:36:40] [web-research] 2026-12-23 16:36:40,390 [INFO] httpx: HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent "HTTP/1.1 200 OK"
+[2026-12-23 16:36:40] [web-research] INFO:     127.0.0.1:9019 - "POST /api/v1/research/search HTTP/1.1" 200 OK
+[2026-12-23 16:36:51] [web-research] INFO:     127.0.0.1:9048 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:37:03] [web-research] INFO:     127.0.0.1:9085 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [web-research] INFO:     127.0.0.1:9106 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:01] [web-research] INFO:     127.0.0.1:9176 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:15] [web-research] INFO:     127.0.0.1:9209 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:27] [web-research] INFO:     127.0.0.1:9235 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:36] [web-research] 2026-12-23 16:38:36,557 [INFO] httpx: HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent "HTTP/1.1 429 Too Many Requests"
+[2026-12-23 16:38:36] [web-research] 2026-12-23 16:38:36,559 [WARNING] web_research.crawler: Gemini Google Search grounding HTTP 429: {
+[2026-12-23 16:38:37] [web-research]   "error": {
+[2026-12-23 16:38:37] [web-research]     "code": 429,
+[2026-12-23 16:38:37] [web-research]     "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error,
+[2026-12-23 16:38:39] [web-research] 2026-12-23 16:38:39,635 [INFO] httpx: HTTP Request: GET https://html.duckduckgo.com/html/?q=Retrieve+the+complete+list+of+GitHub+repositories+for+the+user+with+username+saifur-rahman0. "HTTP/1.1 202 Accepted"
+[2026-12-23 16:38:41] [web-research] 2026-12-23 16:38:41,235 [INFO] httpx: HTTP Request: GET https://en.wikipedia.org/w/api.php?action=opensearch&search=Retrieve+the+complete+list+of+GitHub+repositories+for+the+user+with+username+saifur-rahman0.&limit=3&namespace=0&format=json "HTTP/1.1 403 Forbidden"
+[2026-12-23 16:38:41] [web-research] INFO:     127.0.0.1:9255 - "POST /api/v1/research/search HTTP/1.1" 200 OK
+[2026-12-23 16:38:49] [web-research] INFO:     127.0.0.1:9283 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:06] [web-research] INFO:     127.0.0.1:9312 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:26] [web-research] INFO:     127.0.0.1:9350 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:44] [web-research] INFO:     127.0.0.1:9383 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:55] [web-research] INFO:     Shutting down
+[2026-12-23 16:39:55] [web-research] INFO:     Waiting for application shutdown.
+[2026-12-23 16:39:55] [web-research] INFO:     Application shutdown complete.
+[2026-12-23 16:39:55] [web-research] INFO:     Finished server process [20268]
+[2026-12-23 17:07:33] [web-research] INFO:     Started server process [10568]
+[2026-12-23 17:07:33] [web-research] INFO:     Waiting for application startup.
+[2026-12-23 17:07:33] [web-research] INFO:     Application startup complete.
+[2026-12-23 17:07:33] [web-research] INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
+[2026-12-23 17:07:37] [web-research] INFO:     127.0.0.1:10920 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [web-research] INFO:     127.0.0.1:1649 - "GET /health HTTP/1.1" 200 OK

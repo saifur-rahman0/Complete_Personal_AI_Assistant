@@ -5,6 +5,7 @@ import time
 from typing import Any, Dict, List, Optional
 import uuid
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.memory.models import (
     MemoryCategory,
     MemoryConsolidateRequest,
@@ -640,7 +641,7 @@ class ContextualMemoryStore:
         # Optional local Ollama embedding
         if settings.EMBEDDING_PROVIDER in ("auto", "ollama") and now_m >= self._ollama_down_until:
             try:
-                with httpx.Client(base_url=settings.OLLAMA_BASE_URL, timeout=1.2) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.OLLAMA_BASE_URL, timeout=1.2) as client:
                     res = client.post(
                         "/api/embeddings",
                         json={"model": settings.EMBEDDING_MODEL, "prompt": text},
@@ -666,7 +667,7 @@ class ContextualMemoryStore:
                         "content": {"parts": [{"text": text[:1000]}]},
                         "outputDimensionality": 256,
                     }
-                    with httpx.Client(timeout=2.5, headers=headers) as client:
+                    with httpx.Client(verify=shared_ssl_context(), timeout=2.5, headers=headers) as client:
                         res = client.post(url, json=payload)
                         if res.status_code == 200:
                             emb = (res.json().get("embedding") or {}).get("values")

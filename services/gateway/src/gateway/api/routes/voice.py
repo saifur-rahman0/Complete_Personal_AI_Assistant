@@ -6,6 +6,7 @@ import aiohttp
 from fastapi import APIRouter, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import StreamingResponse
 import httpx
+from core_security.http_tls import shared_ssl_context
 from gateway.chat_store import chat_store
 from gateway.config import settings
 
@@ -16,7 +17,7 @@ router = APIRouter(prefix="/api/v1/voice", tags=["voice"])
 @router.get("/voices", summary="List available AI speaking voices")
 async def list_voices():
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=10.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=10.0) as client:
             resp = await client.get("/api/v1/router/voice/voices")
             resp.raise_for_status()
             return resp.json()
@@ -28,7 +29,7 @@ async def list_voices():
 async def synthesize_voice(request: Request):
     body = await request.json()
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=30.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=30.0) as client:
             resp = await client.post("/api/v1/router/voice/synthesize", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -44,7 +45,7 @@ async def synthesize_voice_stream(request: Request):
 
     async def _proxy():
         try:
-            async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=60.0) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=60.0) as client:
                 async with client.stream("POST", "/api/v1/router/voice/synthesize/stream", json=body) as resp:
                     resp.raise_for_status()
                     async for line in resp.aiter_lines():
@@ -67,7 +68,7 @@ async def converse_voice_stream(
 
     async def _proxy():
         try:
-            async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=60.0) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=60.0) as client:
                 async with client.stream("POST", "/api/v1/router/voice/converse/stream", json=body) as resp:
                     resp.raise_for_status()
                     async for line in resp.aiter_lines():
@@ -97,7 +98,7 @@ async def converse_voice_stream(
 async def transcribe_voice(request: Request):
     body = await request.json()
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=25.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=25.0) as client:
             resp = await client.post("/api/v1/router/voice/transcribe", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -217,7 +218,7 @@ async def proxy_live_voice_ws(
                 for d in done:
                     exc = d.exception()
                     if exc and not isinstance(exc, WebSocketDisconnect):
-                        logger.debug(f"Gateway live voice proxy closed: {exc}")
+                        logger.warning("Gateway live voice proxy closed: %r", exc)
         except Exception as e:
             logger.warning(f"Failed connecting live voice proxy to decision-router: {e}")
             try:

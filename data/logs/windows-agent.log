@@ -34,3 +34,27 @@
 [2026-12-23 00:22:58] [windows-agent] 2026-12-23 00:22:58,005 [INFO] windows_agent: Allowed roots: ['C:\\Users\\Saifu\\Downloads', 'C:\\Users\\Saifu\\Documents', 'C:\\Users\\Saifu\\Desktop', 'C:\\Users\\Saifu\\Videos', 'C:\\Users\\Saifu\\Pictures', 'C:\\Users\\Saifu\\Music', 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\agents\\windows-agent', 'D:\\', 'E:\\', 'F:\\', 'H:\\', 'I:\\', 'J:\\']
 [2026-12-23 00:22:58] [windows-agent] 2026-12-23 00:22:58,034 [INFO] windows_agent.indexer: Background Cold File Indexer + independent 768d embedder started.
 [2026-12-23 00:22:58] [windows-agent] 2026-12-23 00:22:58,196 [INFO] windows_agent: Listening for tasks via WebSocket push (zero idle polling).
+[2026-12-23 16:20:05] [windows-agent] <frozen runpy>:128: RuntimeWarning: 'windows_agent.worker' found in sys.modules after import of package 'windows_agent', but prior to execution of 'windows_agent.worker'; this may result in unpredictable behaviour
+[2026-12-23 16:20:05] [windows-agent] 2026-12-23 16:20:05,166 [INFO] windows_agent: Windows Agent parallel worker pool (workers=3) started (device_id='windows-laptop-01')
+[2026-12-23 16:20:05] [windows-agent] 2026-12-23 16:20:05,167 [INFO] windows_agent: Connected to backend (event-driven): http://127.0.0.1:8001
+[2026-12-23 16:20:05] [windows-agent] 2026-12-23 16:20:05,891 [INFO] windows_agent: Allowed roots: ['C:\\Users\\Saifu\\Downloads', 'C:\\Users\\Saifu\\Documents', 'C:\\Users\\Saifu\\Desktop', 'C:\\Users\\Saifu\\Videos', 'C:\\Users\\Saifu\\Pictures', 'C:\\Users\\Saifu\\Music', 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\agents\\windows-agent', 'D:\\', 'E:\\', 'F:\\', 'H:\\', 'I:\\', 'J:\\']
+[2026-12-23 16:20:05] [windows-agent] 2026-12-23 16:20:05,957 [INFO] windows_agent.indexer: Background Cold File Indexer + independent 768d embedder started.
+[2026-12-23 16:20:06] [windows-agent] 2026-12-23 16:20:06,677 [INFO] windows_agent: Listening for tasks via WebSocket push (zero idle polling).
+[2026-12-23 16:20:24] [windows-agent] 2026-12-23 16:20:24,874 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 16:20:32] [windows-agent] 2026-12-23 16:20:32,374 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 16:20:34] [windows-agent] 2026-12-23 16:20:34,010 [WARNING] windows_agent.indexer: Gemini batchEmbedContents HTTP 429 on 'gemini-embedding-2' -> backing off 3600s ({
+[2026-12-23 16:20:34] [windows-agent]   "error": {
+[2026-12-23 16:20:34] [windows-agent]     "code": 429,
+[2026-12-23 16:20:34] [windows-agent]     "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error,)
+[2026-12-23 16:20:34] [windows-agent] 2026-12-23 16:20:34,012 [INFO] windows_agent.indexer: Independent embedding drain committed 40 vector(s).
+[2026-12-23 16:39:55] [windows-agent] 2026-12-23 16:39:55,402 [INFO] windows_agent: Stopping Windows Agent worker...
+[2026-12-23 17:07:33] [windows-agent] <frozen runpy>:128: RuntimeWarning: 'windows_agent.worker' found in sys.modules after import of package 'windows_agent', but prior to execution of 'windows_agent.worker'; this may result in unpredictable behaviour
+[2026-12-23 17:07:33] [windows-agent] 2026-12-23 17:07:33,758 [INFO] windows_agent: Windows Agent parallel worker pool (workers=3) started (device_id='windows-laptop-01')
+[2026-12-23 17:07:33] [windows-agent] 2026-12-23 17:07:33,758 [INFO] windows_agent: Connected to backend (event-driven): http://127.0.0.1:8001
+[2026-12-23 17:07:33] [windows-agent] 2026-12-23 17:07:33,780 [INFO] windows_agent: Allowed roots: ['C:\\Users\\Saifu\\Downloads', 'C:\\Users\\Saifu\\Documents', 'C:\\Users\\Saifu\\Desktop', 'C:\\Users\\Saifu\\Videos', 'C:\\Users\\Saifu\\Pictures', 'C:\\Users\\Saifu\\Music', 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\agents\\windows-agent', 'D:\\', 'E:\\', 'F:\\', 'H:\\', 'I:\\', 'J:\\']
+[2026-12-23 17:07:33] [windows-agent] 2026-12-23 17:07:33,793 [INFO] windows_agent.indexer: Background Cold File Indexer + independent 768d embedder started.
+[2026-12-23 17:07:33] [windows-agent] 2026-12-23 17:07:33,903 [INFO] windows_agent: Listening for tasks via WebSocket push (zero idle polling).
+[2026-12-23 17:07:44] [windows-agent] 2026-12-23 17:07:44,173 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 17:07:51] [windows-agent] 2026-12-23 17:07:51,425 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).
+[2026-12-23 17:07:51] [windows-agent] 2026-12-23 17:07:51,696 [INFO] windows_agent.indexer: Independent embedding drain committed 80 vector(s).
+[2026-12-23 17:08:19] [windows-agent] 2026-12-23 17:08:19,031 [INFO] windows_agent.indexer: Gemini batchEmbedContents 'gemini-embedding-2' embedded 40/40 chunk(s) (768d).

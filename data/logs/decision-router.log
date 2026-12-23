@@ -101,3 +101,190 @@
 [2026-12-23 00:22:55] [decision-router] INFO:     Application startup complete.
 [2026-12-23 00:22:55] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
 [2026-12-23 00:22:59] [decision-router] INFO:     127.0.0.1:1707 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:20:06] [decision-router] INFO:     Started server process [14584]
+[2026-12-23 16:20:06] [decision-router] INFO:     Waiting for application startup.
+[2026-12-23 16:20:07] [decision-router] INFO:     Application startup complete.
+[2026-12-23 16:20:07] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
+[2026-12-23 16:20:08] [decision-router] INFO:     127.0.0.1:2752 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:20:55] [decision-router] 2026-12-23 16:20:55,686 [INFO] decision_router: Periodic MemoryAgent organization: Organized memory: +0 promoted to LTM, 1 archived, 0 merged, 8 stale working expired.
+[2026-12-23 16:21:12] [decision-router] INFO:     127.0.0.1:2853 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:21:22] [decision-router] INFO:     127.0.0.1:2871 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:21:23] [decision-router] INFO:     127.0.0.1:2875 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:21:39] [decision-router] INFO:     127.0.0.1:2908 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.00&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&device_id=windows&screen_consent_granted=false&screen_watch_enabled=false" [accepted]
+[2026-12-23 16:21:39] [decision-router] INFO:     connection open
+[2026-12-23 16:21:42] [decision-router] 2026-12-23 16:21:42,743 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-23 16:21:42] [decision-router] INFO:     127.0.0.1:2911 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.0&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&screen_consent_granted=false&screen_watch_enabled=false" [accepted]
+[2026-12-23 16:21:42] [decision-router] INFO:     connection open
+[2026-12-23 16:21:42] [decision-router] INFO:     127.0.0.1:2917 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:21:43] [decision-router] 2026-12-23 16:21:43,861 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-23 16:21:44] [decision-router] INFO:     127.0.0.1:2921 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:22:05] [decision-router] INFO:     127.0.0.1:2957 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:06] [decision-router] INFO:     127.0.0.1:2961 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:22:19] [decision-router] INFO:     127.0.0.1:2984 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:22:30] [decision-router] INFO:     127.0.0.1:3000 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:31] [decision-router] INFO:     127.0.0.1:3008 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:22:37] [decision-router] 2026-12-23 16:22:37,865 [INFO] comtypes.client._code_cache: Imported existing <module 'comtypes.gen' from 'E:\\Programs\\Machine Learning\\personal_AI_assistant\\.venv\\Lib\\site-packages\\comtypes\\gen\\__init__.py'>
+[2026-12-23 16:22:37] [decision-router] 2026-12-23 16:22:37,866 [INFO] comtypes.client._code_cache: Using writeable comtypes cache directory: 'E:\Programs\Machine Learning\personal_AI_assistant\.venv\Lib\site-packages\comtypes\gen'
+[2026-12-23 16:22:49] [decision-router] INFO:     127.0.0.1:3039 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [decision-router] INFO:     127.0.0.1:3043 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:22:51] [decision-router] 2026-12-23 16:22:51,783 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=dry_run (812, 462) norm=False intent=Navigate to Memory and Knowledge section
+[2026-12-23 16:23:03] [decision-router] INFO:     127.0.0.1:3068 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:03] [decision-router] 2026-12-23 16:23:03,803 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Clicking to navigate to Memory and Knowledge section
+[2026-12-23 16:23:04] [decision-router] INFO:     127.0.0.1:3072 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:23:22] [decision-router] INFO:     127.0.0.1:3110 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:25] [decision-router] INFO:     127.0.0.1:3114 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:23:32] [decision-router] 2026-12-23 16:23:32,801 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section
+[2026-12-23 16:23:37] [decision-router] INFO:     127.0.0.1:3138 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:23:42] [decision-router] INFO:     127.0.0.1:3149 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:23:44] [decision-router] 2026-12-23 16:23:44,705 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section
+[2026-12-23 16:23:46] [decision-router] INFO:     127.0.0.1:3156 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:48] [decision-router] INFO:     127.0.0.1:3160 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:23:55] [decision-router] 2026-12-23 16:23:55,334 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section
+[2026-12-23 16:24:08] [decision-router] 2026-12-23 16:24:08,838 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section in drive mode
+[2026-12-23 16:24:08] [decision-router] INFO:     127.0.0.1:3199 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:09] [decision-router] 2026-12-23 16:24:09,273 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section in drive mode
+[2026-12-23 16:24:10] [decision-router] 2026-12-23 16:24:10,296 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section
+[2026-12-23 16:24:10] [decision-router] INFO:     127.0.0.1:3203 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:24:18] [decision-router] 2026-12-23 16:24:18,559 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section
+[2026-12-23 16:24:30] [decision-router] INFO:     127.0.0.1:3237 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:31] [decision-router] INFO:     127.0.0.1:3241 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:24:44] [decision-router] INFO:     127.0.0.1:2480 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:24:44] [decision-router] 2026-12-23 16:24:44,747 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=background (1559, 499) norm=True intent=Click Memory and Knowledge section in background mode
+[2026-12-23 16:24:50] [decision-router] INFO:     127.0.0.1:2489 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:51] [decision-router] INFO:     127.0.0.1:2495 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:24:52] [decision-router] INFO:     127.0.0.1:2493 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:24:53] [decision-router] 2026-12-23 16:24:53,138 [INFO] decision_router.voice.live_relay: Live computer_use_action: click mode=drive (1559, 499) norm=True intent=Click Memory and Knowledge section in drive mode again
+[2026-12-23 16:25:07] [decision-router] INFO:     127.0.0.1:2520 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:08] [decision-router] INFO:     127.0.0.1:2525 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:25:21] [decision-router] 2026-12-23 16:25:21,163 [INFO] decision_router.voice.live_relay: Missed Live tool call auto-dispatched: role=research_agent wf=wf_f81043ae goal=\u0993\u0995\u09c7, \u09ac\u09c1\u099d\u09a4\u09c7 \u09aa\u09be\u09b0\u099b\u09bf\u0964 \u0986\u099a\u09cd\u099b\u09be, \u09a4\u09c1\u09ae\u09bf \u0986\u09ae\u09be\u09b0 \u099c\u09a8\u09cd\u09af \u0993\u09df\u09c7\u09ac \u09b0\u09bf\u09b8\u09be\u09b0\u09cd\u099a \u0995\u09b0\u09cb \u09a4\u09be\u09b9\u09b2\u09c7\u0964
+[2026-12-23 16:25:24] [decision-router] INFO:     127.0.0.1:2552 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:26] [decision-router] INFO:     127.0.0.1:2557 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:25:52] [decision-router] INFO:     127.0.0.1:2606 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:25:52] [decision-router] INFO:     127.0.0.1:2616 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:26:04] [decision-router] INFO:     127.0.0.1:2634 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:26:06] [decision-router] INFO:     127.0.0.1:2638 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:26:34] [decision-router] INFO:     127.0.0.1:2690 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:26:35] [decision-router] INFO:     127.0.0.1:2688 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:26:55] [decision-router] INFO:     127.0.0.1:2713 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.0&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&screen_consent_granted=true&screen_watch_enabled=true" [accepted]
+[2026-12-23 16:26:55] [decision-router] INFO:     connection open
+[2026-12-23 16:26:56] [decision-router] 2026-12-23 16:26:56,826 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-23 16:26:58] [decision-router] INFO:     127.0.0.1:2716 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:27:25] [decision-router] INFO:     127.0.0.1:2772 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:27:26] [decision-router] INFO:     127.0.0.1:2770 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:27:38] [decision-router] INFO:     127.0.0.1:2793 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:27:39] [decision-router] INFO:     127.0.0.1:2797 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:01] [decision-router] INFO:     127.0.0.1:2853 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:28:04] [decision-router] INFO:     127.0.0.1:2861 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:05] [decision-router] INFO:     127.0.0.1:2857 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:17] [decision-router] 2026-12-23 16:28:17,394 [INFO] decision_router.voice.live_relay: Missed Live tool call auto-dispatched: role=research_agent wf=wf_e3ad14f6 goal=
+[2026-12-23 16:28:23] [decision-router] INFO:     127.0.0.1:2912 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:25] [decision-router] INFO:     127.0.0.1:2917 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:37] [decision-router] INFO:     127.0.0.1:2951 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [decision-router] INFO:     127.0.0.1:2957 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:53] [decision-router] INFO:     127.0.0.1:2976 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:55] [decision-router] INFO:     127.0.0.1:2983 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:04] [decision-router] INFO:     127.0.0.1:3008 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:06] [decision-router] INFO:     127.0.0.1:3012 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [decision-router] INFO:     127.0.0.1:3017 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:29:13] [decision-router] INFO:     127.0.0.1:3026 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:29:19] [decision-router] INFO:     127.0.0.1:3037 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:20] [decision-router] INFO:     127.0.0.1:3043 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:40] [decision-router] INFO:     127.0.0.1:3082 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:42] [decision-router] INFO:     127.0.0.1:3086 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:54] [decision-router] INFO:     127.0.0.1:3112 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:55] [decision-router] INFO:     127.0.0.1:3116 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:30:15] [decision-router] INFO:     127.0.0.1:3154 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:30:16] [decision-router] INFO:     127.0.0.1:3157 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:30:19] [decision-router] INFO:     127.0.0.1:3161 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:30:20] [decision-router] INFO:     127.0.0.1:3168 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:30:31] [decision-router] INFO:     127.0.0.1:3187 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:30:32] [decision-router] INFO:     127.0.0.1:3196 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:30:38] [decision-router] 2026-12-23 16:30:38,974 [INFO] decision_router.voice.live_relay: Missed Live tool call auto-dispatched: role=file_agent wf=wf_1f9d581d goal=\u0995\u09c0 \u099c\u09be\u09a8\u09bf \u09ac\u09b2\u09a4\u09c7 \u09aa\u09be\u09b0\u099b\u09cb, \u09a4\u09be\u09dc\u09be\u09a4\u09be\u09dc\u09bf \u09ac\u09b2\u09cb\u0964
+[2026-12-23 16:31:02] [decision-router] INFO:     127.0.0.1:6548 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:31:03] [decision-router] INFO:     127.0.0.1:6552 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:31:22] [decision-router] INFO:     127.0.0.1:6580 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:31:24] [decision-router] INFO:     127.0.0.1:6583 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:31:35] [decision-router] INFO:     127.0.0.1:6593 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.0&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&screen_consent_granted=true&screen_watch_enabled=true" [accepted]
+[2026-12-23 16:31:35] [decision-router] INFO:     connection open
+[2026-12-23 16:31:37] [decision-router] 2026-12-23 16:31:37,654 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-23 16:32:09] [decision-router] INFO:     127.0.0.1:6107 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:10] [decision-router] INFO:     127.0.0.1:6105 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:32:23] [decision-router] INFO:     127.0.0.1:6138 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:24] [decision-router] INFO:     127.0.0.1:6142 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:32:26] [decision-router] INFO:     127.0.0.1:6149 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:32:28] [decision-router] INFO:     127.0.0.1:6157 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:32:38] [decision-router] INFO:     127.0.0.1:6173 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:39] [decision-router] INFO:     127.0.0.1:6177 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:32:53] [decision-router] INFO:     127.0.0.1:6204 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:54] [decision-router] INFO:     127.0.0.1:6208 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:33:07] [decision-router] INFO:     127.0.0.1:6232 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:10] [decision-router] INFO:     127.0.0.1:6238 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:33:30] [decision-router] INFO:     127.0.0.1:11470 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:33:36] [decision-router] INFO:     127.0.0.1:11476 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:33:37] [decision-router] INFO:     127.0.0.1:11483 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:38] [decision-router] INFO:     127.0.0.1:11481 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:33:49] [decision-router] INFO:     127.0.0.1:11505 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:33:58] [decision-router] INFO:     127.0.0.1:14466 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:59] [decision-router] INFO:     127.0.0.1:14470 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:34:13] [decision-router] 2026-12-23 16:34:13,645 [INFO] decision_router.voice.live_relay: Missed Live tool call auto-dispatched: role=file_agent wf=wf_630f9d35 goal=\u09a4\u09c1\u09ae\u09bf \u0986\u09ae\u09be\u09b0 \u09af\u09a4\u0997\u09c1\u09b2\u09be \u09b8\u09bf\u09ad\u09bf \u09aa\u09be\u0987\u099b\u09cb Saifur \u09a6\u09bf\u09df\u09be\u0964 \u09b8\u09ac\u0997\u09c1\u09b2\u09be \u09b8\u09bf\u09ad\u09bf \u099a\u09c7\u0995 \u0995\u09b0\u09cb\u0964 \u09b6\u09c1\u09a7\u09c1 \u098f\u0995\u099f\u09be \u09a8\u09be, \u09b8\u09ac\u0997\u09c1
+[2026-12-23 16:34:24] [decision-router] INFO:     127.0.0.1:14518 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:25] [decision-router] INFO:     127.0.0.1:14516 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:34:37] [decision-router] INFO:     127.0.0.1:14543 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:38] [decision-router] INFO:     127.0.0.1:14550 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:34:39] [decision-router] INFO:     127.0.0.1:14547 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:34:45] [decision-router] INFO:     127.0.0.1:8815 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:34:50] [decision-router] INFO:     127.0.0.1:8824 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:52] [decision-router] INFO:     127.0.0.1:8829 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [decision-router] INFO:     127.0.0.1:8852 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:05] [decision-router] INFO:     127.0.0.1:8856 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:35:30] [decision-router] INFO:     127.0.0.1:8895 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:31] [decision-router] INFO:     127.0.0.1:8893 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:35:46] [decision-router] INFO:     127.0.0.1:8929 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:35:52] [decision-router] INFO:     127.0.0.1:8942 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [decision-router] INFO:     127.0.0.1:8935 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:55] [decision-router] INFO:     127.0.0.1:8939 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:36:08] [decision-router] INFO:     127.0.0.1:8963 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [decision-router] INFO:     127.0.0.1:8967 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:21] [decision-router] INFO:     127.0.0.1:8996 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:22] [decision-router] INFO:     127.0.0.1:8994 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:36:32] [decision-router] 2026-12-23 16:36:32,706 [INFO] decision_router.voice.live_relay: Missed Live tool call auto-dispatched: role=research_agent wf=wf_bcde652b goal=
+[2026-12-23 16:36:51] [decision-router] INFO:     127.0.0.1:9046 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:53] [decision-router] INFO:     127.0.0.1:9050 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:36:55] [decision-router] INFO:     127.0.0.1:9066 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:37:00] [decision-router] INFO:     127.0.0.1:9075 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:37:03] [decision-router] INFO:     127.0.0.1:9083 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:37:04] [decision-router] INFO:     127.0.0.1:9087 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [decision-router] INFO:     127.0.0.1:9104 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [decision-router] INFO:     127.0.0.1:9110 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:37:35] [decision-router] INFO:     127.0.0.1:9128 - "WebSocket /api/v1/router/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.0&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&screen_consent_granted=true&screen_watch_enabled=true" [accepted]
+[2026-12-23 16:37:35] [decision-router] INFO:     connection open
+[2026-12-23 16:37:36] [decision-router] 2026-12-23 16:37:36,602 [INFO] decision_router.voice.live_relay: Connected Gemini Live relay on model 'gemini-4-live' (Aoede).
+[2026-12-23 16:38:01] [decision-router] INFO:     127.0.0.1:9174 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:02] [decision-router] INFO:     127.0.0.1:9180 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:38:04] [decision-router] INFO:     127.0.0.1:9172 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:38:07] [decision-router] INFO:     127.0.0.1:9193 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:38:15] [decision-router] INFO:     127.0.0.1:9207 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [decision-router] INFO:     127.0.0.1:9212 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:38:27] [decision-router] INFO:     127.0.0.1:9233 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:28] [decision-router] INFO:     127.0.0.1:9240 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:38:49] [decision-router] INFO:     127.0.0.1:9281 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:51] [decision-router] INFO:     127.0.0.1:9285 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:39:06] [decision-router] INFO:     127.0.0.1:9310 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:07] [decision-router] INFO:     127.0.0.1:9316 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:39:09] [decision-router] INFO:     127.0.0.1:9320 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 16:39:13] [decision-router] INFO:     127.0.0.1:9331 - "POST /api/v1/router/proactive/evaluate HTTP/1.1" 200 OK
+[2026-12-23 16:39:26] [decision-router] INFO:     127.0.0.1:9348 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:28] [decision-router] INFO:     127.0.0.1:9352 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:39:44] [decision-router] INFO:     127.0.0.1:9381 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:48] [decision-router] INFO:     127.0.0.1:9385 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:39:55] [decision-router] INFO:     Shutting down
+[2026-12-23 17:07:33] [decision-router] INFO:     Started server process [20284]
+[2026-12-23 17:07:33] [decision-router] INFO:     Waiting for application startup.
+[2026-12-23 17:07:33] [decision-router] INFO:     Application startup complete.
+[2026-12-23 17:07:33] [decision-router] INFO:     Uvicorn running on http://127.0.0.1:8002 (Press CTRL+C to quit)
+[2026-12-23 17:07:34] [decision-router] INFO:     127.0.0.1:10897 - "GET /api/v1/router/character HTTP/1.1" 200 OK
+[2026-12-23 17:07:36] [decision-router] INFO:     127.0.0.1:10918 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 17:07:38] [decision-router] INFO:     127.0.0.1:10923 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [decision-router] INFO:     127.0.0.1:1647 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [decision-router] INFO:     127.0.0.1:1651 - "GET /api/v1/router/agents/status HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [decision-router] 2026-12-23 17:08:19,783 [INFO] decision_router: Periodic MemoryAgent organization: Organized memory: +2 promoted to LTM, 4 archived, 0 merged, 0 stale working expired.

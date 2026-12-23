@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.engine import ModelBudget
 from decision_router.config import settings
@@ -52,7 +53,7 @@ class OllamaEngine(InferenceEngine):
         return self._model or settings.OLLAMA_MODEL
 
     def health(self) -> bool:
-        factory = self._client_factory or (lambda **kw: httpx.Client(**kw))
+        factory = self._client_factory or (lambda **kw: httpx.Client(verify=shared_ssl_context(), **kw))
         try:
             with factory(base_url=self._base_url, timeout=1.0) as client:
                 resp = client.get("/api/tags")
@@ -88,7 +89,7 @@ class OllamaEngine(InferenceEngine):
         if oai_tools:
             payload["tools"] = oai_tools
 
-        factory = self._client_factory or (lambda **kw: httpx.Client(**kw))
+        factory = self._client_factory or (lambda **kw: httpx.Client(verify=shared_ssl_context(), **kw))
         try:
             with factory(base_url=self._base_url, timeout=timeout) as client:
                 resp = client.post("/api/chat", json=payload)

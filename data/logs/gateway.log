@@ -355,3 +355,646 @@
 [2026-12-23 00:22:50] [gateway] INFO:     Application startup complete.
 [2026-12-23 00:22:50] [gateway] INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
 [2026-12-23 00:23:00] [gateway] INFO:     127.0.0.1:1711 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 16:19:57] [gateway] INFO:     Started server process [13884]
+[2026-12-23 16:19:57] [gateway] INFO:     Waiting for application startup.
+[2026-12-23 16:19:57] [gateway] INFO:     Application startup complete.
+[2026-12-23 16:19:58] [gateway] INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+[2026-12-23 16:20:09] [gateway] INFO:     127.0.0.1:2755 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 16:20:53] [gateway] INFO:     127.0.0.1:2807 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:20:56] [gateway] INFO:     127.0.0.1:2816 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:21:06] [gateway] INFO:     127.0.0.1:2837 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:21:22] [gateway] INFO:     127.0.0.1:2845 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:21:22] [gateway] INFO:     127.0.0.1:2847 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:21:22] [gateway] INFO:     127.0.0.1:2842 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] 2026-12-23 16:21:27,166 [INFO] gateway.audit: [AUDIT] action=device_auto_paired actor=android_companion_phone status=SUCCESS target=device:android_companion_phone corr_id=None details={"device_name": "Android Phone"}
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2839 - "POST /api/v1/devices/pair/auto HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2848 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2846 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2843 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2840 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2841 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2844 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:21:27] [gateway] INFO:     127.0.0.1:2886 - "WebSocket /ws/events/windows" [accepted]
+[2026-12-23 16:21:27] [gateway] INFO:     connection open
+[2026-12-23 16:21:27] [gateway] 2026-12-23 16:21:27,674 [INFO] gateway.stream: Device 'windows' connected via WebSocket. (Total active: 1)
+[2026-12-23 16:21:30] [gateway] INFO:     127.0.0.1:2846 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:21:30] [gateway] INFO:     127.0.0.1:2840 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:21:41] [gateway] INFO:     127.0.0.1:2900 - "WebSocket /api/v1/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.00&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&device_id=windows&screen_consent_granted=false&screen_watch_enabled=false" [accepted]
+[2026-12-23 16:21:41] [gateway] INFO:     connection open
+[2026-12-23 16:21:42] [gateway] 2026-12-23 16:21:42,914 [INFO] gateway.audit: [AUDIT] action=device_auto_paired actor=android_companion_phone status=SUCCESS target=device:android_companion_phone corr_id=None details={"device_name": "Android Phone"}
+[2026-12-23 16:21:42] [gateway] INFO:     127.0.0.1:2848 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:21:42] [gateway] INFO:     127.0.0.1:2890 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:21:43] [gateway] INFO:     127.0.0.1:2841 - "POST /api/v1/devices/pair/auto HTTP/1.1" 200 OK
+[2026-12-23 16:21:46] [gateway] INFO:     127.0.0.1:2892 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:21:46] [gateway] INFO:     127.0.0.1:2844 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:21:46] [gateway] INFO:     127.0.0.1:2839 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:21:48] [gateway] INFO:     127.0.0.1:2893 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:21:48] [gateway] INFO:     127.0.0.1:2891 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:21:48] [gateway] INFO:     127.0.0.1:2890 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:21:48] [gateway] INFO:     127.0.0.1:2843 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:21:49] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:21:49] [gateway] INFO:     127.0.0.1:2891 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:04] [gateway] INFO:     127.0.0.1:2839 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:22:05] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:22:05] [gateway] INFO:     127.0.0.1:2892 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2843 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2934 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2890 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2844 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2893 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2841 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/memory/tier-documents HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2839 - "GET /api/v1/memory/events?limit=30 HTTP/1.1" 200 OK
+[2026-12-23 16:22:14] [gateway] INFO:     127.0.0.1:2844 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:30] [gateway] INFO:     127.0.0.1:2934 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:22:30] [gateway] INFO:     127.0.0.1:2890 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2977 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2843 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2978 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2839 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2841 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2893 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:22:36] [gateway] INFO:     127.0.0.1:2977 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:22:49] [gateway] INFO:     127.0.0.1:2843 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:22:49] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:2841 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:3021 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:2978 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:2839 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:3022 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:3020 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:2893 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:22:50] [gateway] INFO:     127.0.0.1:2841 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:03] [gateway] INFO:     127.0.0.1:2843 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:23:03] [gateway] INFO:     127.0.0.1:2893 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:23:03] [gateway] INFO:     127.0.0.1:3021 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:23:09] [gateway] INFO:     127.0.0.1:3020 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:23:09] [gateway] INFO:     127.0.0.1:3048 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:23:09] [gateway] INFO:     127.0.0.1:2978 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:23:09] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:23:09] [gateway] INFO:     127.0.0.1:2839 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:23:09] [gateway] INFO:     127.0.0.1:3022 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:23:09] [gateway] INFO:     127.0.0.1:3048 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:21] [gateway] INFO:     127.0.0.1:2839 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:23:22] [gateway] INFO:     127.0.0.1:3021 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:23:27] [gateway] INFO:     127.0.0.1:3087 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:23:27] [gateway] INFO:     127.0.0.1:2978 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:23:29] [gateway] INFO:     127.0.0.1:3086 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:23:29] [gateway] INFO:     127.0.0.1:3088 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:23:29] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:23:29] [gateway] INFO:     127.0.0.1:3022 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:23:29] [gateway] INFO:     127.0.0.1:3020 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:23:29] [gateway] INFO:     127.0.0.1:3088 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:23:46] [gateway] INFO:     127.0.0.1:3020 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:23:46] [gateway] INFO:     127.0.0.1:2889 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:23:46] [gateway] INFO:     127.0.0.1:3128 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:23:52] [gateway] INFO:     127.0.0.1:3127 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:23:52] [gateway] INFO:     127.0.0.1:3129 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:23:53] [gateway] INFO:     127.0.0.1:2978 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:23:53] [gateway] INFO:     127.0.0.1:3086 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:23:53] [gateway] INFO:     127.0.0.1:3022 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:23:53] [gateway] INFO:     127.0.0.1:3087 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:23:53] [gateway] INFO:     127.0.0.1:2978 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:08] [gateway] INFO:     127.0.0.1:3022 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:24:08] [gateway] INFO:     127.0.0.1:3129 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:24:14] [gateway] INFO:     127.0.0.1:3174 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:24:14] [gateway] INFO:     127.0.0.1:3173 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:24:14] [gateway] INFO:     127.0.0.1:3175 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:24:15] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:24:15] [gateway] INFO:     127.0.0.1:3086 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:24:15] [gateway] INFO:     127.0.0.1:3087 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:24:15] [gateway] INFO:     127.0.0.1:3128 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:24:15] [gateway] INFO:     127.0.0.1:3173 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:30] [gateway] INFO:     127.0.0.1:3087 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:24:30] [gateway] INFO:     127.0.0.1:3129 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:24:30] [gateway] INFO:     127.0.0.1:3216 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:24:36] [gateway] INFO:     127.0.0.1:3175 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:24:36] [gateway] INFO:     127.0.0.1:3217 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:24:36] [gateway] INFO:     127.0.0.1:3174 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:24:36] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:24:36] [gateway] INFO:     127.0.0.1:3086 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:24:36] [gateway] INFO:     127.0.0.1:3128 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:24:37] [gateway] INFO:     127.0.0.1:3216 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:24:50] [gateway] INFO:     127.0.0.1:3086 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:24:50] [gateway] INFO:     127.0.0.1:3175 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:24:52] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:24:55] [gateway] INFO:     127.0.0.1:3255 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:24:55] [gateway] INFO:     127.0.0.1:3256 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:24:55] [gateway] INFO:     127.0.0.1:3254 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:24:56] [gateway] INFO:     127.0.0.1:3174 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:24:56] [gateway] INFO:     127.0.0.1:3217 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:24:56] [gateway] INFO:     127.0.0.1:3128 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:24:56] [gateway] INFO:     127.0.0.1:3254 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:07] [gateway] INFO:     127.0.0.1:3256 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:25:07] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:25:07] [gateway] INFO:     127.0.0.1:3175 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:25:11] [gateway] INFO:     127.0.0.1:3174 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:25:11] [gateway] INFO:     127.0.0.1:3128 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:25:11] [gateway] INFO:     127.0.0.1:2504 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:25:11] [gateway] INFO:     127.0.0.1:3086 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:25:11] [gateway] INFO:     127.0.0.1:3217 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:25:11] [gateway] INFO:     127.0.0.1:3255 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:25:11] [gateway] INFO:     127.0.0.1:3217 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:24] [gateway] INFO:     127.0.0.1:3128 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:25:24] [gateway] INFO:     127.0.0.1:3086 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:25:24] [gateway] INFO:     127.0.0.1:2504 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:25:33] [gateway] INFO:     127.0.0.1:3175 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:25:33] [gateway] INFO:     127.0.0.1:2534 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:25:33] [gateway] INFO:     127.0.0.1:3255 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:25:33] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:25:33] [gateway] INFO:     127.0.0.1:3174 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:25:33] [gateway] INFO:     127.0.0.1:3256 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:25:33] [gateway] INFO:     127.0.0.1:2534 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:3256 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:2504 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:2579 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:2578 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:3255 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:3174 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:25:51] [gateway] INFO:     127.0.0.1:3175 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:25:52] [gateway] INFO:     127.0.0.1:2580 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:25:52] [gateway] INFO:     127.0.0.1:3255 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:26:04] [gateway] INFO:     127.0.0.1:3175 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:26:04] [gateway] INFO:     127.0.0.1:3174 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:26:04] [gateway] INFO:     127.0.0.1:2504 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:26:09] [gateway] INFO:     127.0.0.1:2615 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:26:09] [gateway] INFO:     127.0.0.1:2579 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:26:09] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:26:09] [gateway] INFO:     127.0.0.1:2580 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:26:09] [gateway] INFO:     127.0.0.1:3256 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:26:10] [gateway] INFO:     127.0.0.1:2578 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:26:24] [gateway] INFO:     127.0.0.1:2665 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:26:34] [gateway] INFO:     127.0.0.1:2668 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:26:34] [gateway] INFO:     127.0.0.1:2673 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:26:36] [gateway] INFO:     127.0.0.1:2669 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:26:36] [gateway] INFO:     127.0.0.1:2670 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:26:36] [gateway] INFO:     127.0.0.1:2671 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:26:36] [gateway] INFO:     127.0.0.1:2672 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:26:36] [gateway] INFO:     127.0.0.1:2674 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:26:36] [gateway] INFO:     127.0.0.1:2666 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:26:36] [gateway] INFO:     127.0.0.1:2667 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:26:55] [gateway] INFO:     127.0.0.1:2712 - "WebSocket /api/v1/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.00&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&device_id=windows&screen_consent_granted=true&screen_watch_enabled=true" [accepted]
+[2026-12-23 16:26:55] [gateway] INFO:     connection open
+[2026-12-23 16:26:59] [gateway] INFO:     127.0.0.1:2720 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 16:27:15] [gateway] INFO:     127.0.0.1:2736 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:27:25] [gateway] INFO:     127.0.0.1:2739 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:27:25] [gateway] INFO:     127.0.0.1:2755 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:27:26] [gateway] INFO:     127.0.0.1:2738 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:27:26] [gateway] INFO:     127.0.0.1:2753 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:27:26] [gateway] INFO:     127.0.0.1:2740 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:27:26] [gateway] INFO:     127.0.0.1:2752 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:27:27] [gateway] INFO:     127.0.0.1:2756 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:27:27] [gateway] INFO:     127.0.0.1:2754 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:27:27] [gateway] INFO:     127.0.0.1:2737 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:27:29] [gateway] INFO:     127.0.0.1:2740 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:27:38] [gateway] INFO:     127.0.0.1:2753 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:27:38] [gateway] INFO:     127.0.0.1:2737 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:27:39] [gateway] INFO:     127.0.0.1:2739 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:27:40] [gateway] INFO:     127.0.0.1:2756 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:27:40] [gateway] INFO:     127.0.0.1:2755 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:27:40] [gateway] INFO:     127.0.0.1:2754 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:27:40] [gateway] INFO:     127.0.0.1:2752 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:27:40] [gateway] INFO:     127.0.0.1:2781 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:27:40] [gateway] INFO:     127.0.0.1:2738 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:27:51] [gateway] INFO:     127.0.0.1:2810 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:04] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:28:04] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:28:04] [gateway] INFO:     127.0.0.1:2818 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:28:08] [gateway] INFO:     127.0.0.1:2819 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:08] [gateway] INFO:     127.0.0.1:2817 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:28:08] [gateway] INFO:     127.0.0.1:2814 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:28:09] [gateway] INFO:     127.0.0.1:2811 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:28:09] [gateway] INFO:     127.0.0.1:2815 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:28:09] [gateway] INFO:     127.0.0.1:2812 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:28:09] [gateway] INFO:     127.0.0.1:2815 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:23] [gateway] INFO:     127.0.0.1:2814 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:28:24] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:28:24] [gateway] INFO:     127.0.0.1:2812 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:28:28] [gateway] INFO:     127.0.0.1:2880 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:28] [gateway] INFO:     127.0.0.1:2818 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:28:28] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:28:28] [gateway] INFO:     127.0.0.1:2819 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:28:28] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:28:28] [gateway] INFO:     127.0.0.1:2811 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:28:28] [gateway] INFO:     127.0.0.1:2819 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:37] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:28:37] [gateway] INFO:     127.0.0.1:2812 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2880 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2811 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2814 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2818 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2934 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:28:38] [gateway] INFO:     127.0.0.1:2880 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:28:53] [gateway] INFO:     127.0.0.1:2814 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:28:53] [gateway] INFO:     127.0.0.1:2934 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:28:53] [gateway] INFO:     127.0.0.1:2812 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:28:53] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:28:54] [gateway] INFO:     127.0.0.1:2818 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:28:54] [gateway] INFO:     127.0.0.1:2970 - "GET /api/v1/memory/tier-documents HTTP/1.1" 200 OK
+[2026-12-23 16:28:54] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:28:54] [gateway] INFO:     127.0.0.1:2971 - "GET /api/v1/memory/events?limit=30 HTTP/1.1" 200 OK
+[2026-12-23 16:28:54] [gateway] INFO:     127.0.0.1:2811 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:28:54] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:28:55] [gateway] INFO:     127.0.0.1:2960 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:28:55] [gateway] INFO:     127.0.0.1:2970 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:04] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:29:04] [gateway] INFO:     127.0.0.1:2971 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:29:04] [gateway] INFO:     127.0.0.1:2960 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [gateway] INFO:     127.0.0.1:2814 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [gateway] INFO:     127.0.0.1:2818 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [gateway] INFO:     127.0.0.1:2811 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [gateway] INFO:     127.0.0.1:2934 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:29:08] [gateway] INFO:     127.0.0.1:2811 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:19] [gateway] INFO:     127.0.0.1:2934 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:29:19] [gateway] INFO:     127.0.0.1:2814 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:29:19] [gateway] INFO:     127.0.0.1:2960 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:29:21] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:29:21] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:29:21] [gateway] INFO:     127.0.0.1:2818 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:29:21] [gateway] INFO:     127.0.0.1:3021 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:21] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:29:21] [gateway] INFO:     127.0.0.1:2971 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:29:26] [gateway] INFO:     127.0.0.1:3021 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:40] [gateway] INFO:     127.0.0.1:2960 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:29:40] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:29:40] [gateway] INFO:     127.0.0.1:3054 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:29:40] [gateway] INFO:     127.0.0.1:2971 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:29:43] [gateway] INFO:     127.0.0.1:3053 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:29:43] [gateway] INFO:     127.0.0.1:3055 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:43] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:29:43] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:29:43] [gateway] INFO:     127.0.0.1:2818 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:29:43] [gateway] INFO:     127.0.0.1:3053 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:29:54] [gateway] INFO:     127.0.0.1:2818 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:29:54] [gateway] INFO:     127.0.0.1:2971 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:29:54] [gateway] INFO:     127.0.0.1:3054 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:29:59] [gateway] INFO:     127.0.0.1:2960 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:29:59] [gateway] INFO:     127.0.0.1:3094 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:29:59] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:29:59] [gateway] INFO:     127.0.0.1:3055 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:29:59] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:29:59] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:29:59] [gateway] INFO:     127.0.0.1:3055 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:30:16] [gateway] INFO:     127.0.0.1:3054 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:30:18] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:30:20] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:30:20] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:30:21] [gateway] INFO:     127.0.0.1:3126 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:30:21] [gateway] INFO:     127.0.0.1:3128 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:30:21] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:30:21] [gateway] INFO:     127.0.0.1:3094 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:30:21] [gateway] INFO:     127.0.0.1:2960 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:30:21] [gateway] INFO:     127.0.0.1:3126 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:30:31] [gateway] INFO:     127.0.0.1:2817 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:30:31] [gateway] INFO:     127.0.0.1:2960 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:30:31] [gateway] INFO:     127.0.0.1:3127 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:30:34] [gateway] INFO:     127.0.0.1:3094 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:30:34] [gateway] INFO:     127.0.0.1:3054 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:30:34] [gateway] INFO:     127.0.0.1:3172 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:30:34] [gateway] INFO:     127.0.0.1:2813 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:30:34] [gateway] INFO:     127.0.0.1:3128 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:30:34] [gateway] INFO:     127.0.0.1:2816 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:30:40] [gateway] INFO:     127.0.0.1:2134 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:30:41] [gateway] INFO:     127.0.0.1:2135 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:30:44] [gateway] INFO:     127.0.0.1:2136 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:30:44] [gateway] INFO:     127.0.0.1:2138 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:30:44] [gateway] INFO:     127.0.0.1:2137 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:30:47] [gateway] INFO:     127.0.0.1:4266 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:30:47] [gateway] INFO:     127.0.0.1:2138 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:31:02] [gateway] INFO:     127.0.0.1:4267 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:31:02] [gateway] INFO:     127.0.0.1:4270 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:31:02] [gateway] INFO:     127.0.0.1:2136 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:31:02] [gateway] INFO:     127.0.0.1:2137 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:31:02] [gateway] INFO:     127.0.0.1:4273 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:31:04] [gateway] INFO:     127.0.0.1:4271 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:31:04] [gateway] INFO:     127.0.0.1:4274 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:31:04] [gateway] INFO:     127.0.0.1:4268 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:31:04] [gateway] INFO:     127.0.0.1:4269 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:31:23] [gateway] INFO:     127.0.0.1:6582 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 16:31:35] [gateway] INFO:     127.0.0.1:6592 - "WebSocket /api/v1/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.00&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&device_id=windows&screen_consent_granted=true&screen_watch_enabled=true" [accepted]
+[2026-12-23 16:31:35] [gateway] INFO:     connection open
+[2026-12-23 16:31:57] [gateway] INFO:     127.0.0.1:6610 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:09] [gateway] INFO:     127.0.0.1:6616 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:32:09] [gateway] INFO:     127.0.0.1:6613 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:32:09] [gateway] INFO:     127.0.0.1:6618 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:32:11] [gateway] INFO:     127.0.0.1:6614 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:32:11] [gateway] INFO:     127.0.0.1:6615 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:32:11] [gateway] INFO:     127.0.0.1:6619 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:32:11] [gateway] INFO:     127.0.0.1:6617 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:32:11] [gateway] INFO:     127.0.0.1:6611 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:32:11] [gateway] INFO:     127.0.0.1:6612 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:32:12] [gateway] INFO:     127.0.0.1:6614 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:23] [gateway] INFO:     127.0.0.1:6612 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:32:23] [gateway] INFO:     127.0.0.1:6613 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:32:23] [gateway] INFO:     127.0.0.1:6615 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6619 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6616 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6118 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6155 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6618 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6611 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6617 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:32:27] [gateway] INFO:     127.0.0.1:6611 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:38] [gateway] INFO:     127.0.0.1:6613 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:32:38] [gateway] INFO:     127.0.0.1:6612 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:32:38] [gateway] INFO:     127.0.0.1:6615 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:32:40] [gateway] INFO:     127.0.0.1:6618 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:32:40] [gateway] INFO:     127.0.0.1:6616 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:32:40] [gateway] INFO:     127.0.0.1:6619 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:32:40] [gateway] INFO:     127.0.0.1:6156 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:32:40] [gateway] INFO:     127.0.0.1:6617 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:32:40] [gateway] INFO:     127.0.0.1:6118 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:32:40] [gateway] INFO:     127.0.0.1:6617 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:32:53] [gateway] INFO:     127.0.0.1:6613 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:32:53] [gateway] INFO:     127.0.0.1:6612 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:32:53] [gateway] INFO:     127.0.0.1:6615 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:32:58] [gateway] INFO:     127.0.0.1:6616 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:32:58] [gateway] INFO:     127.0.0.1:6182 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:32:58] [gateway] INFO:     127.0.0.1:6619 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:32:58] [gateway] INFO:     127.0.0.1:6156 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:32:58] [gateway] INFO:     127.0.0.1:6618 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:32:58] [gateway] INFO:     127.0.0.1:6118 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:32:58] [gateway] INFO:     127.0.0.1:6156 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:07] [gateway] INFO:     127.0.0.1:6612 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:33:07] [gateway] INFO:     127.0.0.1:6218 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:33:07] [gateway] INFO:     127.0.0.1:6118 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:33:07] [gateway] INFO:     127.0.0.1:6616 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:33:08] [gateway] INFO:     127.0.0.1:6182 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:33:08] [gateway] INFO:     127.0.0.1:6618 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:33:08] [gateway] INFO:     127.0.0.1:6615 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:33:08] [gateway] INFO:     127.0.0.1:6619 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:33:10] [gateway] INFO:     127.0.0.1:6219 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:33:10] [gateway] INFO:     127.0.0.1:11426 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:33:10] [gateway] INFO:     127.0.0.1:6118 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:12] [gateway] INFO:     127.0.0.1:6618 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:33:12] [gateway] INFO:     127.0.0.1:6182 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:33:12] [gateway] INFO:     127.0.0.1:6612 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:33:15] [gateway] INFO:     127.0.0.1:11434 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:33:15] [gateway] INFO:     127.0.0.1:6612 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:17] [gateway] INFO:     127.0.0.1:6182 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:33:17] [gateway] INFO:     127.0.0.1:6618 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:33:17] [gateway] INFO:     127.0.0.1:11435 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:33:23] [gateway] INFO:     127.0.0.1:11449 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:37] [gateway] INFO:     127.0.0.1:11455 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:33:37] [gateway] INFO:     127.0.0.1:11452 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:33:37] [gateway] INFO:     127.0.0.1:11457 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:33:42] [gateway] INFO:     127.0.0.1:11456 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:33:42] [gateway] INFO:     127.0.0.1:11458 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:33:42] [gateway] INFO:     127.0.0.1:11450 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:33:42] [gateway] INFO:     127.0.0.1:11454 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:33:42] [gateway] INFO:     127.0.0.1:11451 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:33:42] [gateway] INFO:     127.0.0.1:11453 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:33:43] [gateway] INFO:     127.0.0.1:11454 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:48] [gateway] INFO:     127.0.0.1:11456 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:33:48] [gateway] INFO:     127.0.0.1:11457 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:33:48] [gateway] INFO:     127.0.0.1:11496 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:33:48] [gateway] INFO:     127.0.0.1:11458 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:33:48] [gateway] INFO:     127.0.0.1:11450 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:33:48] [gateway] INFO:     127.0.0.1:11453 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:33:48] [gateway] INFO:     127.0.0.1:11451 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:33:49] [gateway] INFO:     127.0.0.1:11497 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:33:49] [gateway] INFO:     127.0.0.1:11457 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:33:58] [gateway] INFO:     127.0.0.1:11456 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:33:58] [gateway] INFO:     127.0.0.1:11507 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:33:58] [gateway] INFO:     127.0.0.1:11451 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:33:58] [gateway] INFO:     127.0.0.1:11496 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:33:58] [gateway] INFO:     127.0.0.1:11450 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:33:59] [gateway] INFO:     127.0.0.1:11453 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:33:59] [gateway] INFO:     127.0.0.1:11497 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:33:59] [gateway] INFO:     127.0.0.1:11458 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:33:59] [gateway] INFO:     127.0.0.1:11508 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:34:11] [gateway] INFO:     127.0.0.1:14480 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:24] [gateway] INFO:     127.0.0.1:14488 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:34:24] [gateway] INFO:     127.0.0.1:14485 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:34:24] [gateway] INFO:     127.0.0.1:14490 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:34:27] [gateway] INFO:     127.0.0.1:14489 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:34:27] [gateway] INFO:     127.0.0.1:14491 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:34:27] [gateway] INFO:     127.0.0.1:14483 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:34:28] [gateway] INFO:     127.0.0.1:14487 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:34:28] [gateway] INFO:     127.0.0.1:14486 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:34:28] [gateway] INFO:     127.0.0.1:14484 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:34:28] [gateway] INFO:     127.0.0.1:14491 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:37] [gateway] INFO:     127.0.0.1:14485 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:34:37] [gateway] INFO:     127.0.0.1:14490 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:34:39] [gateway] INFO:     127.0.0.1:14483 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:34:39] [gateway] INFO:     127.0.0.1:14484 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:34:39] [gateway] INFO:     127.0.0.1:14487 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:34:40] [gateway] INFO:     127.0.0.1:14486 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:34:40] [gateway] INFO:     127.0.0.1:14489 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:34:40] [gateway] INFO:     127.0.0.1:14531 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:34:40] [gateway] INFO:     127.0.0.1:14488 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:34:40] [gateway] INFO:     127.0.0.1:14531 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:34:50] [gateway] INFO:     127.0.0.1:14485 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:34:50] [gateway] INFO:     127.0.0.1:14490 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:34:53] [gateway] INFO:     127.0.0.1:14484 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:34:53] [gateway] INFO:     127.0.0.1:14488 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:34:53] [gateway] INFO:     127.0.0.1:14486 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:34:53] [gateway] INFO:     127.0.0.1:14489 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:34:53] [gateway] INFO:     127.0.0.1:14553 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:34:53] [gateway] INFO:     127.0.0.1:14483 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:34:53] [gateway] INFO:     127.0.0.1:14487 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:34:56] [gateway] INFO:     127.0.0.1:14483 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:14488 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:8839 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:14487 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:14486 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:14553 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:14489 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:14484 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:35:04] [gateway] INFO:     127.0.0.1:8838 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:35:05] [gateway] INFO:     127.0.0.1:8840 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:35:15] [gateway] INFO:     127.0.0.1:8866 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:30] [gateway] INFO:     127.0.0.1:8869 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:35:30] [gateway] INFO:     127.0.0.1:8874 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:35:33] [gateway] INFO:     127.0.0.1:8872 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:35:33] [gateway] INFO:     127.0.0.1:8870 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:35:33] [gateway] INFO:     127.0.0.1:8873 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:35:33] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:35:33] [gateway] INFO:     127.0.0.1:8875 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:35:33] [gateway] INFO:     127.0.0.1:8867 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:35:33] [gateway] INFO:     127.0.0.1:8868 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:35:35] [gateway] INFO:     127.0.0.1:8907 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:35:35] [gateway] INFO:     127.0.0.1:8870 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:37] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:35:37] [gateway] INFO:     127.0.0.1:8872 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:35:37] [gateway] INFO:     127.0.0.1:8867 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:35:37] [gateway] INFO:     127.0.0.1:8872 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:35:53] [gateway] INFO:     127.0.0.1:8875 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8912 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8867 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8914 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8913 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8873 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8927 - "GET /api/v1/memory/tier-documents HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8868 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:35:54] [gateway] INFO:     127.0.0.1:8928 - "GET /api/v1/memory/events?limit=30 HTTP/1.1" 200 OK
+[2026-12-23 16:35:55] [gateway] INFO:     127.0.0.1:8915 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:35:55] [gateway] INFO:     127.0.0.1:8914 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:06] [gateway] INFO:     127.0.0.1:8927 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8912 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8873 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8913 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8875 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8959 - "GET /api/v1/memory/events?limit=30 HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8915 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8928 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8867 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:36:10] [gateway] INFO:     127.0.0.1:8915 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:21] [gateway] INFO:     127.0.0.1:8959 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:36:21] [gateway] INFO:     127.0.0.1:8913 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:36:26] [gateway] INFO:     127.0.0.1:8912 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:36:26] [gateway] INFO:     127.0.0.1:8875 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:36:26] [gateway] INFO:     127.0.0.1:8873 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:36:27] [gateway] INFO:     127.0.0.1:8927 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:36:27] [gateway] INFO:     127.0.0.1:8867 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:36:27] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:36:27] [gateway] INFO:     127.0.0.1:8928 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:36:28] [gateway] INFO:     127.0.0.1:8867 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:36:47] [gateway] INFO:     127.0.0.1:8875 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:36:52] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:36:52] [gateway] INFO:     127.0.0.1:8913 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:36:52] [gateway] INFO:     127.0.0.1:8873 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:36:53] [gateway] INFO:     127.0.0.1:8928 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:36:53] [gateway] INFO:     127.0.0.1:8912 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:36:53] [gateway] INFO:     127.0.0.1:8927 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:36:53] [gateway] INFO:     127.0.0.1:8959 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:36:53] [gateway] INFO:     127.0.0.1:9010 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:36:53] [gateway] INFO:     127.0.0.1:8912 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:37:03] [gateway] INFO:     127.0.0.1:8928 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:37:03] [gateway] INFO:     127.0.0.1:8913 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:37:04] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:37:05] [gateway] INFO:     127.0.0.1:9010 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:37:05] [gateway] INFO:     127.0.0.1:8927 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:37:05] [gateway] INFO:     127.0.0.1:8873 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:37:05] [gateway] INFO:     127.0.0.1:8875 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:37:05] [gateway] INFO:     127.0.0.1:9065 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:37:05] [gateway] INFO:     127.0.0.1:8959 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:37:05] [gateway] INFO:     127.0.0.1:9065 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:8928 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:8913 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:8959 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:8871 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:8873 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:8875 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:8927 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:9010 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:37:13] [gateway] INFO:     127.0.0.1:9092 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:37:35] [gateway] INFO:     127.0.0.1:9127 - "WebSocket /api/v1/voice/ws/live?voice_id=bd_mix_female&language_mode=bangla_mixed&emotional_intensity=0.65&speed=1.00&pitch=0&pause_ms=320&expressiveness=0.75&live_model=auto&device_context=windows&device_id=windows&screen_consent_granted=true&screen_watch_enabled=true" [accepted]
+[2026-12-23 16:37:35] [gateway] INFO:     connection open
+[2026-12-23 16:37:48] [gateway] INFO:     127.0.0.1:9144 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:01] [gateway] INFO:     127.0.0.1:9150 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:38:01] [gateway] INFO:     127.0.0.1:9147 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:38:01] [gateway] INFO:     127.0.0.1:9152 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9153 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9151 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9186 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9148 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9145 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9146 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9149 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:38:06] [gateway] INFO:     127.0.0.1:9148 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:15] [gateway] INFO:     127.0.0.1:9147 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:38:16] [gateway] INFO:     127.0.0.1:9150 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9153 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9145 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9146 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9152 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9151 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9192 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9149 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:38:17] [gateway] INFO:     127.0.0.1:9153 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:27] [gateway] INFO:     127.0.0.1:9149 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:38:27] [gateway] INFO:     127.0.0.1:9150 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:38:30] [gateway] INFO:     127.0.0.1:9147 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:38:30] [gateway] INFO:     127.0.0.1:9146 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 16:38:30] [gateway] INFO:     127.0.0.1:9192 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:38:30] [gateway] INFO:     127.0.0.1:9151 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:38:30] [gateway] INFO:     127.0.0.1:9217 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:38:30] [gateway] INFO:     127.0.0.1:9145 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:38:30] [gateway] INFO:     127.0.0.1:9152 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:38:31] [gateway] INFO:     127.0.0.1:9249 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 16:38:31] [gateway] INFO:     127.0.0.1:9145 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:38:49] [gateway] INFO:     127.0.0.1:9146 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:38:49] [gateway] INFO:     127.0.0.1:9152 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:38:49] [gateway] INFO:     127.0.0.1:9150 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:38:54] [gateway] INFO:     127.0.0.1:9151 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:38:54] [gateway] INFO:     127.0.0.1:9251 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:38:54] [gateway] INFO:     127.0.0.1:9147 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:38:54] [gateway] INFO:     127.0.0.1:9217 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:38:54] [gateway] INFO:     127.0.0.1:9149 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:38:54] [gateway] INFO:     127.0.0.1:9192 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:38:54] [gateway] INFO:     127.0.0.1:9147 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:06] [gateway] INFO:     127.0.0.1:9151 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:39:06] [gateway] INFO:     127.0.0.1:9152 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:39:07] [gateway] INFO:     127.0.0.1:9295 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9150 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9296 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9323 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9192 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9149 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9251 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9217 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:39:12] [gateway] INFO:     127.0.0.1:9149 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:25] [gateway] INFO:     127.0.0.1:9295 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:39:25] [gateway] INFO:     127.0.0.1:9192 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9329 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9217 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9328 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9330 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9296 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9150 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9251 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:39:33] [gateway] INFO:     127.0.0.1:9330 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 16:39:44] [gateway] INFO:     127.0.0.1:9329 - "GET /api/v1/devices/paired HTTP/1.1" 502 Bad Gateway
+[2026-12-23 16:39:45] [gateway] INFO:     127.0.0.1:9251 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 16:39:48] [gateway] INFO:     127.0.0.1:9365 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 16:39:48] [gateway] INFO:     127.0.0.1:9296 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 16:39:48] [gateway] INFO:     127.0.0.1:9217 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 16:39:49] [gateway] INFO:     127.0.0.1:9366 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 16:39:49] [gateway] INFO:     127.0.0.1:9364 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 16:39:50] [gateway] INFO:     127.0.0.1:9328 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 16:39:50] [gateway] INFO:     127.0.0.1:9150 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 17:07:28] [gateway] INFO:     Started server process [19764]
+[2026-12-23 17:07:28] [gateway] INFO:     Waiting for application startup.
+[2026-12-23 17:07:28] [gateway] INFO:     Application startup complete.
+[2026-12-23 17:07:29] [gateway] INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+[2026-12-23 17:07:34] [gateway] INFO:     127.0.0.1:10898 - "POST /api/v1/activity/snapshot HTTP/1.1" 200 OK
+[2026-12-23 17:07:35] [gateway] INFO:     127.0.0.1:10891 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 17:07:36] [gateway] INFO:     127.0.0.1:10905 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 17:07:36] [gateway] INFO:     127.0.0.1:10910 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 17:07:37] [gateway] INFO:     127.0.0.1:10903 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 17:07:37] [gateway] 2026-12-23 17:07:37,145 [INFO] gateway.audit: [AUDIT] action=device_auto_paired actor=android_companion_phone status=SUCCESS target=device:android_companion_phone corr_id=None details={"device_name": "Android Phone"}
+[2026-12-23 17:07:37] [gateway] INFO:     127.0.0.1:10904 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 17:07:37] [gateway] INFO:     127.0.0.1:10908 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 17:07:37] [gateway] INFO:     127.0.0.1:10902 - "POST /api/v1/devices/pair/auto HTTP/1.1" 200 OK
+[2026-12-23 17:07:37] [gateway] INFO:     127.0.0.1:10909 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 17:07:37] [gateway] INFO:     127.0.0.1:10906 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 17:07:37] [gateway] INFO:     127.0.0.1:10907 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 17:07:38] [gateway] INFO:     127.0.0.1:10911 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 17:07:38] [gateway] INFO:     127.0.0.1:10925 - "WebSocket /ws/events/windows" [accepted]
+[2026-12-23 17:07:38] [gateway] INFO:     connection open
+[2026-12-23 17:07:38] [gateway] 2026-12-23 17:07:38,238 [INFO] gateway.stream: Device 'windows' connected via WebSocket. (Total active: 1)
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1629 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1630 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1638 - "GET /api/v1/audit/logs?limit=15 HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1633 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1631 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1636 - "GET /api/v1/devices/paired HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1632 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1634 - "GET /api/v1/reminders HTTP/1.1" 200 OK
+[2026-12-23 17:08:18] [gateway] INFO:     127.0.0.1:1639 - "GET /api/v1/agents/status HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [gateway] INFO:     127.0.0.1:1635 - "GET /api/v1/memory?include_archived=true HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [gateway] INFO:     127.0.0.1:1637 - "GET /health/cluster HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [gateway] INFO:     127.0.0.1:1656 - "POST /api/v1/internal/events HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [gateway] INFO:     127.0.0.1:1638 - "GET /health HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [gateway] INFO:     127.0.0.1:1631 - "GET /api/v1/tasks HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [gateway] INFO:     127.0.0.1:1639 - "GET /api/v1/approvals?status=pending HTTP/1.1" 200 OK
+[2026-12-23 17:08:19] [gateway] INFO:     127.0.0.1:1635 - "GET /api/v1/chats?limit=250 HTTP/1.1" 200 OK

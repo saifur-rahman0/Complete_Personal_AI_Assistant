@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.engine import ModelBudget
 from decision_router.engines.base import (
@@ -87,7 +88,7 @@ class OpenAICompatibleEngine(InferenceEngine):
             payload["tools"] = oai_tools
             payload["tool_choice"] = "auto"
 
-        factory = self._client_factory or (lambda **kw: httpx.Client(**kw))
+        factory = self._client_factory or (lambda **kw: httpx.Client(verify=shared_ssl_context(), **kw))
         try:
             with factory(base_url=base_url, timeout=timeout, headers=headers) as client:
                 resp = client.post("/chat/completions", json=payload)

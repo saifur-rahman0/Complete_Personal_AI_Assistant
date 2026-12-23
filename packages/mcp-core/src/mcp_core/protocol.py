@@ -57,6 +57,7 @@ class ToolCallResult(BaseModel):
     taint_level: str = "trusted"
     error: Optional[str] = None
     correlation_id: Optional[str] = None
+    final_answer: bool = False  # the text already answers the request in full and must be shown unchanged
 
 
 class MCPStreamEvent(BaseModel):

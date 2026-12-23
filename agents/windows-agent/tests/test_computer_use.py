@@ -258,3 +258,36 @@ def test_inspect_ui_tree_fallback_and_executor_wiring():
     final_call = mock_client.update_task.call_args_list[-1]
     assert final_call.kwargs["status"] == TaskStatus.COMPLETED
     assert final_call.kwargs["result_data"]["type"] == "computer_use_result"
+
+
+def test_drive_mode_resumes_once_the_user_stops_touching_the_pc():
+    cursor = {"pos": (100, 100)}
+    clock = {"now": 10_000, "last": 9_900}
+    driver = ComputerUseDriver(
+        panic=PanicKillSwitch(release_fn=lambda: []),
+        drive_executor=lambda act: (True, "ok"),
+        cursor_pos_fn=lambda: cursor["pos"],
+        last_input_fn=lambda: clock["last"],
+        now_tick_fn=lambda: clock["now"],
+    )
+    click = ComputerUseAction(action=ComputerUseActionType.CLICK, mode=ComputerUseMode.DRIVE, x=200, y=200)
+    driver.reset_drive_baseline()
+
+    cursor["pos"] = (600, 400)
+    assert driver.execute(click).status == "paused_user_input"
+    assert driver.execute(click).status == "executed"  # one mouse move must not pause drive mode for good
+
+    cursor["pos"] = (900, 100)
+    clock["now"] = clock["last"] + 5_000
+    assert driver.execute(click).status == "executed"  # the user has been idle for a while
+
+
+def test_resolve_screen_point():
+    from windows_agent.actions.computer_use import resolve_screen_point
+
+    second_monitor = (1920, 0, 1920, 1080)
+    assert resolve_screen_point(500, 500, normalized=None, geometry=(0, 0, 1920, 1080)) == (960, 540)
+    assert resolve_screen_point(500, 500, normalized=True, geometry=second_monitor) == (2880, 540)
+    assert resolve_screen_point(1559, 499, normalized=True, geometry=(0, 0, 1920, 1080)) == (1559, 499)
+    with pytest.raises(ValueError):
+        resolve_screen_point(5000, 20, normalized=True, geometry=(0, 0, 1920, 1080))

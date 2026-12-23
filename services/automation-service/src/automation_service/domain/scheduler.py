@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.gateway.models import GatewayEventType
 from contracts.reminders.models import (
     ReminderCreateRequest,
@@ -70,7 +71,7 @@ class ReminderScheduler:
                         dev_id = rem.target_device.value if hasattr(rem.target_device, "value") else str(rem.target_device)
                         if r_base:
                             try:
-                                with httpx.Client(base_url=r_base, timeout=5.0) as client:
+                                with httpx.Client(verify=shared_ssl_context(), base_url=r_base, timeout=5.0) as client:
                                     res = client.post(
                                         "/api/v1/router/proactive/reminder-due",
                                         json={
@@ -87,7 +88,7 @@ class ReminderScheduler:
                                 pass
                         if gw_base:
                             try:
-                                with httpx.Client(base_url=gw_base, timeout=2.5) as client:
+                                with httpx.Client(verify=shared_ssl_context(), base_url=gw_base, timeout=2.5) as client:
                                     client.post(
                                         "/api/v1/internal/events",
                                         json={

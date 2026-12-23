@@ -68,6 +68,11 @@ _VK_MAP: Dict[str, int] = {
 }
 
 
+_POINTER_SETTLE_S = 0.04
+# Drive mode yields only while the user is really using the mouse or keyboard.
+_USER_ACTIVE_WINDOW_MS = 1500
+
+
 def _denormalize_coord(val: int, span: int, *, offset: int = 0) -> int:
     """Converts official Gemini Computer Use normalized coordinate (0..999) to physical pixels."""
     clamped = max(0, min(999, int(val)))
@@ -88,6 +93,29 @@ def denormalize_point(
         _denormalize_coord(x, screen_width, offset=offset_x),
         _denormalize_coord(y, screen_height, offset=offset_y),
     )
+
+
+def resolve_screen_point(
+    x: Optional[int],
+    y: Optional[int],
+    *,
+    normalized: Optional[bool],
+    geometry: Tuple[int, int, int, int],
+) -> Tuple[Optional[int], Optional[int]]:
+    """
+    Turns a model-supplied point into physical pixels inside the inspected screen.
+
+    `geometry` is (offset_x, offset_y, width, height). Points are normalized (0..999) unless the caller says
+    otherwise. A value above 999 cannot be normalized, so it is read as pixels. Raises ValueError off-screen.
+    """
+    if x is None or y is None:
+        return x, y
+    offset_x, offset_y, width, height = geometry
+    if normalized is not False and 0 <= x <= 999 and 0 <= y <= 999:
+        return denormalize_point(x, y, width, height, offset_x=offset_x, offset_y=offset_y)
+    if not (offset_x <= x < offset_x + width and offset_y <= y < offset_y + height):
+        raise ValueError(f"Point ({x}, {y}) is outside the screen. Use normalized 0..999 coordinates.")
+    return x, y
 
 
 def inspect_ui_tree(
@@ -186,6 +214,36 @@ def _win32_last_input_tick() -> Optional[int]:
     return None
 
 
+def _win32_now_tick() -> Optional[int]:
+    if sys.platform != "win32":
+        return None
+    try:
+        return int(ctypes.windll.kernel32.GetTickCount()) & 0xFFFFFFFF
+    except Exception:
+        return None
+
+
+def _child_at_point(hwnd: int, x: int, y: int) -> Tuple[int, int, int]:
+    """Returns the innermost child window under a screen point, with the point in that child's client coordinates."""
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    user32.ChildWindowFromPointEx.argtypes = [wintypes.HWND, wintypes.POINT, wintypes.UINT]
+    user32.ChildWindowFromPointEx.restype = wintypes.HWND
+    skip_invisible_disabled_transparent = 0x0001 | 0x0002 | 0x0004
+    current = hwnd
+    for _ in range(12):
+        pt = wintypes.POINT(x, y)
+        user32.ScreenToClient(wintypes.HWND(current), ctypes.byref(pt))
+        child = user32.ChildWindowFromPointEx(current, pt, skip_invisible_disabled_transparent)
+        if not child or child == current:
+            return current, int(pt.x), int(pt.y)
+        current = int(child)
+    pt = wintypes.POINT(x, y)
+    user32.ScreenToClient(wintypes.HWND(current), ctypes.byref(pt))
+    return current, int(pt.x), int(pt.y)
+
+
 def _plan_events(action: ComputerUseAction) -> List[Dict[str, Any]]:
     a = action.action
     if a in (ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK):
@@ -221,12 +279,14 @@ def _default_post_message_bg(action: ComputerUseAction, hwnd: int) -> Tuple[bool
 
     try:
         if action.action == ComputerUseActionType.CLICK and action.x is not None and action.y is not None:
-            lp = _lparam(action.x, action.y)
+            hwnd, client_x, client_y = _child_at_point(hwnd, action.x, action.y)
+            lp = _lparam(client_x, client_y)
             user32.PostMessageW(hwnd, WM_LBUTTONDOWN, 1, lp)
             user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
             return True, f"Sent background click to hwnd={hwnd}"
         if action.action == ComputerUseActionType.RIGHT_CLICK and action.x is not None and action.y is not None:
-            lp = _lparam(action.x, action.y)
+            hwnd, client_x, client_y = _child_at_point(hwnd, action.x, action.y)
+            lp = _lparam(client_x, client_y)
             user32.PostMessageW(hwnd, WM_RBUTTONDOWN, 2, lp)
             user32.PostMessageW(hwnd, WM_RBUTTONUP, 0, lp)
             return True, f"Sent background right-click to hwnd={hwnd}"
@@ -270,6 +330,7 @@ def _default_send_input_drive(action: ComputerUseAction) -> Tuple[bool, str]:
         if action.action in (ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK):
             if action.x is not None and action.y is not None:
                 user32.SetCursorPos(int(action.x), int(action.y))
+                time.sleep(_POINTER_SETTLE_S)  # apps such as Flutter need a hover event before the press
             if action.action == ComputerUseActionType.RIGHT_CLICK or action.button == "right":
                 user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
                 user32.mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
@@ -332,6 +393,7 @@ class ComputerUseDriver:
         cursor_pos_fn: Optional[Callable[[], Optional[Tuple[int, int]]]] = None,
         last_input_fn: Optional[Callable[[], Optional[int]]] = None,
         window_provider: Optional[Callable[[], List[WindowBox]]] = None,
+        now_tick_fn: Optional[Callable[[], Optional[int]]] = None,
     ) -> None:
         self.panic = panic
         self.gate = gate
@@ -341,6 +403,8 @@ class ComputerUseDriver:
         self._cursor_pos_fn = cursor_pos_fn or _win32_cursor_pos
         self._last_input_fn = last_input_fn or _win32_last_input_tick
         self._window_provider = window_provider or list_visible_windows
+        # Only meaningful together with the real input clock, so injected clocks must supply their own.
+        self._now_tick_fn = now_tick_fn or (_win32_now_tick if last_input_fn is None else (lambda: None))
         self._expected_cursor: Optional[Tuple[int, int]] = None
         self._expected_input_tick: Optional[int] = None
         self._last_user_drift_check_ts: float = 0.0
@@ -349,7 +413,15 @@ class ComputerUseDriver:
         self._expected_cursor = self._cursor_pos_fn()
         self._expected_input_tick = self._last_input_fn()
 
+    def _user_is_idle(self) -> bool:
+        now, last = self._now_tick_fn(), self._last_input_fn()
+        if now is None or last is None:
+            return False
+        return ((now - last) & 0xFFFFFFFF) >= _USER_ACTIVE_WINDOW_MS
+
     def _detect_user_interference(self) -> Optional[str]:
+        if self._user_is_idle():
+            return None
         cur = self._cursor_pos_fn()
         if cur is not None and self._expected_cursor is not None:
             dx = abs(cur[0] - self._expected_cursor[0])
@@ -491,16 +563,20 @@ class ComputerUseDriver:
         # 6. Drive mode: auto-pause if physical user mouse/keyboard moved!
         interference = self._detect_user_interference()
         if interference:
+            # Measure the next attempt from here; otherwise one mouse move would pause drive mode for good.
+            self.reset_drive_baseline()
             return ComputerUseResult(
                 ok=False,
                 mode=action.mode,
                 action=action.action,
                 status="paused_user_input",
-                message=f"Drive mode paused automatically: {interference}.",
+                message=f"Drive mode paused because the user is active ({interference}). Nothing was clicked; try again in a moment.",
                 planned_events=planned,
             )
 
         ok_drv, msg_drv = self._drive_exec(action)
+        if self._drive_exec is _default_send_input_drive:
+            time.sleep(_POINTER_SETTLE_S)  # let Windows count our own input before it becomes the baseline
         if action.x is not None and action.y is not None:
             self._expected_cursor = (int(action.x), int(action.y))
         else:

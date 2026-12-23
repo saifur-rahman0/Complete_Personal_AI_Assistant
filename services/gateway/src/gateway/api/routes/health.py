@@ -3,6 +3,7 @@ import time
 from typing import Any, Dict, List
 from fastapi import APIRouter, Query
 import httpx
+from core_security.http_tls import shared_ssl_context
 from gateway.audit import AuditLogEntry, audit_logger
 from gateway.config import settings
 
@@ -35,7 +36,7 @@ def readiness_check():
 async def _probe_service(name: str, url: str) -> Dict[str, Any]:
     start = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=3.0) as client:
             resp = await client.get(url)
             elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
             is_ok = resp.status_code == 200

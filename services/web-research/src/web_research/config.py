@@ -10,6 +10,9 @@ class WebResearchSettings(BaseSettings):
     REQUEST_TIMEOUT_SECONDS: float = 8.0
     MAX_CONTENT_LENGTH_BYTES: int = 1_000_000
     USER_AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    # Wikipedia refuses automated clients that give no contact address. Set a project URL or an email here to use it;
+    # it is sent to Wikipedia with every search. Empty means Wikipedia is skipped.
+    WIKIPEDIA_CONTACT: str = ""
     # Disabled by default to prevent PC hang from local Ollama; uses Gemini cloud synthesis when key is set
     USE_OLLAMA: bool = False
     OLLAMA_BASE_URL: str = "http://localhost:11434"

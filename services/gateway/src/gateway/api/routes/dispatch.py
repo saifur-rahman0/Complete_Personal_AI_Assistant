@@ -2,6 +2,7 @@ import logging
 from typing import Any, Dict
 from fastapi import APIRouter, Header, HTTPException, Request, status
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.gateway.models import GatewayEventType
 from gateway.chat_store import chat_store
 from gateway.config import settings
@@ -33,7 +34,7 @@ async def dispatch_prompt(
     ]
 
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=30.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=30.0) as client:
             resp = await client.post("/api/v1/router/dispatch", json=body, headers=headers)
             resp.raise_for_status()
             data = resp.json()

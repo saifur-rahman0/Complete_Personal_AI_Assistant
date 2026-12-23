@@ -3,6 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import List
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.research.models import ResearchReport, WebSourceResult
 from web_research.config import settings
 
@@ -20,11 +21,23 @@ class ResearchSynthesizer:
         valid_sources = [s for s in sources if s.status == "success" and s.content_markdown]
 
         if not valid_sources:
+            reasons = list(dict.fromkeys(s.error_message for s in sources if s.error_message))
             return ResearchReport(
                 id=report_id,
                 query=query,
-                summary=f"No accessible public web sources could be retrieved for query '{query}'.",
-                key_findings=["All target sources were blocked by security policies or unreachable."],
+                status="failed",
+                summary=" ".join(reasons[:2]) or f"No accessible public web sources could be retrieved for query '{query}'.",
+                key_findings=[],
+                sources=sources,
+                created_at=datetime.now(timezone.utc),
+            )
+
+        if all(s.is_complete_answer for s in valid_sources):
+            return ResearchReport(
+                id=report_id,
+                query=query,
+                summary="\n\n".join(s.content_markdown for s in valid_sources),
+                key_findings=[],
                 sources=sources,
                 created_at=datetime.now(timezone.utc),
             )
@@ -71,6 +84,7 @@ class ResearchSynthesizer:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         try:
             with httpx.Client(
+                verify=shared_ssl_context(),
                 timeout=10.0,
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             ) as client:
@@ -109,7 +123,7 @@ class ResearchSynthesizer:
         )
 
         try:
-            with httpx.Client(base_url=settings.OLLAMA_BASE_URL, timeout=10.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.OLLAMA_BASE_URL, timeout=10.0) as client:
                 res = client.post(
                     "/api/generate",
                     json={
@@ -134,15 +148,12 @@ class ResearchSynthesizer:
         sources: List[WebSourceResult],
     ):
         """Clean heuristic synthesis when running offline."""
+        bullets = [f"[{s.title or 'Source'}] {s.snippet or s.content_markdown[:280]}" for s in sources]
+        listed = "\n".join(f"- [{s.title or s.url}]({s.url}): {s.snippet or s.content_markdown[:280]}" for s in sources)
         summary = (
-            f"Research investigation for '{query}' successfully gathered information from "
-            f"{len(sources)} source(s). Sources include {', '.join([s.title or s.url for s in sources])}."
+            f"I found {len(sources)} source(s) for '{query}', but could not write a combined summary. "
+            f"What each one says:\n{listed}"
         )
-
-        bullets = []
-        for s in sources:
-            snippet = s.snippet or "Key reference material."
-            bullets.append(f"[{s.title or 'Source'}] {snippet}")
 
         return summary, bullets
 

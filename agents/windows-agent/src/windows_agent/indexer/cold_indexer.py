@@ -8,6 +8,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.files.index_models import (
     FileChunkEmbeddingPatch,
@@ -160,7 +161,7 @@ class QuotaSafeCloudEmbedder:
                 ]
             }
             try:
-                with httpx.Client(timeout=15.0, headers=headers) as client:
+                with httpx.Client(verify=shared_ssl_context(), timeout=15.0, headers=headers) as client:
                     resp = client.post(url, json=payload)
                     if resp.status_code in (429, 503, 500):
                         if resp.status_code == 429:
@@ -254,7 +255,7 @@ class QuotaSafeCloudEmbedder:
         model = settings.OLLAMA_EMBED_MODEL or "nomic-embed-text"
         patches: List[FileChunkEmbeddingPatch] = []
         try:
-            with httpx.Client(base_url=base_url, timeout=4.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=base_url, timeout=4.0) as client:
                 for it in items:
                     resp = client.post(
                         "/api/embeddings",
@@ -331,7 +332,7 @@ class ColdFileIndexer:
             return
         self._last_report_mono = now
         try:
-            with httpx.Client(base_url=settings.ROUTER_SERVICE_URL, timeout=1.5) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=1.5) as client:
                 client.post(
                     "/api/v1/router/agents/worker-report",
                     json={
@@ -371,7 +372,7 @@ class ColdFileIndexer:
 
     def _fetch_remote_config(self) -> Dict[str, Any]:
         try:
-            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
                 r = client.get("/api/v1/files/index/stats")
                 if r.status_code == 200:
                     data = r.json()
@@ -504,7 +505,7 @@ class ColdFileIndexer:
         if not items:
             return
         try:
-            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=15.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=15.0) as client:
                 client.post(
                     "/api/v1/files/index/batch",
                     json=FileIndexBatchRequest(device_id=settings.DEVICE_ID, items=items).model_dump(mode="json"),
@@ -514,7 +515,7 @@ class ColdFileIndexer:
 
     def _check_existing_fingerprints(self, paths: List[str]) -> Dict[str, Tuple[int, int]]:
         try:
-            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
                 r = client.post(
                     "/api/v1/files/index/fingerprints",
                     json=FileFingerprintCheckRequest(device_id=settings.DEVICE_ID, paths=paths).model_dump(mode="json"),
@@ -562,7 +563,7 @@ class ColdFileIndexer:
             if not self._cloud_embedder.can_embed_now():
                 break
             try:
-                with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=6.0) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=6.0) as client:
                     r = client.get("/api/v1/files/index/pending-embeddings", params={"limit": 40})
                     if r.status_code != 200:
                         break
@@ -575,7 +576,7 @@ class ColdFileIndexer:
             if not patches:
                 break
             try:
-                with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
                     c_res = client.post(
                         "/api/v1/files/index/commit-embeddings",
                         json=FileCommitEmbeddingsRequest(updates=patches).model_dump(mode="json"),
@@ -691,7 +692,7 @@ class ColdFileIndexer:
             return 0
         if cfg.get("rescan_requested"):
             try:
-                with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
+                with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=3.0) as client:
                     client.post("/api/v1/files/index/ack-rescan")
             except Exception:
                 pass

@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Any, Callable, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.engine import ModelBudget
 from decision_router.config import settings
@@ -138,7 +139,7 @@ class GeminiEngine(InferenceEngine):
             "Content-Type": "application/json",
             "x-goog-api-key": settings.GEMINI_API_KEY or "",
         }
-        factory = self._client_factory or (lambda **kw: httpx.Client(**kw))
+        factory = self._client_factory or (lambda **kw: httpx.Client(verify=shared_ssl_context(), **kw))
         last_err: Optional[Exception] = None
         saw_429 = False
 

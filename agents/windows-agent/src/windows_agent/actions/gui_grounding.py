@@ -73,6 +73,23 @@ class GroundingResult:
         }
 
 
+def ensure_dpi_aware() -> None:
+    """
+    Makes this process see physical pixels. Otherwise a scaled display reports a smaller size (1536x864 instead
+    of 1920x1080) until some library changes it, and clicks land in the wrong place.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        per_monitor_v2 = ctypes.c_void_p(-4)
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(per_monitor_v2)
+    except Exception as e:
+        logger.debug("Could not set DPI awareness: %s", e)
+
+
+ensure_dpi_aware()
+
+
 def get_primary_screen_size() -> Tuple[int, int]:
     if sys.platform == "win32":
         try:

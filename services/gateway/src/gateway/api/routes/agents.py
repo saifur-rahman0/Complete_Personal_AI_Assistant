@@ -2,6 +2,7 @@ import logging
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Request, status
 import httpx
+from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 
 from contracts.companion import DeviceActivitySnapshot
@@ -71,7 +72,7 @@ async def dispatch_agents_async(request: Request):
     if prompt:
         chat_store.add_message(role="user", text=prompt, device=device_id)
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=8.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=8.0) as client:
             resp = await client.post("/api/v1/router/agents/dispatch-async", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -82,7 +83,7 @@ async def dispatch_agents_async(request: Request):
 @router.get("/character", summary="Get persistent living character profile")
 async def get_character():
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=5.0) as client:
             resp = await client.get("/api/v1/router/character")
             resp.raise_for_status()
             return resp.json()
@@ -94,7 +95,7 @@ async def get_character():
 async def patch_character(request: Request):
     body = await request.json()
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=5.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=5.0) as client:
             resp = await client.patch("/api/v1/router/character", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -106,7 +107,7 @@ async def patch_character(request: Request):
 async def proactive_evaluate(request: Request):
     body = await request.json()
     try:
-        async with httpx.AsyncClient(base_url=settings.ROUTER_SERVICE_URL, timeout=10.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.ROUTER_SERVICE_URL, timeout=10.0) as client:
             resp = await client.post("/api/v1/router/proactive/evaluate", json=body)
             resp.raise_for_status()
             return resp.json()
@@ -231,7 +232,7 @@ async def create_cron_job_proxy(req: Request):
 @router.delete("/jobs/{job_id}", summary="Delete a cron job in automation-service")
 async def delete_cron_job_proxy(job_id: str):
     try:
-        async with httpx.AsyncClient(base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
             resp = await client.delete(f"/api/v1/jobs/{job_id}")
             resp.raise_for_status()
             return resp.json()
@@ -291,7 +292,7 @@ async def get_undo_history():
     """API-only view over task-service reversible file tasks (never reads agent SQLite directly)."""
     reversible = {"move_file", "rename_file", "organize_folder", "create_folder", "undo_last"}
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=6.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=6.0) as client:
             resp = await client.get("/api/v1/tasks")
             resp.raise_for_status()
             data = resp.json()
@@ -316,7 +317,7 @@ async def get_undo_history():
 @router.post("/undo/last", summary="Dispatch an undo_last task to the Windows Agent via task-service")
 async def trigger_undo_last():
     try:
-        async with httpx.AsyncClient(base_url=settings.TASK_SERVICE_URL, timeout=6.0) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=6.0) as client:
             resp = await client.post(
                 "/api/v1/tasks",
                 json={

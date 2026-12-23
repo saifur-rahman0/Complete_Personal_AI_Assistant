@@ -4,9 +4,11 @@ import re
 from typing import List, Optional
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.research.models import WebSourceResult
 from web_research.config import settings
 from web_research.extractor import extract_clean_markdown
+from web_research.github_source import github_source, guess_github_owner, parse_github_target
 from web_research.security import is_safe_url
 
 logger = logging.getLogger("web_research.crawler")
@@ -19,6 +21,17 @@ _DDG_SNIPPET_RE = re.compile(
     r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>|<div[^>]+class="result__snippet"[^>]*>(.*?)</div>',
     re.IGNORECASE | re.DOTALL,
 )
+
+
+class UnsafeRedirectError(Exception):
+    """A page tried to redirect the crawler to an address that is not allowed."""
+
+
+def _reject_unsafe_request(request: httpx.Request) -> None:
+    """Checks every hop, because a public page can redirect to a private address."""
+    is_safe, reason = is_safe_url(str(request.url))
+    if not is_safe:
+        raise UnsafeRedirectError(reason)
 
 
 def _strip_tags(raw: str) -> str:
@@ -66,10 +79,12 @@ class SafeWebCrawler:
 
         try:
             with httpx.Client(
+                verify=shared_ssl_context(),
                 timeout=self.timeout,
                 headers=self._headers(),
                 follow_redirects=True,
                 max_redirects=3,
+                event_hooks={"request": [_reject_unsafe_request]},
             ) as client:
                 res = client.get(url)
                 res.raise_for_status()
@@ -86,6 +101,9 @@ class SafeWebCrawler:
                     snippet=extracted["snippet"],
                     status="success",
                 )
+        except UnsafeRedirectError as e:
+            logger.warning("Blocked unsafe redirect from '%s': %s", url, e)
+            return WebSourceResult(url=url, status="blocked_ssrf", error_message=str(e))
         except Exception as e:
             logger.error(f"Error fetching '{url}': {e}")
             return WebSourceResult(
@@ -106,6 +124,7 @@ class SafeWebCrawler:
         out: List[WebSourceResult] = []
         try:
             with httpx.Client(
+                verify=shared_ssl_context(),
                 timeout=self.timeout,
                 headers=self._headers(),
                 follow_redirects=True,
@@ -146,40 +165,41 @@ class SafeWebCrawler:
         return out
 
     def _search_wikipedia_api(self, query: str, max_results: int = 2) -> List[WebSourceResult]:
-        """Clean Wikipedia Opensearch fallback when DDG HTML is rate-limited."""
-        api_url = (
-            f"https://en.wikipedia.org/w/api.php?action=opensearch"
-            f"&search={quote_plus(query)}&limit={max_results}&namespace=0&format=json"
-        )
-        is_safe, _ = is_safe_url(api_url)
-        if not is_safe:
+        """Full-text Wikipedia search with article introductions, used when the web search engines are rate-limited."""
+        contact = settings.WIKIPEDIA_CONTACT.strip()
+        if not contact:
+            return []
+        params = {
+            "action": "query",
+            "format": "json",
+            "generator": "search",
+            "gsrsearch": query[:280],
+            "gsrlimit": max_results,
+            "prop": "extracts|info",
+            "exintro": 1,
+            "explaintext": 1,
+            "exlimit": "max",
+            "inprop": "url",
+        }
+        headers = {"User-Agent": f"AI-Workforce-Assistant/1.0 ({contact})"}
+        try:
+            with httpx.Client(verify=shared_ssl_context(), timeout=self.timeout, headers=headers) as client:
+                r = client.get("https://en.wikipedia.org/w/api.php", params=params)
+                r.raise_for_status()
+                pages = ((r.json().get("query") or {}).get("pages") or {}).values()
+        except (httpx.HTTPError, ValueError) as e:
+            logger.warning("Wikipedia search failed: %s", e)
             return []
         out: List[WebSourceResult] = []
-        try:
-            wiki_headers = {"User-Agent": "AI-Workforce-Assistant/1.0 (local research worker)"}
-            with httpx.Client(timeout=self.timeout, headers=wiki_headers) as client:
-                r = client.get(api_url)
-                if r.status_code != 200:
-                    return []
-                data = r.json()
-                if isinstance(data, list) and len(data) >= 4:
-                    titles, descs, urls = data[1], data[2], data[3]
-                    for t, d, u in zip(titles, descs, urls):
-                        page = self.fetch_page(str(u))
-                        if page.status == "success" and page.content_markdown:
-                            out.append(page)
-                        elif d:
-                            out.append(
-                                WebSourceResult(
-                                    url=str(u),
-                                    title=str(t),
-                                    content_markdown=f"# {t}\n\n{d}",
-                                    snippet=str(d),
-                                    status="success",
-                                )
-                            )
-        except Exception as e:
-            logger.debug("Wikipedia opensearch failed: %s", e)
+        for page in sorted(pages, key=lambda item: item.get("index", 0)):
+            extract = str(page.get("extract") or "").strip()
+            if extract:
+                title = f"{page.get('title')} (Wikipedia)"
+                out.append(
+                    WebSourceResult(
+                        url=str(page.get("fullurl") or ""), title=title, content_markdown=extract, snippet=extract[:280]
+                    )
+                )
         return out
 
     def _search_gemini_grounded(self, query: str, max_results: int = 3) -> List[WebSourceResult]:
@@ -194,6 +214,7 @@ class SafeWebCrawler:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         try:
             with httpx.Client(
+                verify=shared_ssl_context(),
                 timeout=max(self.timeout, 14.0),
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             ) as client:
@@ -240,6 +261,11 @@ class SafeWebCrawler:
             logger.debug("Gemini grounded search failed: %s", e)
             return []
 
+    def read_url(self, url: str) -> WebSourceResult:
+        """Reads one page, using GitHub's API for GitHub profiles and repositories."""
+        github_target = parse_github_target(url)
+        return github_source.fetch(github_target) if github_target else self.fetch_page(url)
+
     def search_and_crawl(
         self,
         query: str,
@@ -255,16 +281,26 @@ class SafeWebCrawler:
 
         if target_urls:
             for url in target_urls[:max_sources]:
-                results.append(self.fetch_page(url))
+                results.append(self.read_url(url))
             return results
+
+        # 0. GitHub profiles and repositories have an exact public API, so nothing has to be searched or guessed.
+        github_target = parse_github_target(q)
+        if github_target:
+            return [github_source.fetch(github_target)]
+        guessed_target = guess_github_owner(q)
+        if guessed_target:
+            guessed = github_source.fetch(guessed_target)
+            if guessed.status == "success":
+                return [guessed]
 
         # 1. Generic URLs directly inside query text
         inline_urls = re.findall(r"https?://[^\s)>\]\"']+", q)
         for u in inline_urls[:max_sources]:
-            cleaned_u = u.rstrip(".,;:")
-            page = self.fetch_page(cleaned_u)
-            if page.status == "success":
-                results.append(page)
+            results.append(self.fetch_page(u.rstrip(".,;:")))
+        if results:
+            # The user named the page. If it cannot be read, say so instead of answering from other pages.
+            return results
 
         # 2. Official Gemini Google Search grounding (generic, works for any topic/website, no bot blocks)
         if not results:
@@ -281,7 +317,7 @@ class SafeWebCrawler:
                     if len(results) >= max_sources:
                         break
 
-        # 4. Wikipedia Opensearch fallback (never fabricates fake placeholder sources!)
+        # 4. Wikipedia full-text search fallback (never fabricates fake placeholder sources!)
         if not results:
             results.extend(self._search_wikipedia_api(q, max_results=max_sources))
 
@@ -293,7 +329,7 @@ class SafeWebCrawler:
                     content_markdown="",
                     snippet="",
                     status="error",
-                    error_message=f"No accessible public web sources found for '{q}'.",
+                    error_message="Web search is not answering right now (the free search services are rate-limited). Try again in a few minutes.",
                 )
             )
         return results[:max_sources]

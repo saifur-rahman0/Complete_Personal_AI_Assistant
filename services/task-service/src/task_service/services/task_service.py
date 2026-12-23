@@ -1,6 +1,7 @@
 import threading
 from typing import Any, Dict, List, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 from contracts.gateway.models import GatewayEventType
 from contracts.tasks.models import (
     TaskCreateRequest,
@@ -27,7 +28,7 @@ def _emit_gateway_event(event_type: GatewayEventType, payload: Dict[str, Any]) -
 
     def _send() -> None:
         try:
-            with httpx.Client(base_url=gateway_url, timeout=2.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=gateway_url, timeout=2.0) as client:
                 client.post(
                     "/api/v1/internal/events",
                     json={"event_type": event_type.value, "payload": payload},

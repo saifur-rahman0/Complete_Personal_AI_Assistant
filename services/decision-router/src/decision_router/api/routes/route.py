@@ -6,6 +6,7 @@ import time
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, status
 import httpx
+from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 from contracts.router.models import IntentType, RouteDecision, RouteRequest
 from contracts.tasks.models import AgentRole, TaskCreateRequest, TaskPriority, TaskResponse, TaskStatus, TaskTargetDevice
@@ -324,7 +325,7 @@ def _wait_for_task_completion(task_id: str, timeout_seconds: float = 3.0) -> Opt
     """Polls task-service briefly for fast-completing actions so the chat receives live results immediately."""
     start = time.time()
     try:
-        with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=timeout_seconds + 1.0) as client:
+        with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=timeout_seconds + 1.0) as client:
             while time.time() - start < timeout_seconds:
                 time.sleep(0.15)
                 resp = client.get(f"/api/v1/tasks/{task_id}")
@@ -603,7 +604,7 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
         agent_orchestrator.mark_worker_started(AgentRole.FILE_AGENT.value, task_title=task_create.title)
 
         try:
-            with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
                 resp = client.post("/api/v1/tasks", json=task_create.model_dump())
                 resp.raise_for_status()
                 created_task = TaskResponse(**resp.json())
@@ -693,7 +694,7 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
 
         agent_orchestrator.mark_worker_started(AgentRole.SCHEDULER_AGENT.value, task_title=reminder_create["title"])
         try:
-            with httpx.Client(base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=5.0) as client:
                 resp = client.post("/api/v1/reminders", json=reminder_create)
                 resp.raise_for_status()
                 data = resp.json()
@@ -730,12 +731,14 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
         ).strip() or str(raw_query).strip()
         agent_orchestrator.mark_worker_started(AgentRole.RESEARCH_AGENT.value, task_title=research_query[:70])
         try:
-            with httpx.Client(base_url=settings.WEB_RESEARCH_SERVICE_URL, timeout=15.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.WEB_RESEARCH_SERVICE_URL, timeout=15.0) as client:
                 resp = client.post("/api/v1/research/search", json={"query": research_query, "max_sources": 3})
                 resp.raise_for_status()
                 data = resp.json()
                 msg = f"Web Research: {data['summary']}"
-                agent_orchestrator.mark_worker_finished(AgentRole.RESEARCH_AGENT.value, summary=msg)
+                agent_orchestrator.mark_worker_finished(
+                    AgentRole.RESEARCH_AGENT.value, summary=msg, failed=data.get("status") == "failed"
+                )
                 return DispatchResponse(
                     decision=decision,
                     task=None,
@@ -794,7 +797,7 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
         agent_orchestrator.mark_worker_started(AgentRole.DESKTOP_AGENT.value, task_title=task_create.title)
 
         try:
-            with httpx.Client(base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=5.0) as client:
                 resp = client.post("/api/v1/tasks", json=task_create.model_dump())
                 resp.raise_for_status()
                 created_task = TaskResponse(**resp.json())

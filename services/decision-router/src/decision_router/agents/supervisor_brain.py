@@ -8,6 +8,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 from contracts.execution import TaintLevel
 from contracts.tasks.models import AgentRole
@@ -222,7 +223,7 @@ class SystemAccessHub:
 
     def _safe_get(self, base_url: str, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         try:
-            with httpx.Client(base_url=base_url, timeout=3.0) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=base_url, timeout=3.0) as client:
                 r = client.get(path, params=params)
                 if r.status_code == 200:
                     return r.json()
@@ -232,7 +233,7 @@ class SystemAccessHub:
 
     def _safe_post(self, base_url: str, path: str, body: Dict[str, Any], timeout: float = 5.0) -> Any:
         try:
-            with httpx.Client(base_url=base_url, timeout=timeout) as client:
+            with httpx.Client(verify=shared_ssl_context(), base_url=base_url, timeout=timeout) as client:
                 r = client.post(path, json=body)
                 if r.status_code in (200, 201):
                     return r.json()

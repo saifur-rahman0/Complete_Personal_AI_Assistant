@@ -14,7 +14,9 @@ from contracts.files.models import (
     FileInfo,
 )
 from windows_agent.config import settings
+from windows_agent.indexer.extractors import OPENXML_EXTS, extract_document_text
 from windows_agent.safety import validate_path
+from windows_agent.tools import document_search
 
 EXTENSION_CATEGORIES: Dict[str, str] = {
     ".pdf": "Documents", ".doc": "Documents", ".docx": "Documents", ".txt": "Documents",
@@ -199,7 +201,6 @@ class FileTools:
         category_exts = list(set(category_exts))
 
         scored_entries: List[Tuple[float, FileInfo]] = []
-        recent_fallback: List[FileInfo] = []
         seen_paths = set()
         skip_dirs = {
             ".git", "node_modules", ".venv", "venv", "__pycache__",
@@ -254,7 +255,6 @@ class FileTools:
                         size_bytes=stat.st_size if entry.is_file() else 0,
                         modified_at=mod_time,
                     )
-                    recent_fallback.append(file_info)
 
                     # Calculate fuzzy matching score
                     matches_category = entry_ext in category_exts if category_exts else False
@@ -301,15 +301,15 @@ class FileTools:
         )
         results = [x[1] for x in scored_entries[:max_results]]
 
-        # Fallback to the 20 most recent files if no match was found
-        if not results and recent_fallback:
-            recent_fallback.sort(
-                key=lambda x: x.modified_at or datetime.min.replace(tzinfo=timezone.utc),
-                reverse=True,
-            )
-            results = recent_fallback[:20]
-
         return results
+
+    def find_in_documents(self, file_paths: List[str], looking_for: str) -> List[Dict[str, Any]]:
+        """Checks the text and hyperlinks of specific documents for a piece of information."""
+        return document_search.find_in_documents(
+            file_paths,
+            looking_for,
+            resolve=lambda p: validate_path(p, self.allowed_roots, access_mode="read"),
+        )
 
     def read_file_content(
         self,
@@ -324,10 +324,15 @@ class FileTools:
         try:
             stat = target_file.stat()
             size = stat.st_size
-            with open(target_file, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read(max_bytes)
-
-            truncated = size > max_bytes
+            if target_file.suffix.lower() in {".pdf"} | OPENXML_EXTS:
+                text = extract_document_text(target_file)
+                if not text:
+                    raise OSError("this document has no readable text (it may be a scan)")
+                content, truncated = text[:max_bytes], len(text) > max_bytes
+            else:
+                with open(target_file, "r", encoding="utf-8", errors="replace") as f:
+                    content = f.read(max_bytes)
+                truncated = size > max_bytes
             return {
                 "name": target_file.name,
                 "path": str(target_file.resolve()),

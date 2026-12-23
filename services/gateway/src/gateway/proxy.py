@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import Any, Dict, Optional
 import httpx
+from core_security.http_tls import shared_ssl_context
 
 logger = logging.getLogger("gateway.proxy")
 
@@ -38,7 +39,7 @@ async def proxy_request(
     attempts = max(1, retries + 1)
     for attempt in range(attempts):
         try:
-            async with httpx.AsyncClient(base_url=base_url, timeout=timeout, trust_env=False) as client:
+            async with httpx.AsyncClient(verify=shared_ssl_context(), base_url=base_url, timeout=timeout, trust_env=False) as client:
                 m = method.upper()
                 if m == "GET":
                     resp = await client.get(path, params=params, headers=headers)
