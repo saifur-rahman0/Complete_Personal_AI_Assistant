@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/visual_drawing.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/visual_layout.dart';
 
 /// Draws a diagram as large as the space allows, building it up once when it appears.
@@ -42,6 +43,7 @@ class _VisualViewState extends State<VisualView> with SingleTickerProviderStateM
   @override
   Widget build(BuildContext context) {
     final visual = widget.visual;
+    if (visual.kind == VisualKind.drawing) return VisualDrawing(visual: visual, reveal: _reveal);
     if (visual.kind == VisualKind.bars) return _BarList(visual: visual, reveal: _reveal);
     return LayoutBuilder(
       builder: (context, box) {

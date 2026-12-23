@@ -338,6 +338,12 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
     );
   }
 
+  static const _tileButtonStyle = ButtonStyle(
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    minimumSize: WidgetStatePropertyAll(Size(30, 30)),
+    padding: WidgetStatePropertyAll(EdgeInsets.zero),
+  );
+
   Widget _buildFileItemTile(BuildContext context, _ParsedFileItem file) {
     final iconData = _getIconForFile(file.name, file.isDir);
     final iconColor = _getColorForFile(file.name, file.isDir);
@@ -381,6 +387,14 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                  // Below the name, because next to it the name has no room left in the narrow chat column.
+                  if (file.sizeLabel.isNotEmpty)
+                    Text(
+                      file.sizeLabel,
+                      style: TextStyle(color: Colors.grey.shade400, fontSize: 10.5),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   if (file.snippet.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(
@@ -397,23 +411,10 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                 ],
               ),
             ),
-            if (file.sizeLabel.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  file.sizeLabel,
-                  style: TextStyle(color: Colors.grey.shade400, fontSize: 10),
-                ),
-              ),
-            ],
             const SizedBox(width: 6),
             // Open Button
             IconButton(
+              style: _tileButtonStyle,
               icon: const Icon(Icons.open_in_new, size: 16, color: Colors.cyanAccent),
               tooltip: 'Open file',
               constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
@@ -422,6 +423,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             ),
             // Reveal in Folder Button
             IconButton(
+              style: _tileButtonStyle,
               icon: Icon(Icons.folder_shared_outlined, size: 16, color: Colors.grey.shade400),
               tooltip: 'Show in Explorer',
               constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
@@ -430,6 +432,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             ),
             // Quick Actions Menu
             PopupMenuButton<String>(
+              style: _tileButtonStyle,
               icon: const Icon(Icons.more_vert, size: 16, color: Colors.grey),
               tooltip: 'Quick Actions',
               color: HudColors.panel,

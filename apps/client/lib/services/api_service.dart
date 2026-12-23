@@ -302,16 +302,17 @@ class ApiService {
   }
 
   /// Stores a new memory fact, preference, procedural rule, or note
+  /// Without a category and tier the service works out from the text what kind of memory it is.
   Future<MemoryEntryItem?> storeMemory({
     required String content,
-    String category = 'note',
+    String? category,
     String? tier,
     double importance = 0.65,
     Map<String, dynamic> metadata = const {},
   }) async {
     final body = {
       'content': content,
-      'category': category,
+      'category': ?category,
       if (tier != null && tier.isNotEmpty) 'tier': tier,
       'importance': importance,
       'metadata': metadata,
@@ -465,6 +466,17 @@ class ApiService {
   }
 
   /// Lets Jarvis go over the whole memory: merge duplicates and archive noise. This takes up to a minute or two.
+  /// Counts the archived notes and copies that are of no use, and deletes them for good only when [confirmed].
+  Future<({int removable, int kept, int removed})?> cleanMemoryArchive({required bool confirmed}) async {
+    try {
+      final data = await _httpPost('$gatewayBaseUrl/api/v1/memory/archive/clean', {'confirmed': confirmed});
+      int count(String key) => (data[key] as num?)?.toInt() ?? 0;
+      return (removable: count('removable'), kept: count('kept'), removed: count('removed'));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>?> organizeMemories() async {
     try {
       return await _httpPost('$gatewayBaseUrl/api/v1/memory/organize', {});

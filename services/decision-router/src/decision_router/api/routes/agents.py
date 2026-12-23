@@ -57,6 +57,7 @@ class CharacterPatchRequest(BaseModel):
     awareness_enabled: Optional[bool] = None
     camera_awareness_enabled: Optional[bool] = None
     screen_auto_enabled: Optional[bool] = None
+    confirm_every_message: Optional[bool] = None
     min_checkin_gap_minutes: Optional[int] = Field(default=None, ge=1, le=180)
     long_session_alert_hours: Optional[float] = Field(default=None, ge=0.25, le=24.0)
     high_cpu_threshold: Optional[float] = Field(default=None, ge=30.0, le=100.0)

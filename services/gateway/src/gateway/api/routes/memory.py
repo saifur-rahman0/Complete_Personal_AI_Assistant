@@ -108,6 +108,11 @@ async def consolidate_memories(request: Request):
     return await _proxy_automation("POST", "/api/v1/memory/consolidate", json_body=body)
 
 
+@router.post("/archive/clean", summary="Count, or after the user confirmed it delete, useless entries of the archive")
+async def clean_archive(request: Request):
+    return await _proxy_automation("POST", "/api/v1/memory/archive/clean", json_body=await request.json())
+
+
 @router.post("/organize", summary="Let the assistant merge duplicates and archive noise in the whole memory")
 async def organize_memories():
     try:

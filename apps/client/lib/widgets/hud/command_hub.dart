@@ -237,7 +237,7 @@ class _VisualTab extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text(
-                'Steps, cycles, timelines, comparisons, mind maps and charts appear here.',
+                'Pictures, steps, cycles, timelines, comparisons, mind maps and charts appear here.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: HudColors.textDim, fontSize: 12),
               ),

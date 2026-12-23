@@ -77,7 +77,7 @@ class VisualTextStyles {
 /// Places a diagram so that it is as large as possible in [area]. Bars are not placed here: they are plain rows.
 VisualLayout layoutVisual(VisualDiagram visual, Size area, VisualTextStyles text) {
   final candidates = switch (visual.kind) {
-    VisualKind.flow || VisualKind.bars => _flow(visual, text),
+    VisualKind.flow || VisualKind.bars || VisualKind.drawing => _flow(visual, text),
     VisualKind.cycle => [for (final stretch in const [1.0, 1.5, 2.2]) _cycle(visual, text, stretch)],
     VisualKind.mindmap => [_mindMap(visual, text)],
     VisualKind.timeline => [_timelineAcross(visual, text), _timelineDown(visual, text)],

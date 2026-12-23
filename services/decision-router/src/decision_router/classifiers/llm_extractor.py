@@ -2,7 +2,7 @@ from datetime import datetime
 import json
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 import httpx
 from core_security.http_tls import shared_ssl_context
 from decision_router.config import settings
@@ -1069,6 +1069,33 @@ Instructions:
                 self._mark_model_cooldown(model_name)
                 logger.debug(f"Reminder parameter extraction failed on {model_name}: {e}")
         return None
+
+    def generate_texts(
+        self, prompt: str, *, temperature: float, max_output_tokens: int, timeout: float
+    ) -> Iterator[str]:
+        """Yields the answer of one model after another, so that the caller can stop at the first usable one."""
+        if not settings.GEMINI_API_KEY or settings.ONLINE_LLM_PROVIDER == "none":
+            return
+        headers = {"Content-Type": "application/json", "x-goog-api-key": settings.GEMINI_API_KEY}
+        payload: Dict[str, Any] = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+        for model_name in self._get_gemini_models():
+            payload["generationConfig"] = self._build_generation_config(
+                model_name, temperature=temperature, max_output_tokens=max_output_tokens
+            )
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            try:
+                with httpx.Client(verify=shared_ssl_context(), timeout=timeout, headers=headers) as client:
+                    resp = client.post(url, json=payload)
+                if resp.status_code in (404, 500, 503, 429):
+                    self._mark_model_cooldown(model_name, resp.status_code)
+                    continue
+                resp.raise_for_status()
+                text = self._extract_candidate_text(resp.json())
+            except (httpx.HTTPError, ValueError) as e:
+                logger.info("Text request failed on %s: %s", model_name, type(e).__name__)
+                continue
+            if text:
+                yield text
 
     def generate_json(self, prompt: str, *, max_output_tokens: int, timeout: float) -> Optional[Dict[str, Any]]:
         """Asks for one JSON object. Returns None when no model gave a complete one."""

@@ -27,13 +27,20 @@ class FakeDriver:
     def __init__(self, *statuses: str) -> None:
         self.seen: list[ComputerUseAction] = []
         self.statuses = list(statuses)
+        self.done: list[ComputerUseAction] = []
+        self.reason = "closing_window_alt_f4"
+
+    def wait_until_user_rests(self, seconds: float) -> bool:
+        return True
 
     def execute(self, action: ComputerUseAction) -> ComputerUseResult:
         self.seen.append(action)
         status = self.statuses.pop(0) if self.statuses else "executed"
+        if status == "executed":
+            self.done.append(action)
         return ComputerUseResult(
             ok=status == "executed", mode=action.mode, action=action.action, status=status, message=status,
-            requires_confirmation=status == "confirmation_required",
+            requires_confirmation=status == "confirmation_required", safety_reason=self.reason,
         )
 
 

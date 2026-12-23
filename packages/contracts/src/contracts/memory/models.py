@@ -24,7 +24,7 @@ class MemoryCategory(str, Enum):
 
 class MemoryEntryCreate(BaseModel):
     content: str = Field(..., description="Fact, preference, episode, or reasoning content", min_length=1)
-    category: MemoryCategory = Field(default=MemoryCategory.NOTE, description="Semantic category of memory")
+    category: Optional[MemoryCategory] = Field(default=None, description="Worked out from the text when left out")
     tier: Optional[MemoryTier] = Field(default=None, description="Target cognitive tier (auto-inferred if omitted)")
     importance: float = Field(default=0.6, ge=0.0, le=1.0, description="Retention priority between 0.0 and 1.0")
     confidence: float = Field(default=0.85, ge=0.0, le=1.0, description="Confidence score between 0.0 and 1.0")
@@ -91,6 +91,16 @@ class MemoryRecallResponse(BaseModel):
     archival: List[MemoryEntryResponse] = Field(default_factory=list)
     formatted_context: str = Field(default="", description="Structured prompt block ready for LLM injection")
     reasoning_trace: List[str] = Field(default_factory=list, description="Explanation of recall selection & reinforcement")
+
+
+class ArchiveCleanRequest(BaseModel):
+    confirmed: bool = Field(default=False, description="False only counts; true deletes for good")
+
+
+class ArchiveCleanResponse(BaseModel):
+    removable: int = Field(default=0, description="Old session notes and copies that are in another entry")
+    kept: int = Field(default=0, description="Archived facts, preferences, rules and recent events, which are never removed here")
+    removed: int = 0
 
 
 class MemoryConsolidateRequest(BaseModel):

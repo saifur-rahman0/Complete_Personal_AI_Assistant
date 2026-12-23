@@ -21,10 +21,23 @@ logger = logging.getLogger("windows_agent.panic_guard")
 _VK_ESCAPE = 0x1B
 _MODIFIER_VKS: Tuple[int, ...] = (0x11, 0x12, 0x10, 0x5B, 0x5C)  # Ctrl, Alt, Shift, LWin, RWin
 
+SENDING = "sending_message_or_email"
+SUBMITTING = "submitting_a_form"
+
 _RISKY_LABEL_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (
-        re.compile(r"\b(?:send|send email|send message|reply all|post publicly|publish)\b", re.IGNORECASE),
-        "sending_message_or_email",
+        re.compile(r"\b(?:post publicly|publish)\b", re.IGNORECASE),
+        "publishing_publicly",
+    ),
+    (
+        re.compile(r"\b(?:send|send email|send message|reply all)\b", re.IGNORECASE),
+        SENDING,
+    ),
+    (
+        re.compile(
+            r"\b(?:submit|apply now|sign up|register|create account|confirm)\b|জমা দিন|সাবমিট|নিবন্ধন করুন", re.IGNORECASE
+        ),
+        SUBMITTING,
     ),
     (
         re.compile(r"\b(?:delete|remove permanently|empty trash|empty recycle|format drive|erase all|uninstall)\b", re.IGNORECASE),
@@ -64,6 +77,22 @@ _MESSAGING_WINDOW_RE = re.compile(
     r"\b(?:whatsapp|telegram|messenger|discord|slack|teams|signal|gmail|outlook|inbox|instagram|facebook|linkedin)\b",
     re.IGNORECASE,
 )
+# Chats with people the user picked. In a mail program or a social network, Enter can do much more than that.
+_CHAT_APP_RE = re.compile(r"\b(whatsapp|telegram|messenger|discord|slack|teams|signal)\b", re.IGNORECASE)
+# Typing changes nothing outside the field, so only what is typed into matters, not words such as "send" in the reason.
+_TYPING_REASONS = {"password_or_credential_field", "checkout_or_payment"}
+# Keys that move the cursor or change text in the field; in a file list "delete" removes files.
+_EDITING_KEYS = {
+    "backspace", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "tab", "esc", "escape", "space",
+    "shift", "ctrl", "control", "a", "c", "x", "v", "z", "y",
+}
+_TEXT_FIELD_TYPES = {"edit", "document", "combobox", "spinner"}
+
+
+def chat_app(window_title: str) -> str:
+    """The chat program a window belongs to, or an empty text."""
+    match = _CHAT_APP_RE.search(window_title or "")
+    return match.group(1).lower() if match else ""
 
 
 def release_held_modifiers() -> List[str]:
@@ -207,8 +236,12 @@ class HardcodedSafetyGate:
         label_blob = " ".join(
             part for part in (action.target_label or "", action.target_query or "") if part
         ).strip()
-        if label_blob:
+        pressed = {k.strip().lower() for k in action.keys if k.strip()}
+        only_edits = action.action == ComputerUseActionType.PRESS_KEYS and bool(pressed) and pressed <= _EDITING_KEYS
+        if label_blob and not only_edits:
             for pat, reason in _RISKY_LABEL_PATTERNS:
+                if action.action == ComputerUseActionType.TYPE_TEXT and reason not in _TYPING_REASONS:
+                    continue
                 if pat.search(label_blob):
                     return True, reason
 
@@ -239,9 +272,12 @@ class HardcodedSafetyGate:
 
     @staticmethod
     def evaluate_focus(action: ComputerUseAction, focus: "FocusInfo") -> Tuple[bool, Optional[str]]:
-        """Checks where the typing goes: password fields, and Enter in a messaging app, which sends the message."""
+        """Checks where the keys go: password fields, Delete outside a text field, and Enter where it sends something."""
         if focus.is_password and action.action == ComputerUseActionType.TYPE_TEXT:
             return True, "password_or_credential_field"
+        pressed = {k.strip().lower() for k in action.keys}
+        if pressed & {"delete", "del"} and focus.control_type not in _TEXT_FIELD_TYPES:
+            return True, "deleting_files_or_data"
         presses_enter = "\n" in (action.text or "") or any(k.strip().lower() in ("enter", "return") for k in action.keys)
         if presses_enter and _MESSAGING_WINDOW_RE.search(focus.window_title):
             return True, "sending_message_or_email"

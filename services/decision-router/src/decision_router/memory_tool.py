@@ -19,13 +19,15 @@ _OPERATIONS: Dict[str, tuple[str, tuple[str, ...]]] = {
     "change": ("change_memory", ("item", "content")),
     "forget": ("forget_memory", ("item",)),
     "restore": ("restore_memory", ("item",)),
+    "shrink_archive": ("check_archive", ()),
 }
 
 MANAGE_MEMORY_TOOL: Dict[str, Any] = {
     "name": MANAGE_MEMORY,
     "description": (
         "Look after your own memory about the user when they ask for it: list it, remember something, change, forget or restore one "
-        "entry, or `organize` all of it (merge duplicates, shorten, archive noise). You CAN do all of this. Forgetting only archives, "
+        "entry, or `organize` all of it (merge duplicates, shorten, archive noise). When the archive itself is too big, `shrink_archive` says "
+        "what can go and where the user confirms it. You CAN do all of this. Forgetting only archives, "
         "so it needs no confirmation; wiping a whole section is done by the user on the Memory page. "
         "Do NOT call this when the user just mentions something about themselves (it is learned by itself, so simply reply), nor to "
         "answer a question about them (answer from the memory in your instructions and the conversation)."

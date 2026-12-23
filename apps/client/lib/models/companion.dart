@@ -9,6 +9,9 @@ class CharacterProfileItem {
 
   /// The assistant may turn the Screen switch on by itself when it wants to look.
   final bool screenAutoEnabled;
+
+  /// Ask before every chat message instead of only before the first one of a voice conversation.
+  final bool confirmEveryMessage;
   final int minCheckinGapMinutes;
   final double longSessionAlertHours;
   final String mood;
@@ -27,6 +30,7 @@ class CharacterProfileItem {
     this.awarenessEnabled = true,
     this.cameraAwarenessEnabled = false,
     this.screenAutoEnabled = true,
+    this.confirmEveryMessage = false,
     this.minCheckinGapMinutes = 12,
     this.longSessionAlertHours = 3.0,
     this.mood = 'calm',
@@ -48,6 +52,7 @@ class CharacterProfileItem {
       awarenessEnabled: json['awareness_enabled'] as bool? ?? true,
       cameraAwarenessEnabled: json['camera_awareness_enabled'] as bool? ?? false,
       screenAutoEnabled: json['screen_auto_enabled'] as bool? ?? true,
+      confirmEveryMessage: json['confirm_every_message'] as bool? ?? false,
       minCheckinGapMinutes: (json['min_checkin_gap_minutes'] as num?)?.toInt() ?? 12,
       longSessionAlertHours: (json['long_session_alert_hours'] as num?)?.toDouble() ?? 3.0,
       mood: json['mood'] as String? ?? 'calm',

@@ -26,6 +26,9 @@ class CharacterProfile(BaseModel):
     awareness_enabled: bool = Field(default=True)
     camera_awareness_enabled: bool = Field(default=False)
     screen_auto_enabled: bool = Field(default=True, description="The assistant may turn on Screen by itself to look")
+    confirm_every_message: bool = Field(
+        default=False, description="Ask before every chat message, not only before the first one of a voice conversation"
+    )
     min_checkin_gap_minutes: int = Field(default=12, ge=1, le=180)
     long_session_alert_hours: float = Field(default=3.0, ge=0.25, le=24.0)
     high_cpu_threshold: float = Field(default=85.0, ge=30.0, le=100.0)

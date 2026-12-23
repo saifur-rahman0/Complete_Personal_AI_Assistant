@@ -315,6 +315,10 @@ class ScreenStreamService:
         self.target_app = (target_app or "").strip() or None
         self._last_hash = None
 
+    def private_window_handles(self) -> List[int]:
+        """Windows that must not be read, such as password managers and private browsing."""
+        return [w.hwnd for w in self._window_provider() if self._is_excluded_window(w)]
+
     def _is_excluded_window(self, win: WindowBox) -> bool:
         title_low = (win.title or "").lower()
         for app in self.excluded_apps:

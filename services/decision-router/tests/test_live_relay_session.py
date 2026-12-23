@@ -164,7 +164,7 @@ def test_relay_gives_up_when_the_connection_keeps_dropping(monkeypatch, registry
 def test_slow_tool_does_not_hold_back_speech(monkeypatch, registry):
     def slow_search(*_a, **_k):
         time.sleep(0.6)
-        return []
+        return [{"content": "The project is an assistant"}]  # with no hit the relay would ask the real memory service
 
     monkeypatch.setattr(live_relay.memory_coordinator, "search_memory_sync", slow_search)
 

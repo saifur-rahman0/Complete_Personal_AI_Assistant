@@ -128,7 +128,7 @@ def chat_window(monkeypatch):
     monkeypatch.setattr(ui_elements, "user_windows", lambda: [window])
     monkeypatch.setattr(ui_elements, "_taskbar", lambda auto, deadline: [])
     monkeypatch.setattr(ui_elements, "_walk", lambda auto, root, hwnd, deadline: shown)
-    monkeypatch.setattr(ui_elements, "_with_automation", lambda work, default: work(fake_auto))
+    monkeypatch.setattr(ui_elements, "with_automation", lambda work, default: work(fake_auto))
 
 
 def test_reading_the_screen_returns_the_names_in_it(chat_window):

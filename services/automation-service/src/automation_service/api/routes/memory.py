@@ -2,6 +2,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from contracts.memory.models import (
+    ArchiveCleanRequest,
+    ArchiveCleanResponse,
     MemoryApplyRequest,
     MemoryApplyResponse,
     MemoryCategory,
@@ -126,6 +128,15 @@ def consolidate_memory(req: MemoryConsolidateRequest = MemoryConsolidateRequest(
 )
 def apply_memory_operations(req: MemoryApplyRequest) -> MemoryApplyResponse:
     return contextual_memory_store.apply_operations(req)
+
+
+@router.post(
+    "/archive/clean",
+    response_model=ArchiveCleanResponse,
+    summary="Count, or after confirmation delete, archived session notes and copies",
+)
+def clean_archive(req: ArchiveCleanRequest) -> ArchiveCleanResponse:
+    return contextual_memory_store.clean_archive(confirmed=req.confirmed)
 
 
 @router.get(

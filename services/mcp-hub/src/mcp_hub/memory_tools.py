@@ -101,11 +101,26 @@ def _restore(a: MemoryItemArgs, correlation_id: Optional[str] = None) -> Dict[st
 
 def _list(a: ListMemoriesArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
     params = {"include_archived": "false", **({"tier": a.tier} if a.tier else {})}
-    return _listing(service_call("GET", "/api/v1/memory", params=params, correlation_id=correlation_id))
+    entries = service_call("GET", "/api/v1/memory", params=params, correlation_id=correlation_id)
+    # What the running session is about is not something that is remembered about the user.
+    return _listing([e for e in entries if a.tier or e["tier"] != "working"])
 
 
 def _search_tool(a: SearchMemoriesArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
     return _listing(_search(a.query, a.include_archived, correlation_id))
+
+
+def _count_useless(_a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+    """Only counts. Deleting for good is the user's own click on the Memory page."""
+    found = service_call("POST", "/api/v1/memory/archive/clean", {"confirmed": False}, correlation_id=correlation_id)
+    if not found["removable"]:
+        return {"message": f"The archive has nothing useless in it. {found['kept']} entries are worth keeping."}
+    return {
+        "message": (
+            f"Nothing is deleted yet. {found['removable']} archived entries are only old session notes or copies; {found['kept']} "
+            "facts, preferences and rules would stay. Deleting cannot be undone, so the user does it: Memory page, Archived Memory, **Shrink**."
+        )
+    }
 
 
 def _tidy(_a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
@@ -122,4 +137,5 @@ def register_memory_tools(server: MCPNamespaceServer) -> None:
     tool("change_memory", "Replace the wording of one memory. The former wording is archived.", _change, args_model=ChangeMemoryArgs)
     tool("forget_memory", "Stop using one memory. Can be undone with restore_memory.", _forget, args_model=MemoryItemArgs)
     tool("restore_memory", "Bring back one forgotten or archived memory.", _restore, args_model=MemoryItemArgs)
+    tool("check_archive", "Count archived entries that are only old notes or copies. Deletes nothing.", _count_useless, read_only=True)
     tool("tidy_memory", "Merge duplicates and archive noise in the whole memory. Takes up to a minute or two.", _tidy)

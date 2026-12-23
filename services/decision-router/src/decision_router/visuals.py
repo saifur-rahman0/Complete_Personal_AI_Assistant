@@ -1,8 +1,8 @@
-"""Diagrams the assistant draws: the tool the model calls, the check of what it sent, and delivery to the app."""
+"""Diagrams and pictures the assistant draws: the tool the model calls, the check of what it sent, and delivery to the app."""
 
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 from contracts.gateway.models import GatewayEventType
 from contracts.visuals import Visual, VisualItem, VisualKind, VisualLink
@@ -11,18 +11,22 @@ import httpx
 from pydantic import ValidationError
 
 from decision_router.config import settings
+from decision_router.sketch import draw_sketch
 
 logger = logging.getLogger("decision_router.visuals")
 
 SHOW_VISUAL = "show_visual"
 _MAX_ITEMS = 12
 _MAX_LINKS = 20
+_PICTURE_WORDS = {"picture", "illustration", "sketch", "image", "scene", "art"}
 
 SHOW_VISUAL_TOOL: Dict[str, Any] = {
     "name": SHOW_VISUAL,
     "description": (
-        "Draw a diagram on the user's screen, in the app's Visual tab. Use it when the user asks to see, draw, visualise, map, "
-        "chart or compare something (Bangla: 'এঁকে দেখাও', 'ডায়াগ্রাম', 'চার্ট'; Banglish: 'eke dekhao'). "
+        "Draw a picture or a diagram on the user's screen, in the app's Visual tab. Use it when the user asks to see, draw, "
+        "visualise, map, chart or compare something (Bangla: 'এঁকে দেখাও', 'ডায়াগ্রাম', 'চার্ট'; Banglish: 'eke dekhao'). "
+        "A thing, animal, person, place or scene ('draw a birthday cake', 'একটা বিড়াল আঁকো', 'ekta cake banao') is always "
+        "kind 'drawing' with `subject`; never turn it into bars or boxes. "
         "Write title, summary, labels and details in the language of the request; for Bangla or Banglish requests use Bangla "
         "script, though technical words may stay in English. Never invent numbers or dates: use ones the user gave, that a tool returned, "
         "or that are well established."
@@ -35,14 +39,26 @@ SHOW_VISUAL_TOOL: Dict[str, Any] = {
                 "enum": [k.value for k in VisualKind],
                 "description": (
                     "flow = steps or decisions joined by arrows; cycle = steps that repeat; mindmap = ideas around one topic; "
-                    "timeline = events in order; comparison = options side by side; bars = amounts of the same unit."
+                    "timeline = events in order; comparison = options side by side; bars = amounts of the same unit; "
+                    "drawing = a real picture of something."
                 ),
+            },
+            "subject": {
+                "type": "STRING",
+                "description": (
+                    "drawing only: in English, what to draw, with every detail the user gave (parts, number, colours, words). "
+                    "Example: 'a three-layer chocolate birthday cake with five lit candles and the words Happy Birthday'."
+                ),
+            },
+            "change_last": {
+                "type": "BOOLEAN",
+                "description": "drawing only: true to correct the last drawing; `subject` then says what must change.",
             },
             "title": {"type": "STRING", "description": "Short title, at most 8 words."},
             "summary": {"type": "STRING", "description": "One or two sentences that explain the drawing, shown under it."},
             "items": {
                 "type": "ARRAY",
-                "description": f"2 to {_MAX_ITEMS} boxes, in reading order.",
+                "description": f"Every kind except drawing: 2 to {_MAX_ITEMS} boxes, in reading order.",
                 "items": {
                     "type": "OBJECT",
                     "properties": {
@@ -72,7 +88,7 @@ SHOW_VISUAL_TOOL: Dict[str, Any] = {
             },
             "unit": {"type": "STRING", "description": "bars only: unit of the values, such as GB or %."},
         },
-        "required": ["kind", "title", "summary", "items"],
+        "required": ["kind", "title", "summary"],
     },
 }
 
@@ -83,7 +99,10 @@ _DRAWING = (
 _VISUAL_REQUEST_RE = re.compile(
     rf"\b(?:draw|sketch|visuali[sz]e)\b|\b(?:make|create|show|give|build|generate|banao|baniye|dekhao|dao)\b.*{_DRAWING}"
     rf"|{_DRAWING}.*(?:\b(?:banao|baniye|dekhao|dekhaw|dao|koro|eke|ako)\b|বানা|দেখা|দাও|আঁক|এঁকে)"
-    r"|\beke\s+(?:dekhao|dekhaw|dao)\b|এঁকে\s*(?:দেখাও|দাও)|আঁকো",
+    r"|\b(?:eke|ake|enke)\s+(?:dekhao|dekhaw|dao)\b|\b(?:ako|anko|akao)\b|এঁকে\s*(?:দেখাও|দাও)|(?:আঁক|আক)(?:ো|াও)"
+    r"|\b(?:chobi|picture\s+of)\b.*\b(?:banao|baniye|dao)\b|ছবি\s+(?:বানা|বানি|তৈরি)"
+    # "Visual hub e ekta cake banao": the place says that it has to be drawn.
+    r"|\bvisual\b.*\b(?:banao|baniye|dekhao|dao|make|create|show)\b|ভিজুয়াল.*(?:বানা|দেখা)",
     re.IGNORECASE,
 )
 # "Open the flowchart.png file" is about an existing file, not a new drawing.
@@ -96,6 +115,28 @@ _FILE_REQUEST_RE = re.compile(
 def is_visual_request(prompt: str) -> bool:
     """True when the user clearly asks for a new drawing."""
     return bool(_VISUAL_REQUEST_RE.search(prompt)) and not _FILE_REQUEST_RE.search(prompt)
+
+
+def is_drawing(args: Dict[str, Any]) -> bool:
+    """True for a picture, which takes some seconds to make. Diagrams are ready at once."""
+    kind = str(args.get("kind") or "").strip().lower()
+    return kind == VisualKind.DRAWING.value or kind in _PICTURE_WORDS
+
+
+def make_visual(args: Dict[str, Any]) -> Visual:
+    """Makes the picture or diagram the model asked for. Raises ValueError with the reason when it cannot."""
+    if not is_drawing(args):
+        return build_visual(args)
+    title = _text(args.get("title"), 80)
+    subject = str(args.get("subject") or "").strip() or " ".join(
+        part for part in (title, str(args.get("summary") or "").strip()) if part
+    )
+    return Visual(
+        kind=VisualKind.DRAWING,
+        title=title or _text(subject, 80) or "Drawing",
+        summary=_text(args.get("summary"), 400),
+        shapes=draw_sketch(subject, change_last=args.get("change_last") is True),
+    )
 
 
 def _text(raw: Any, limit: int) -> str:
@@ -160,6 +201,17 @@ def build_visual(args: Dict[str, Any]) -> Visual:
         )
     except ValidationError as e:
         raise ValueError(str(e.errors()[0]["msg"]).removeprefix("Value error, ")) from None
+
+
+def make_and_publish(args: Dict[str, Any]) -> Tuple[Optional[Visual], str]:
+    """Makes a visual and shows it. Returns it with an empty text, or None with the reason why nothing is on screen."""
+    try:
+        visual = make_visual(args)
+    except ValueError as e:
+        return None, str(e)
+    if not publish_visual(visual):
+        return None, "The app could not be reached, so nothing is on screen."
+    return visual, ""
 
 
 def publish_visual(visual: Visual) -> bool:

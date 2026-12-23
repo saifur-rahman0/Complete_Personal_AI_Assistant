@@ -7,10 +7,13 @@ import importlib.util
 import logging
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 from contracts.desktop.models import (
+    FormSnapshot,
+    FormValue,
+    FormValueResult,
     ComputerUseAction,
     ComputerUseActionType,
     ComputerUseMode,
@@ -20,12 +23,13 @@ from contracts.desktop.models import (
 )
 from core_security.confirm_tokens import ConfirmTokenManager, confirm_token_manager
 from windows_agent.actions.gui_grounding import WindowBox, ground_target, list_visible_windows
-from windows_agent.actions import ui_elements
+from windows_agent.actions import forms, ui_elements
 from windows_agent.actions.panic_guard import (
     HardcodedSafetyGate,
     PanicKillSwitch,
     panic_kill_switch,
     safety_gate,
+    SUBMITTING,
 )
 
 logger = logging.getLogger("windows_agent.computer_use")
@@ -72,6 +76,8 @@ _POINTER_SETTLE_S = 0.04
 _KEY_INTERVAL_S = 0.004
 # Drive mode yields only while the user is really using the mouse or keyboard.
 _USER_ACTIVE_WINDOW_MS = 1500
+# After the user pressed Allow, their hand is still on the mouse. This much rest is enough to go on.
+_REST_MS = 600
 
 
 _CLICK_ACTIONS = {ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK}
@@ -445,6 +451,8 @@ class ComputerUseDriver:
         element_at_fn: Optional[Callable[[int, int], Optional[UIElementBox]]] = None,
         focus_fn: Optional[Callable[[], ui_elements.FocusInfo]] = None,
         raise_window_fn: Optional[Callable[[int], bool]] = None,
+        focus_field_fn: Optional[Callable[[str], Tuple[bool, List[str]]]] = None,
+        front_window_fn: Optional[Callable[[], int]] = None,
     ) -> None:
         self.panic = panic
         self.gate = gate
@@ -462,6 +470,9 @@ class ComputerUseDriver:
         self._element_at = element_at_fn or (ui_elements.element_at if self._is_live else (lambda _x, _y: None))
         self._focus = focus_fn or (ui_elements.focused_control if self._is_live else ui_elements.FocusInfo)
         self._raise_window = raise_window_fn or (ui_elements.bring_to_front if self._is_live else (lambda _h: True))
+        self._focus_field = focus_field_fn or (forms.focus_field if self._is_live else (lambda _q: (True, [])))
+        self._front_window = front_window_fn or (ui_elements.foreground_window if self._is_live else (lambda: 0))
+        self._form_hwnd = 0  # a window in which a form was filled in: Enter may submit it there
         self._expected_cursor: Optional[Tuple[int, int]] = None
         self._expected_input_tick: Optional[int] = None
         self._last_user_drift_check_ts: float = 0.0
@@ -475,6 +486,42 @@ class ComputerUseDriver:
         if now is None or last is None:
             return False
         return ((now - last) & 0xFFFFFFFF) >= _USER_ACTIVE_WINDOW_MS
+
+    def wait_until_user_rests(self, seconds: float) -> bool:
+        """Waits until the mouse and keyboard were left alone for a moment. Returns False when that did not happen."""
+        deadline = time.monotonic() + seconds
+        while True:
+            now, last = self._now_tick_fn(), self._last_input_fn()
+            if now is None or last is None or ((now - last) & 0xFFFFFFFF) >= _REST_MS:
+                self.reset_drive_baseline()
+                return True
+            if self.panic.is_aborted or time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+
+    def read_form(self, private_windows: Collection[int] = ()) -> Optional[FormSnapshot]:
+        return forms.read_form(private_windows)
+
+    def fill_form(self, values: List[FormValue], private_windows: Collection[int] = ()) -> Optional[List[FormValueResult]]:
+        """Fills in the fields of the window in front, without submitting. None when there is no form to fill in."""
+        if self.panic.is_aborted:
+            return [FormValueResult(label=v.label, problem="Stopped by the user.") for v in values]
+
+        def press(**fields: Any) -> None:
+            self._drive_exec(ComputerUseAction(mode=ComputerUseMode.DRIVE, **fields))
+
+        self.panic.start_background_listener()
+        filler = forms.FormFiller(
+            type_text=_send_unicode_text,
+            click=lambda x, y: press(action=ComputerUseActionType.CLICK, x=x, y=y),
+            select_all=lambda: press(action=ComputerUseActionType.PRESS_KEYS, keys=["ctrl", "a"]),
+            user_is_quiet=lambda: self.wait_until_user_rests(4.0),
+            panic=self.panic,
+        )
+        self._form_hwnd = self._front_window()
+        results = forms.fill_form(values, filler, private_windows)
+        self.reset_drive_baseline()
+        return results
 
     def _detect_user_interference(self) -> Optional[str]:
         if self._user_is_idle():
@@ -525,7 +572,12 @@ class ComputerUseDriver:
             if element and element.control_type in _COMMAND_TYPES and len(element.label) <= 60:
                 return self.gate.evaluate(action.model_copy(update={"target_label": element.label}))
         if action.action in _KEYBOARD_ACTIONS:
-            return self.gate.evaluate_focus(action, self._focus())
+            focus = self._focus()
+            risky, reason = self.gate.evaluate_focus(action, focus)
+            enter = "\n" in (action.text or "") or any(k.strip().lower() in ("enter", "return") for k in action.keys)
+            if not risky and enter and self._form_hwnd and self._front_window() == self._form_hwnd and focus.control_type == "edit":
+                return True, SUBMITTING
+            return risky, reason
         return False, None
 
     def execute(self, action: ComputerUseAction) -> ComputerUseResult:
@@ -596,6 +648,26 @@ class ComputerUseDriver:
                 planned_events=planned,
                 annotation=ann,
             )
+
+        # Typing into a named field: put the cursor there first, unless the user is busy with the mouse or keyboard.
+        if action.mode == ComputerUseMode.DRIVE and action.action == ComputerUseActionType.TYPE_TEXT and action.target_query:
+            if action.target_hwnd:
+                self._raise_window(action.target_hwnd)
+            if not self._detect_user_interference():
+                focused, names = self._focus_field(action.target_query)
+                if not focused:
+                    return ComputerUseResult(
+                        ok=False,
+                        mode=action.mode,
+                        action=action.action,
+                        status="not_found",
+                        message=(
+                            f"No text field named '{action.target_query}' could be selected, so nothing was typed. "
+                            + (f"Fields here: {', '.join(names)}." if names else "Click the field first, then type without target_query.")
+                        ),
+                        planned_events=planned,
+                    )
+                self.reset_drive_baseline()
 
         # 4. Hardcoded safety gate for background & drive modes
         if self._is_live:

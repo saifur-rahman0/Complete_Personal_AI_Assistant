@@ -273,3 +273,10 @@
 [2026-12-23 23:23:28] [windows-agent]   "error": {
 [2026-12-23 23:23:28] [windows-agent]     "code": 429,
 [2026-12-23 23:23:28] [windows-agent]     "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error,)
+[2026-12-24 00:02:42] [windows-agent] 2026-12-24 00:02:42,256 [INFO] windows_agent: Claiming task af087c11-b95c-4031-9980-33fd1e8513e1 [priority=normal]: File Action: Find In Files
+[2026-12-24 00:02:42] [windows-agent] 2026-12-24 00:02:42,260 [INFO] windows_agent.executor: Starting execution of task af087c11-b95c-4031-9980-33fd1e8513e1: 'File Action: Find In Files'
+[2026-12-24 00:03:41] [windows-agent] 2026-12-24 00:03:41,903 [INFO] windows_agent: Claiming task b982862f-33bb-40a4-8376-3213475ec669 [priority=high]: File Agent: List Directory
+[2026-12-24 00:03:41] [windows-agent] 2026-12-24 00:03:41,904 [INFO] windows_agent.executor: Starting execution of task b982862f-33bb-40a4-8376-3213475ec669: 'File Agent: List Directory'
+[2026-12-24 00:06:25] [windows-agent] 2026-12-24 00:06:25,312 [INFO] windows_agent: Claiming task e3e60473-1e4f-405f-8831-62b9dabd1c85 [priority=normal]: Desktop Action: System Telemetry
+[2026-12-24 00:06:25] [windows-agent] 2026-12-24 00:06:25,312 [INFO] windows_agent.executor: Starting execution of task e3e60473-1e4f-405f-8831-62b9dabd1c85: 'Desktop Action: System Telemetry'
+[2026-12-24 00:10:23] [windows-agent] 2026-12-24 00:10:23,961 [INFO] windows_agent: Stopping Windows Agent worker...

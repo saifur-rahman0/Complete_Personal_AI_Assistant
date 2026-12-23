@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+from pathlib import Path
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -223,6 +225,16 @@ def _format_file_url(path: str) -> str:
     return f"file://{norm_path}"
 
 
+# The Windows agent stops after this many entries.
+_MOST_LISTED, _MOST_FOUND = 300, 150
+
+
+def _counts(files: List[Dict[str, Any]], limit: int) -> Dict[str, Any]:
+    """Exact numbers, because the model only sees the first entries and counts badly."""
+    kinds = Counter("folders" if f.get("is_directory") else (Path(str(f.get("name") or "")).suffix.lower() or "no extension") for f in files)
+    return {"total": len(files), "counts_by_type": dict(kinds.most_common()), "counts_complete": len(files) < limit}
+
+
 def _short_date(iso_str: Optional[str]) -> str:
     if not iso_str:
         return ""
@@ -309,7 +321,8 @@ YOU decide which tool to call step-by-step until you verify the exact answer fro
 5. When presenting found files or folders, ALWAYS format each match as a clickable markdown link:
    `• [exact_file_name](file:///D:/path/to/file) — size • YYYY-MM-DD` (use `📁 ` prefix for folders).
    Include a `  > Snippet: ...` line when quoting document contents.
-6. Reply in the user's language (warm Bangla/Banglish if asked in Bangla/Banglish, clear English if English)."""
+6. For "how many files" list the folder once and answer from `counts_by_type`; when `counts_complete` is false, say "at least".
+7. Reply in the user's language (warm Bangla/Banglish if asked in Bangla/Banglish, clear English if English)."""
 
 
 class AutonomousFileAgent:
@@ -476,7 +489,7 @@ class AutonomousFileAgent:
         for f in chosen:
             name = str(f.get("name") or "item")
             path = str(f.get("path") or "")
-            is_dir = bool(f.get("is_dir"))
+            is_dir = bool(f.get("is_directory"))
             size_fmt = "Folder" if is_dir else str(f.get("size_formatted") or "")
             prefix = "📁 " if is_dir else "• "
             suffix = f" — {size_fmt}" if size_fmt else ""
@@ -553,12 +566,12 @@ class AutonomousFileAgent:
                         "name": f.get("name"),
                         "path": f.get("path"),
                         "file_url": _format_file_url(str(f.get("path") or "")),
-                        "is_dir": bool(f.get("is_dir")),
+                        "is_dir": bool(f.get("is_directory")),
                         "size_formatted": f.get("size_formatted", ""),
                     }
                     for f in files[:60]
                 ],
-                "total_returned": len(files),
+                **_counts(files, _MOST_LISTED),
             }, t
 
         if name == "search_files":
@@ -582,12 +595,12 @@ class AutonomousFileAgent:
                         "name": f.get("name"),
                         "path": f.get("path"),
                         "file_url": _format_file_url(str(f.get("path") or "")),
-                        "is_dir": bool(f.get("is_dir")),
+                        "is_dir": bool(f.get("is_directory")),
                         "size_formatted": f.get("size_formatted", ""),
                     }
                     for f in files[:60]
                 ],
-                "total_returned": len(files),
+                **_counts(files, _MOST_FOUND),
             }, t
 
         if name == "read_file_content":

@@ -1,3 +1,21 @@
-from contracts.visuals.models import Visual, VisualItem, VisualKind, VisualLink
+from contracts.visuals.models import (
+    DRAWING_HEIGHT,
+    DRAWING_WIDTH,
+    MAX_SHAPES,
+    Visual,
+    VisualItem,
+    VisualKind,
+    VisualLink,
+    VisualShape,
+)
 
-__all__ = ["Visual", "VisualItem", "VisualKind", "VisualLink"]
+__all__ = [
+    "DRAWING_HEIGHT",
+    "DRAWING_WIDTH",
+    "MAX_SHAPES",
+    "Visual",
+    "VisualItem",
+    "VisualKind",
+    "VisualLink",
+    "VisualShape",
+]

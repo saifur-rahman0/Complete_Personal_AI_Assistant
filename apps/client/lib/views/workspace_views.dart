@@ -565,8 +565,6 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
   final Map<String, bool> _savingTier = {};
   bool _suppressControllerEvents = false;
 
-  String _selectedCategory = 'preference';
-  String _selectedTier = 'long_term';
   String _activeTabFilter = 'all'; // all, long_term, short_term, working, archival, events
   String _searchQuery = '';
   bool _showComposer = false;
@@ -710,11 +708,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     final text = _contentController.text.trim();
     if (text.isEmpty) return;
     setState(() => _isSaving = true);
-    final created = await apiService.storeMemory(
-      content: text,
-      category: _selectedCategory,
-      tier: _selectedTier,
-    );
+    final created = await apiService.storeMemory(content: text);
     if (!mounted) return;
     setState(() => _isSaving = false);
 
@@ -812,6 +806,43 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     if (confirmed == true && mounted) {
       await _saveTierDocument(meta.key, '', customSuccessMessage: 'Cleared ${meta.title}.');
     }
+  }
+
+  Future<void> _shrinkArchive() async {
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String text, {bool failed = false}) => messenger.showSnackBar(
+          SnackBar(content: Text(text), backgroundColor: failed ? Colors.redAccent : HudColors.tealDeep),
+        );
+    final found = await apiService.cleanMemoryArchive(confirmed: false);
+    if (!mounted) return;
+    if (found == null) return say('The archive could not be checked. Are the services running?', failed: true);
+    if (found.removable == 0) return say('Nothing useless is in the archive.');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: HudColors.panel,
+        title: const Text('Shrink the archive?', style: TextStyle(color: Colors.white, fontSize: 16)),
+        content: Text(
+          '${found.removable} old session notes and copies are deleted for good. This cannot be undone.\n'
+          '${found.kept} archived facts, preferences, rules and recent events stay.',
+          style: TextStyle(color: Colors.grey.shade300, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete old notes'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final done = await apiService.cleanMemoryArchive(confirmed: true);
+    if (!mounted) return;
+    say(done == null ? 'The archive could not be changed.' : '${done.removed} old notes deleted.', failed: done == null);
+    await widget.onRefreshMemories();
+    await _loadTierDocuments();
   }
 
   Future<void> _runConsolidation() async {
@@ -952,37 +983,13 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    DropdownButton<String>(
-                      value: _selectedTier,
-                      dropdownColor: HudColors.raised,
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                      underline: const SizedBox(),
-                      items: const [
-                        DropdownMenuItem(value: 'long_term', child: Text('Long-Term')),
-                        DropdownMenuItem(value: 'short_term', child: Text('Short-Term')),
-                        DropdownMenuItem(value: 'working', child: Text('Working')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => _selectedTier = v);
-                      },
+                    Expanded(
+                      child: Text(
+                        'One thing at a time. Jarvis works out himself whether it is a fact, a preference, a rule or a plan.',
+                        style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
+                      ),
                     ),
                     const SizedBox(width: 12),
-                    DropdownButton<String>(
-                      value: _selectedCategory,
-                      dropdownColor: HudColors.raised,
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                      underline: const SizedBox(),
-                      items: const [
-                        DropdownMenuItem(value: 'preference', child: Text('Preference')),
-                        DropdownMenuItem(value: 'fact', child: Text('Fact')),
-                        DropdownMenuItem(value: 'procedural', child: Text('Routine')),
-                        DropdownMenuItem(value: 'note', child: Text('Note')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setState(() => _selectedCategory = v);
-                      },
-                    ),
-                    const Spacer(),
                     ElevatedButton(
                       onPressed: _isSaving ? null : _saveQuickMemory,
                       style: ElevatedButton.styleFrom(
@@ -1078,6 +1085,7 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                 setState(() {});
               },
               onClear: () => _confirmAndClearTier(meta),
+              onShrink: meta.key == 'archival' ? _shrinkArchive : null,
             ),
         ],
       ],
@@ -1097,6 +1105,9 @@ class _TierDocumentBox extends StatelessWidget {
   final VoidCallback onReset;
   final VoidCallback onClear;
 
+  /// Removes only what is of no use. Null where that does not apply.
+  final VoidCallback? onShrink;
+
   const _TierDocumentBox({
     required this.meta,
     required this.controller,
@@ -1108,6 +1119,7 @@ class _TierDocumentBox extends StatelessWidget {
     required this.onSave,
     required this.onReset,
     required this.onClear,
+    this.onShrink,
   });
 
   @override
@@ -1187,6 +1199,13 @@ class _TierDocumentBox extends StatelessWidget {
                     foregroundColor: Colors.grey.shade400,
                   ),
                   child: const Text('Reset', style: TextStyle(fontSize: 12)),
+                ),
+              if (onShrink != null)
+                TextButton.icon(
+                  onPressed: (isFiltered || saving || dirty || totalLines == 0) ? null : onShrink,
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: HudColors.tealSoft),
+                  icon: const Icon(Icons.compress_rounded, size: 15),
+                  label: const Text('Shrink', style: TextStyle(fontSize: 12)),
                 ),
               TextButton.icon(
                 onPressed: (isFiltered || saving || totalLines == 0) ? null : onClear,
@@ -1888,6 +1907,14 @@ class _SettingsViewState extends State<SettingsView> {
                   subtitle: Text('He looks when it helps; the Screen switch lights up and private apps stay hidden', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
                   value: widget.characterProfile!.screenAutoEnabled,
                   onChanged: (v) => widget.onUpdateCharacter!({'screen_auto_enabled': v}),
+                ),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Ask before every chat message', style: TextStyle(color: Colors.white, fontSize: 13)),
+                  subtitle: Text('Off: Jarvis asks once per chat app in a voice conversation. Deleting, paying and submitting forms always ask', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+                  value: widget.characterProfile!.confirmEveryMessage,
+                  onChanged: (v) => widget.onUpdateCharacter!({'confirm_every_message': v}),
                 ),
                 const SizedBox(height: 8),
                 Container(

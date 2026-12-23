@@ -26,10 +26,12 @@ from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.skills import skill_registry
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
+from decision_router.form_tool import FORM_TOOLS, use_form
 from decision_router.memory_tool import MANAGE_MEMORY, MANAGE_MEMORY_TOOL, MEMORY_VOICE_RULE, TIDY, run_memory, tidy_memory
 from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PLANNER_VOICE_RULES, REPEAT_PROPERTIES, is_reading, planner_title, run_planner, without_ids
-from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, publish_visual
+from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, is_drawing, make_and_publish, publish_visual
 from decision_router.voice.echo_guard import SelfEchoGuard
+from decision_router.voice.screen_approvals import PendingAction, ScreenApprovals, is_spoken_yes
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
 from decision_router.voice.fallback_audio import fallback_audio_pipeline
 from decision_router.voice.live_sessions import live_sessions
@@ -50,14 +52,15 @@ _MAX_IDENTICAL_CLICKS = 2
 _USER_BUSY_RETRIES = 3
 _SETTLE_S = 0.45
 _USER_BUSY_WAIT_S = 1.0
-_CONFIRM_SECONDS = 120.0
+_AFTER_ALLOW_WAIT_S = 4.0
+_SAME_MESSAGE_S = 20.0
+_SPOKEN_YES_PAUSE_S = 1.2
 _INSPECT_IMAGE_WIDTH = 1280
 _LEARN_BEFORE_START_S = 4.0
 _AFTER_OPENING = (
     "Only the opening is done. If the user also asked for something in it, such as writing a text, do it now with "
     "`computer_use_action` before you answer; do not just promise it."
 )
-_MAX_PENDING_CONFIRMATIONS = 4
 # Delegated jobs outlive the voice connection that started them; this keeps their tasks referenced.
 _RUNNING_DELEGATES: "set[asyncio.Task[Any]]" = set()
 
@@ -287,19 +290,21 @@ def build_live_setup_payload(
         f"- {prosody_line}\n"
         "- Speak in SHORT, natural turns (1–2 sentences) during casual chat—never formal customer-support paragraphs.\n"
         "- Use colloquial spoken Bangla/Banglish (তুমি/তোমার, warm everyday Dhaka phrasing, natural fillers like \"হুমম…\", \"আচ্ছা…\", \"জানো…\", \"তাই না বলো?\") unless the user explicitly asks for formal আপনি. Never mix তুমি and আপনি.\n"
+        "- Speak and write only Bangla and English words. Never slip in a word or letter of Hindi, Tamil, Korean or another language.\n"
         "- Never use robotic status lines such as \"প্রসেসটা সম্পন্ন হলে জানিয়ে দেব\" or \"আমি বুঝতে পারছি আপনার অধৈর্য লাগছে\".\n"
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
         "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), look after reminders and to-do tasks (`manage_planner`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`), and live task status checks (`check_task_status`).\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`).\n"
-        "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask the user to press **Allow** in the app; the result then arrives by itself. You may look whenever it helps: `inspect_screen` turns **Screen** on by itself, so never ask the user to press it first. Only when it returns `consent_required`, tell the user what its message says. `set_screen_watch` turns Screen on or off when the user asks for that.\n"
+        "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask once, as its message says; the result then arrives by itself. Never say a message was sent before a tool said so. You may look whenever it helps: `inspect_screen` turns **Screen** on by itself, so never ask the user to press it first. Only when it returns `consent_required`, tell the user what its message says. `set_screen_watch` turns Screen on or off when the user asks for that.\n"
         "- REAL LOOK RULE: Say what is on a page, in a feed or on the screen only after `inspect_screen` showed it to you in this turn. Opening a page or scrolling shows you nothing by itself. To go through a page: look, scroll, look again, up to five times, then name the real titles and sites you saw. `text_on_screen` holds the words of the front window, such as the names in a chat list: when the user asks who or what, answer with those names instead of saying it is unclear. Opening a search page is not research: read the results with `inspect_screen` and list them, or use `research_agent`.\n"
         "- APP RULE: `desktop_action` opens any installed application, web page or window and controls sound and power. When it returns `ok: true`, it worked: say so. NEVER tell the user that something failed unless the tool returned `ok: false`.\n"
         f"{''.join(PLANNER_VOICE_RULES)}"
         f"{MEMORY_VOICE_RULE}"
         "- WEB RULE: For anything that may have changed (news, office holders, prices, dates), search with `delegate_to_agent` (`research_agent`) before answering. If a search failed and the user asks again, start a NEW search in this turn; never promise to retry later.\n"
-        "- DRAWING RULE: You CAN draw. When the user asks to see, draw or map something ('এঁকে দেখাও', 'diagram', 'chart', 'timeline'), or when steps or parts are easier to see than to hear, call `show_visual`. It appears in the app's Visual tab. After `shown: true`, explain it in one or two short sentences instead of reading every item aloud.\n"
+        "- FORM RULE: To fill in a form ('ফর্মটা পূরণ করো', 'form fill up koro'), call `read_form` first; it lists every field with what it holds. Then call `fill_form` once with all values you know. Use only what the user told you or what `recall_memory` returned; never invent a name, number, date or address. Ask for the missing required ones in one question. Passwords, codes, card, account, NID and passport numbers are typed by the user. Afterwards say which fields are filled and which are not, as the result says. Never submit without being asked: read the main values back first, then click the submit button, which asks for **Allow**.\n"
+        "- DRAWING RULE: You CAN draw. When the user asks to see, draw or map something ('এঁকে দেখাও', 'diagram', 'chart', 'timeline'), call `show_visual`. A thing, animal, place or scene (a cake, a cat, a house) is kind `drawing` with `subject`, never bars or boxes. Also draw without being asked, once per topic, when you explain something with steps, parts, dates or amounts. It appears in the app's Visual tab. After `shown: true`, explain it in one or two short sentences instead of reading every item aloud. If the user says a picture is wrong, believe them and call it again with `change_last: true`; never insist that it is fine.\n"
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
         "- `delegate_to_agent` goals must stand alone: write them in English and include every name, username, URL and folder from the conversation. Specialists cannot hear the conversation.\n"
         "- When the user asks whether a document CONTAINS something ('আমার সিভিতে গিটহাব লিংক আছে?'), call `find_info_in_files`. `search_indexed_files` only lists files, so NEVER say you checked inside a file after using only that.\n"
@@ -562,7 +567,8 @@ def build_live_setup_payload(
                                 "Do one thing on the user's screen: `click`, `double_click`, `right_click`, `move`, `drag`, "
                                 "`scroll`, `type_text`, `press_keys` or `focus_window`. Name the target with `target_query` "
                                 "whenever it has a name; x/y (0..999 grid) are only for things without one. "
-                                "`type_text` goes to the field that has the cursor, so click the field first."
+                                "`type_text` with `target_query` puts the cursor into that text field by itself; without it the text goes where the "
+                                "cursor is. To write and send a chat message, call it once with `submit: true`. For forms use `fill_form`."
                             ),
                             "parameters": {
                                 "type": "OBJECT",
@@ -583,6 +589,7 @@ def build_live_setup_payload(
                                 "required": ["action"],
                             },
                         },
+                        *FORM_TOOLS,
                         {
                             "name": "set_computer_use_mode",
                             "description": "Turn screen control off (dry_run = Preview) or to showing only (guide). The user turns it on with the switch in the top bar.",
@@ -720,7 +727,10 @@ def _execute_screen_action(action: Any, *, approved: bool = False) -> Any:
 
     result = None
     for attempt in range(_USER_BUSY_RETRIES + 1):
-        if attempt:
+        if approved:
+            # The hand that pressed Allow is still on the mouse; that must not count as the user taking over.
+            computer_use_driver.wait_until_user_rests(_AFTER_ALLOW_WAIT_S)
+        elif attempt:
             time.sleep(_USER_BUSY_WAIT_S)
         if approved:
             approval_id = f"screen_{uuid4().hex[:12]}"
@@ -732,6 +742,36 @@ def _execute_screen_action(action: Any, *, approved: bool = False) -> Any:
         if result.status != "paused_user_input":
             break
     return result
+
+
+def _chat_in_front() -> str:
+    """The chat program whose window is in front, or an empty text."""
+    from windows_agent.actions.panic_guard import chat_app
+    from windows_agent.actions.ui_elements import focused_control
+
+    return chat_app(focused_control().window_title)
+
+
+def _still_in_field(screen_after: Optional[Dict[str, Any]], message: str) -> bool:
+    """True when the text is still where it was typed, which means that Enter did not send it."""
+    left = " ".join(str((screen_after or {}).get("field_contains") or "").split())
+    return bool(message.strip()) and left[:150] == " ".join(message.split())[:150]
+
+
+def _approval_question(action: Any, chat: str, message: str) -> str:
+    if chat:
+        shown = " ".join(message.split())
+        return f"Send this message in {chat.capitalize()}? \"{shown[:120]}{'…' if len(shown) > 120 else ''}\""
+    target = action.target_query or action.target_label or " + ".join(action.keys) or "here"
+    return f"Allow: {action.action.value.replace('_', ' ')} {target}?"
+
+
+_ASK_ONCE = (
+    "Ask the user once, in a few words, to press **Allow** or to say 'পাঠাও'. It is then sent by itself and you are told the result. "
+    "Do not type or press anything again meanwhile, and do not say it was sent."
+)
+_ASK_ALLOW = "Ask the user once to press **Allow** in the app. The result then arrives by itself; do not call this again meanwhile."
+_NOT_SENT = "Enter was pressed, but the text is still in the field, so the message was NOT sent."
 
 
 async def relay_live_voice_session(
@@ -786,8 +826,11 @@ async def relay_live_voice_session(
     session_screen_mode = "dry_run"
     # True after the user switched Screen off during this conversation: then it stays off until they agree again.
     screen_declined = False
-    # Risky screen actions that wait for the user's Allow button: id -> (action, expiry).
-    pending_screen_actions: "OrderedDict[str, Tuple[Any, float]]" = OrderedDict()
+    approvals = ScreenApprovals()
+    last_typed = ""
+    last_sent: Tuple[str, float] = ("", 0.0)
+    words_since_question = ""  # what the user is saying, to recognise a spoken yes
+    user_finished = True
     _clear_emergency_stop()  # ending the previous session set it; a new session is a new request
 
     def _abort_active_screen_work(reason: str) -> None:
@@ -1067,24 +1110,51 @@ async def relay_live_voice_session(
                 "Tell the user this reminder now in one or two short, warm sentences. Do not call any tool."
             )
 
-        async def _resolve_screen_confirmation(confirm_id: str, allowed: bool) -> None:
-            """Runs or drops a risky screen action after the user pressed Allow or Deny."""
-            action, expires = pending_screen_actions.pop(confirm_id, (None, 0.0))
+        async def _resolve_screen_confirmation(confirm_id: str, allowed: bool, *, spoken: bool = False) -> None:
+            """Runs or drops a risky screen action after the user pressed Allow or Deny, or said yes to a message."""
+            nonlocal last_sent
+            pending = approvals.take(confirm_id)
             done = False
-            if action is None or time.monotonic() > expires:
+            if pending is None:
                 outcome = "The request had expired, so nothing was done."
             elif not allowed:
                 outcome = "The user pressed Deny, so nothing was done."
             else:
-                result = await asyncio.to_thread(_execute_screen_action, action, approved=True)
+                approvals.allow_chat(pending.chat)
+                result = await asyncio.to_thread(_execute_screen_action, pending.action, approved=True)
                 done = result.ok and result.status == "executed"
-                outcome = f"The user pressed Allow. {'Done' if done else 'Not done'}: {result.message}"
-            if action is not None:
+                problem = result.message
+                if done and pending.chat and _still_in_field(await asyncio.to_thread(_screen_after_action), pending.text):
+                    done, problem = False, _NOT_SENT
+                if done and pending.chat:
+                    last_sent = (pending.text, time.monotonic())
+                outcome = f"The user {'said yes' if spoken else 'pressed Allow'}. {'Done' if done else 'Not done'}: {problem}"
+            if pending is not None:
                 agent_orchestrator.mark_worker_finished(AgentRole.SCREEN_AGENT.value, summary=outcome, failed=not done)
             logger.info("Screen confirmation %s allowed=%s: %s", confirm_id, allowed, outcome)
-            await client_ws.send_json({"type": "screen_event", "event": "screen_action_executed", "label": outcome})
+            await client_ws.send_json({
+                "type": "screen_event", "event": "screen_action_executed", "label": outcome, "resolved_confirm_id": confirm_id,
+            })
             await _wait_until_quiet()
             await _inject_system_turn(f"[SYSTEM UPDATE — screen action] {outcome} Tell the user in one short sentence.")
+
+        async def _check_spoken_yes(pending: PendingAction, heard: str) -> None:
+            """Sends the waiting message when the user's whole sentence was a yes. Waits first, since a 'না' may still follow."""
+            await asyncio.sleep(_SPOKEN_YES_PAUSE_S)
+            if heard == words_since_question and approvals.waiting_message() is pending:
+                await _resolve_screen_confirmation(pending.confirm_id, True, spoken=True)
+
+        async def _draw_picture(args: Dict[str, Any]) -> None:
+            """Draws while the conversation goes on, then tells the model what really happened."""
+            visual, problem = await asyncio.to_thread(make_and_publish, args)
+            outcome = (
+                f"The picture '{visual.title}' is now in the Visual tab. Tell the user in one short sentence. You have not seen it "
+                "yourself, so ask what to change instead of praising it."
+                if visual
+                else f"The picture was NOT drawn: {problem} Tell the user so in one short sentence."
+            )
+            await _wait_until_quiet()
+            await _inject_system_turn(f"[SYSTEM UPDATE — picture] {outcome} Do not call any tool.")
 
         async def _client_to_gemini() -> None:
             nonlocal session_screen_consent, session_screen_watch, session_screen_mode, screen_declined
@@ -1184,7 +1254,7 @@ async def relay_live_voice_session(
 
         async def _run_tool_call(tool_call: Dict[str, Any]) -> None:
             """Runs one tool request off the receive loop, so speech and interruptions keep flowing meanwhile."""
-            nonlocal session_screen_mode, screen_geometry, last_click, identical_clicks
+            nonlocal session_screen_mode, screen_geometry, last_click, identical_clicks, last_typed, last_sent, words_since_question
             call_ws = gemini_ws
             responses: List[Dict[str, Any]] = []
             async with tool_lock:
@@ -1445,6 +1515,22 @@ async def relay_live_voice_session(
                                 },
                             })
                             _launch_bg_delegate(agent_role, goal, wf_id)
+                        elif fn_name == SHOW_VISUAL and is_drawing(args):
+                            draw_task = asyncio.create_task(_draw_picture(args))
+                            tool_tasks.add(draw_task)
+                            draw_task.add_done_callback(tool_tasks.discard)
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {
+                                    "shown": False,
+                                    "started": True,
+                                    "message": (
+                                        "The picture is being drawn and takes about 10 to 30 seconds. Say in a few words that you "
+                                        "are drawing it. You are told when it is on the screen; until then do not say it is."
+                                    ),
+                                },
+                            })
                         elif fn_name == SHOW_VISUAL:
                             try:
                                 visual = build_visual(args)
@@ -1784,11 +1870,24 @@ async def relay_live_voice_session(
                                 })
                             except Exception as e:
                                 responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
+                        elif fn_name in ("read_form", "fill_form"):
+                            refusal = await _set_screen_watch(True, user_agreed=args.get("user_agreed") is True)
+                            response = (
+                                {"ok": False, "consent_required": True, "message": refusal}
+                                if refusal
+                                else await asyncio.to_thread(use_form, fn_name, args, session_screen_mode)
+                            )
+                            if response.get("summary"):
+                                await client_ws.send_json({
+                                    "type": "screen_event", "event": "screen_action_executed", "label": response.pop("summary"),
+                                })
+                            responses.append({"id": fn_id, "name": fn_name, "response": response})
                         elif fn_name == "computer_use_action":
                             try:
                                 from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode
                                 from windows_agent.actions.computer_use import resolve_screen_point
                                 from windows_agent.actions.gui_grounding import get_primary_screen_size
+                                from windows_agent.actions.panic_guard import SENDING
 
                                 # The mode is the user's choice; the model cannot give itself more control per call.
                                 eff_mode = ComputerUseMode(session_screen_mode)
@@ -1834,6 +1933,37 @@ async def relay_live_voice_session(
                                         },
                                     })
                                     continue
+                                if (
+                                    cu_act.action == ComputerUseActionType.TYPE_TEXT
+                                    and (waiting := approvals.waiting_message())
+                                    and cu_act.text == waiting.text
+                                ):
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {
+                                            "ok": False,
+                                            "actually_executed": False,
+                                            "status": "confirmation_required",
+                                            "message": f"This text is already typed. {_ASK_ONCE}",
+                                        },
+                                    })
+                                    continue
+                                if (
+                                    cu_act.action == ComputerUseActionType.TYPE_TEXT
+                                    and cu_act.text == last_sent[0]
+                                    and time.monotonic() - last_sent[1] < _SAME_MESSAGE_S
+                                ):
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {
+                                            "ok": False,
+                                            "actually_executed": False,
+                                            "message": "Exactly this message was sent a moment ago, so it was not typed again.",
+                                        },
+                                    })
+                                    continue
                                 action_title = screen_action_title(args)
                                 agent_orchestrator.mark_worker_started(AgentRole.SCREEN_AGENT.value, task_title=action_title)
                                 res = await asyncio.to_thread(_execute_screen_action, cu_act)
@@ -1851,19 +1981,30 @@ async def relay_live_voice_session(
                                     )
                                     res = await asyncio.to_thread(_execute_screen_action, cu_act)
                                     res.message = f"{typed_message}. {res.message}"
-                                confirm_id = None
+                                if args.get("text") and res.status in ("executed", "confirmation_required"):
+                                    last_typed = str(args["text"])
+                                confirm_id, newly_asked, chat = None, False, ""
+                                if res.status == "confirmation_required" and res.safety_reason == SENDING:
+                                    chat = await asyncio.to_thread(_chat_in_front)
+                                    if approvals.covers(chat) and not character_store.get().confirm_every_message:
+                                        res = await asyncio.to_thread(_execute_screen_action, cu_act, approved=True)
                                 if res.status == "confirmation_required":
                                     from windows_agent.actions.ui_elements import foreground_window
 
-                                    confirm_id = f"confirm_{uuid4().hex[:10]}"
                                     # Pressing Allow moves the focus to this app, so remember where the action belongs.
-                                    target = cu_act.target_hwnd or (None if cu_act.target_query else foreground_window())
-                                    pending_screen_actions[confirm_id] = (
-                                        cu_act.model_copy(update={"target_hwnd": target or None}),
-                                        time.monotonic() + _CONFIRM_SECONDS,
+                                    target = cu_act.target_hwnd or (
+                                        None
+                                        if cu_act.target_query and cu_act.action != ComputerUseActionType.TYPE_TEXT
+                                        else foreground_window()
                                     )
-                                    while len(pending_screen_actions) > _MAX_PENDING_CONFIRMATIONS:
-                                        pending_screen_actions.popitem(last=False)
+                                    waiting, newly_asked = approvals.ask(
+                                        cu_act.model_copy(update={"target_hwnd": target or None}),
+                                        chat=chat,
+                                        text=last_typed if chat else "",
+                                    )
+                                    confirm_id = waiting.confirm_id
+                                    words_since_question = "" if newly_asked else words_since_question
+                                    res.message = f"NOT done yet. {_ASK_ONCE if chat else _ASK_ALLOW}"
                                 if is_click and res.status == "executed":
                                     identical_clicks = identical_clicks + 1 if click_key == last_click else 1
                                     last_click = click_key
@@ -1883,22 +2024,23 @@ async def relay_live_voice_session(
                                     if res.requires_confirmation
                                     else ("blocked" if res.status == "aborted" else "allowed")
                                 )
-                                await client_ws.send_json({
-                                    "type": "screen_event",
-                                    "event": "safety_confirm_required" if confirm_id else "screen_action_executed",
-                                    "confirm_id": confirm_id,
-                                    "label": (
-                                        f"Allow: {cu_act.action.value.replace('_', ' ')} "
-                                        f"{cu_act.target_query or cu_act.target_label or ' + '.join(cu_act.keys) or 'here'}?"
-                                        if confirm_id
-                                        else res.message
-                                    ),
-                                    "safety_decision": safety_decision,
-                                    "requires_confirmation": confirm_id is not None,
-                                    "target_x": res.annotation.x if res.annotation else cu_act.x,
-                                    "target_y": res.annotation.y if res.annotation else cu_act.y,
-                                    "guide_label": res.annotation.label if res.annotation else None,
-                                })
+                                screen_after = await asyncio.to_thread(_screen_after_action) if res.status == "executed" else None
+                                if chat and res.status == "executed" and _still_in_field(screen_after, last_typed):
+                                    res = res.model_copy(update={"ok": False, "status": "failed", "message": _NOT_SENT})
+                                elif chat and res.status == "executed":
+                                    last_sent = (last_typed, time.monotonic())
+                                if confirm_id is None or newly_asked:
+                                    await client_ws.send_json({
+                                        "type": "screen_event",
+                                        "event": "safety_confirm_required" if confirm_id else "screen_action_executed",
+                                        "confirm_id": confirm_id,
+                                        "label": _approval_question(cu_act, chat, last_typed) if confirm_id else res.message,
+                                        "safety_decision": safety_decision,
+                                        "requires_confirmation": confirm_id is not None,
+                                        "target_x": res.annotation.x if res.annotation else cu_act.x,
+                                        "target_y": res.annotation.y if res.annotation else cu_act.y,
+                                        "guide_label": res.annotation.label if res.annotation else None,
+                                    })
                                 responses.append({
                                     "id": fn_id,
                                     "name": fn_name,
@@ -1911,9 +2053,7 @@ async def relay_live_voice_session(
                                         "x": raw_x,
                                         "y": raw_y,
                                         "message": res.message,
-                                        "screen_after": (
-                                            await asyncio.to_thread(_screen_after_action) if res.status == "executed" else None
-                                        ),
+                                        "screen_after": screen_after,
                                         "requires_confirmation": res.requires_confirmation,
                                     },
                                 })
@@ -1977,6 +2117,7 @@ async def relay_live_voice_session(
         async def _pump_upstream(upstream: aiohttp.ClientWebSocketResponse) -> None:
             """Forwards Gemini events until this connection ends or has to be replaced."""
             nonlocal turn_called_tool, resume_handle, go_away_pending, nudge_pending, system_turn_pending
+            nonlocal words_since_question, user_finished
             async for msg in upstream:
                 if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
@@ -2018,6 +2159,13 @@ async def relay_live_voice_session(
                             elif not turn_user_buf:
                                 _clear_emergency_stop()  # a new request after a stop
                             turn_user_buf.append(in_tx)
+                            words_since_question = in_tx if user_finished else words_since_question + in_tx
+                            user_finished = False
+                            waiting = approvals.waiting_message()
+                            if waiting and is_spoken_yes(words_since_question):
+                                yes_task = asyncio.create_task(_check_spoken_yes(waiting, words_since_question))
+                                tool_tasks.add(yes_task)
+                                yes_task.add_done_callback(tool_tasks.discard)
                             await client_ws.send_json({"type": "input_transcript", "text": in_tx})
 
                     out_tx = (sc.get("outputTranscription") or {}).get("text")
@@ -2041,6 +2189,7 @@ async def relay_live_voice_session(
                         echo_guard.mark_ai_stopped()
                         await client_ws.send_json({"type": "interrupted"})
                     if sc.get("turnComplete"):
+                        user_finished = True
                         echo_guard.mark_ai_stopped()
                         u_txt = "".join(turn_user_buf).strip()
                         a_txt = "".join(turn_assistant_buf).strip()

@@ -26,7 +26,7 @@ from decision_router.desktop_tool import build_desktop_payload
 from decision_router.memory_tool import MANAGE_MEMORY, run_memory
 from decision_router.planner_tool import MANAGE_PLANNER, fix_bangla, is_planner_request, planner_title, repeat_label, repeat_rule, run_planner, without_ids
 from decision_router.screen_look import LOOK_AT_SCREEN, look_at_screen
-from decision_router.visuals import SHOW_VISUAL, build_visual, is_visual_request, publish_visual
+from decision_router.visuals import SHOW_VISUAL, is_drawing, is_visual_request, make_visual, publish_visual
 from decision_router.memory_coordinator import memory_coordinator
 
 _INTENT_TO_AGENT_ROLE: Dict[IntentType, str] = {
@@ -567,11 +567,13 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
 
 
 def _draw_visual(args: Dict[str, Any]) -> str:
-    """Shows a diagram in the app and returns the chat reply for it."""
+    """Shows a diagram or picture in the app and returns the chat reply for it."""
     try:
-        visual = build_visual(args)
+        visual = make_visual(args)
     except ValueError as e:
         logger.info("Diagram from the model was not usable: %s", e)
+        if is_drawing(args):
+            return "I could not draw that picture right now, so nothing new is in the Visual tab. Please ask me again in a minute."
         return "I tried to draw that, but the diagram came out incomplete. Please ask me again."
     if not publish_visual(visual):
         return "I made the diagram, but could not send it to the app."

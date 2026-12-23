@@ -197,6 +197,27 @@ void main() {
     expect(tester.takeException(), isNull);
   }, skip: !hasFonts);
 
+  testWidgets('A list of files keeps the names readable in the narrow chat column', (tester) async {
+    await tester.runAsync(_loadWindowsFonts);
+    final list = [
+      'Files found in your **Documents and workspace folders**: 3 items',
+      for (final name in ['Applicant_CV_final.pdf', 'Another person resume.docx', 'notes.txt'])
+        '- 📄 [$name](file:///C:/Users/me/Documents/${Uri.encodeComponent(name)}) — `129,050 bytes • 2026-12-11`',
+    ].join('\n');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Center(
+            child: SizedBox(width: 300, child: DynamicChatBubble(message: {'role': 'assistant', 'text': list})),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byTooltip('Quick Actions'), findsNWidgets(3));
+    expect(tester.getSize(find.text('Applicant_CV_final.pdf')).width, greaterThan(100));
+  }, skip: !hasFonts);
+
   for (final size in const [Size(1920, 1000), Size(1280, 680), Size(1090, 560), Size(900, 640), Size(420, 760)]) {
     testWidgets('Every page fits a ${size.width.toInt()}x${size.height.toInt()} window', (tester) async {
       await tester.runAsync(_loadWindowsFonts);

@@ -3,6 +3,7 @@ import logging
 from typing import Any, Dict, List, Optional
 import uuid
 from contracts.memory.models import (
+    ArchiveCleanResponse,
     MemoryApplyRequest,
     MemoryApplyResponse,
     MemoryCategory,
@@ -24,6 +25,7 @@ from automation_service.domain.memory_budget import (
     is_durable_fact,
     summarize_session_turns,
 )
+from automation_service.domain.memory_sorting import sort_memory
 from automation_service.repository.in_memory import memory_repo
 from automation_service.repository.memory_scoring import (
     cosine_similarity,
@@ -58,6 +60,10 @@ def is_recallable(entry: MemoryEntryResponse) -> bool:
     return not any((entry.metadata or {}).get(key) for key in _NEVER_RECALLED)
 
 
+# Archived events may still be asked about for a while.
+_KEEP_EVENTS_DAYS = 14
+
+
 def _slot_of(entry: MemoryEntryResponse) -> str:
     return str((entry.metadata or {}).get("slot_key") or "").strip().lower()
 
@@ -82,6 +88,9 @@ class ContextualMemoryStore:
     def store_memory(self, req: MemoryEntryCreate) -> MemoryEntryResponse:
         repo = self._get_repo()
         now = datetime.now(timezone.utc)
+        if req.category is None:
+            kind, usual_tier = sort_memory(req.content)
+            req = req.model_copy(update={"category": kind, "tier": req.tier or usual_tier})
         target_tier = infer_tier(req.category, req.tier)
 
         # 0. Strict fact gate for auto-learned Long-Term Memory entries
@@ -543,6 +552,25 @@ class ContextualMemoryStore:
             expired_working_count=expired_working,
             notes=notes,
         )
+
+    def clean_archive(self, *, confirmed: bool) -> ArchiveCleanResponse:
+        """
+        Deletes what the archive holds without any use: notes of finished sessions, copies that live on in another entry, and
+        old events. Facts, preferences and rules stay. Only counts until the user confirmed it, because it cannot be undone.
+        """
+        repo = self._get_repo()
+        old_event = datetime.now(timezone.utc) - timedelta(days=_KEEP_EVENTS_DAYS)
+        archived = [e for e in repo.list(include_archived=True) if e.archived]
+        useless = [
+            e for e in archived
+            if e.category in (MemoryCategory.CONTEXT, MemoryCategory.REASONING)
+            or (e.metadata or {}).get("replaced_by") or (e.metadata or {}).get("noise")
+            or (e.category == MemoryCategory.EPISODIC and _aware(e.updated_at) < old_event)
+        ]
+        removed = sum(repo.delete(e.id) for e in useless) if confirmed else 0
+        if removed:
+            repo.log_event("archive_cleaned", f"The user removed {removed} old notes and copies from the archive for good")
+        return ArchiveCleanResponse(removable=len(useless), kept=len(archived) - len(useless), removed=removed)
 
     def _archive_replaced(self, entry: MemoryEntryResponse, replaced_by: str) -> None:
         self._get_repo().save(

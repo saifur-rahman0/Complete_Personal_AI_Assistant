@@ -160,6 +160,9 @@ class _HomeViewState extends State<HomeView> {
         } else if (evType == 'safety_confirm_required') {
           _screenOverlayStatus = 'Paused';
         }
+        // Answered by voice: the Allow button for it must go away.
+        final resolved = ev['resolved_confirm_id'];
+        if (resolved != null) _screenSteps.removeWhere((s) => s.confirmId == resolved);
         _screenSteps.add(
           ScreenCompanionStep(
             id: 'srv_${DateTime.now().microsecondsSinceEpoch}',
@@ -1405,6 +1408,7 @@ class _HomeViewState extends State<HomeView> {
       onDeleteVisual: _deleteVisual,
       visualSuggestions: [
         for (final prompt in const [
+          'Draw a birthday cake with candles',
           'Draw how the water cycle works',
           'Make a timeline of the Moon landings',
           'Make a mind map about learning Python',

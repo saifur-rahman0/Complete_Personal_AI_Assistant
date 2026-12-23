@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/command_hub.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/visual_drawing.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/visual_layout.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/visual_view.dart';
 
@@ -36,7 +37,7 @@ void main() {
   const tea = [VisualLink(0, 1), VisualLink(1, 2, label: 'Yes'), VisualLink(1, 0, label: 'No'), VisualLink(0, 3), VisualLink(3, 4), VisualLink(2, 4)];
 
   final diagrams = {
-    for (final kind in VisualKind.values.where((k) => k != VisualKind.bars))
+    for (final kind in VisualKind.values.where((k) => k != VisualKind.bars && k != VisualKind.drawing))
       for (final count in const [2, 3, 7, 12]) '${kind.name} with $count items': _diagram(kind, count),
     'long flow with jumps': _diagram(
       VisualKind.flow,
@@ -120,6 +121,47 @@ void main() {
     expect(VisualDiagram.tryParse({...good, 'items': []}), isNull);
     expect(VisualDiagram.tryParse({...good, 'items': ['x', 'y']}), isNull);
     expect(VisualDiagram.tryParse('text'), isNull);
+  });
+
+  test('A picture is read as shapes', () {
+    final picture = {
+      'id': 'vis_2',
+      'kind': 'drawing',
+      'title': 'Cake',
+      'items': [],
+      'shapes': [
+        {'path': 'M10 20L30 20C30 30 10 30 10 20Z', 'fill': '#ff8800', 'fill_opacity': 0.5},
+        {'text': 'Happy Birthday', 'x': 160, 'y': 40, 'anchor': 'middle', 'fill': 'red; drop'},
+      ],
+    };
+    final cake = VisualDiagram.tryParse(picture)!;
+    expect(cake.shapes.first.fill, const Color(0xFFFF8800));
+    expect(cake.shapes.last.fill, isNull);
+    expect(parseVisualPath(cake.shapes.first.path).getBounds().left, 10);
+    expect(parseVisualPath('M1 1L5').getBounds().width, 0);
+    expect(parseVisualPath('nonsense 1 2').getBounds(), Rect.zero);
+    expect(VisualDiagram.tryParse({...picture, 'shapes': []}), isNull);
+  });
+
+  testWidgets('A picture is painted and keeps its proportions', (tester) async {
+    const cake = VisualDiagram(
+      id: 'c',
+      kind: VisualKind.drawing,
+      title: 'Cake',
+      shapes: [
+        VisualShape(path: 'M100 100L220 100L220 180L100 180Z', fill: Color(0xFFFF0000), stroke: Color(0xFFFFFFFF), strokeWidth: 2),
+        VisualShape(text: 'শুভ জন্মদিন', x: 160, y: 60, anchor: 'middle', fill: Color(0xFFFFFFFF)),
+      ],
+    );
+    await tester.pumpWidget(
+      const MaterialApp(home: Material(child: Center(child: SizedBox(width: 560, height: 220, child: VisualView(visual: cake))))),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final drawn = tester.getSize(find.descendant(of: find.byType(AspectRatio), matching: find.byType(CustomPaint)));
+    expect(drawn.height, 220);
+    expect(drawn.width, closeTo(352, 0.5));
+    expect(find.descendant(of: find.byType(AspectRatio), matching: find.byType(CustomPaint)), paints..path(color: const Color(0xFFFF0000)));
   });
 
   test('Numbers are easy to read', () {

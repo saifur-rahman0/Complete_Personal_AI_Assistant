@@ -1012,3 +1012,84 @@
 [2026-12-23 23:31:05] [web-research] INFO:     127.0.0.1:7108 - "GET /health HTTP/1.1" 200 OK
 [2026-12-23 23:54:10] [web-research] INFO:     127.0.0.1:7493 - "GET /health HTTP/1.1" 200 OK
 [2026-12-23 23:57:10] [web-research] INFO:     127.0.0.1:7723 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:09] [web-research] INFO:     127.0.0.1:1509 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:12] [web-research] INFO:     127.0.0.1:1528 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:14] [web-research] INFO:     127.0.0.1:1545 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:17] [web-research] INFO:     127.0.0.1:1563 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:20] [web-research] INFO:     127.0.0.1:1584 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:23] [web-research] INFO:     127.0.0.1:1602 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:33] [web-research] INFO:     127.0.0.1:1639 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:35] [web-research] INFO:     127.0.0.1:1658 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:39] [web-research] INFO:     127.0.0.1:1682 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:41] [web-research] INFO:     127.0.0.1:1698 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:42] [web-research] INFO:     127.0.0.1:1715 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:48] [web-research] INFO:     127.0.0.1:14204 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:00:51] [web-research] INFO:     127.0.0.1:14221 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:00] [web-research] INFO:     127.0.0.1:14257 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:03] [web-research] INFO:     127.0.0.1:7857 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:06] [web-research] INFO:     127.0.0.1:7885 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:11] [web-research] INFO:     127.0.0.1:7905 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:13] [web-research] INFO:     127.0.0.1:7923 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:35] [web-research] INFO:     127.0.0.1:6765 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:38] [web-research] INFO:     127.0.0.1:6786 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:51] [web-research] INFO:     127.0.0.1:6830 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:53] [web-research] 2026-12-24 00:01:53,153 [INFO] httpx: HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent "HTTP/1.1 429 Too Many Requests"
+[2026-12-24 00:01:53] [web-research] 2026-12-24 00:01:53,156 [WARNING] web_research.crawler: Gemini Google Search grounding HTTP 429: {
+[2026-12-24 00:01:53] [web-research]   "error": {
+[2026-12-24 00:01:53] [web-research]     "code": 429,
+[2026-12-24 00:01:53] [web-research]     "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error,
+[2026-12-24 00:01:53] [web-research] 2026-12-24 00:01:53,372 [INFO] httpx: HTTP Request: GET https://html.duckduckgo.com/html/?q=Find+the+current+President+of+Bangladesh+as+of+December+2026. "HTTP/1.1 202 Accepted"
+[2026-12-24 00:01:53] [web-research] 2026-12-24 00:01:53,392 [WARNING] web_research.crawler: DuckDuckGo is limiting automated searches (HTTP 202).
+[2026-12-24 00:01:53] [web-research] INFO:     127.0.0.1:6858 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:53] [web-research] 2026-12-24 00:01:53,689 [INFO] httpx: HTTP Request: GET https://www.bing.com/search?q=current+President+Bangladesh+December+2026&format=rss "HTTP/1.1 200 OK"
+[2026-12-24 00:01:53] [web-research] 2026-12-24 00:01:53,770 [INFO] httpx: HTTP Request: GET https://www.bing.com/news/search?q=current+President+Bangladesh+December+2026&format=rss "HTTP/1.1 200 OK"
+[2026-12-24 00:01:54] [web-research] 2026-12-24 00:01:54,037 [INFO] httpx: HTTP Request: GET https://www.bing.com/search?q=current+President+Bangladesh+December&format=rss "HTTP/1.1 200 OK"
+[2026-12-24 00:01:54] [web-research] 2026-12-24 00:01:54,165 [INFO] httpx: HTTP Request: GET https://news.google.com/rss/search?q=current+President+Bangladesh+December+2026+when%3A60d&hl=en-US&gl=US&ceid=US:en "HTTP/1.1 200 OK"
+[2026-12-24 00:01:54] [web-research] 2026-12-24 00:01:54,311 [INFO] httpx: HTTP Request: GET https://www.newsbytesapp.com/news/sports/bangladesh-cricket-board/faqs "HTTP/1.1 403 Forbidden"
+[2026-12-24 00:01:54] [web-research] 2026-12-24 00:01:54,312 [ERROR] web_research.crawler: Error fetching 'https://www.newsbytesapp.com/news/sports/bangladesh-cricket-board/faqs': Client error '403 Forbidden' for url 'https://www.newsbytesapp.com/news/sports/bangladesh-cricket-board/faqs'
+[2026-12-24 00:01:54] [web-research] For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403
+[2026-12-24 00:01:55] [web-research] INFO:     127.0.0.1:6880 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:56] [web-research] 2026-12-24 00:01:56,394 [INFO] httpx: HTTP Request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent "HTTP/1.1 200 OK"
+[2026-12-24 00:01:56] [web-research] INFO:     127.0.0.1:6832 - "POST /api/v1/research/search HTTP/1.1" 200 OK
+[2026-12-24 00:01:56] [web-research] INFO:     127.0.0.1:6900 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:57] [web-research] INFO:     127.0.0.1:6917 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:59] [web-research] INFO:     127.0.0.1:6934 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:01:59] [web-research] INFO:     127.0.0.1:6950 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:06] [web-research] INFO:     127.0.0.1:6986 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:09] [web-research] INFO:     127.0.0.1:7004 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:35] [web-research] INFO:     127.0.0.1:7070 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:38] [web-research] INFO:     127.0.0.1:7091 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:45] [web-research] INFO:     127.0.0.1:7145 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:47] [web-research] INFO:     127.0.0.1:7174 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:47] [web-research] INFO:     127.0.0.1:7194 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:49] [web-research] INFO:     127.0.0.1:7211 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:50] [web-research] INFO:     127.0.0.1:7226 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:02:58] [web-research] INFO:     127.0.0.1:7262 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:00] [web-research] INFO:     127.0.0.1:7279 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:09] [web-research] INFO:     127.0.0.1:7321 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:10] [web-research] INFO:     127.0.0.1:7336 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:12] [web-research] INFO:     127.0.0.1:7355 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:37] [web-research] INFO:     127.0.0.1:7432 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:43] [web-research] INFO:     127.0.0.1:7486 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:54] [web-research] INFO:     127.0.0.1:7527 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:56] [web-research] INFO:     127.0.0.1:7549 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:03:58] [web-research] INFO:     127.0.0.1:7564 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:04:00] [web-research] INFO:     127.0.0.1:7582 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:04:35] [web-research] INFO:     127.0.0.1:7648 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:04:38] [web-research] INFO:     127.0.0.1:7674 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:04:43] [web-research] INFO:     127.0.0.1:7704 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:04:44] [web-research] INFO:     127.0.0.1:7720 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:04:45] [web-research] INFO:     127.0.0.1:7738 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:04:46] [web-research] INFO:     127.0.0.1:7755 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:05:01] [web-research] INFO:     127.0.0.1:7798 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:05:04] [web-research] INFO:     127.0.0.1:7816 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:05:45] [web-research] INFO:     127.0.0.1:7893 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:05:47] [web-research] INFO:     127.0.0.1:7911 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:06:12] [web-research] INFO:     127.0.0.1:7968 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:06:25] [web-research] INFO:     127.0.0.1:8024 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:06:27] [web-research] INFO:     127.0.0.1:8043 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:06:28] [web-research] INFO:     127.0.0.1:8059 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:06:29] [web-research] INFO:     127.0.0.1:8077 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:06:36] [web-research] INFO:     127.0.0.1:8119 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:06:39] [web-research] INFO:     127.0.0.1:8138 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 00:10:23] [web-research] INFO:     Shutting down

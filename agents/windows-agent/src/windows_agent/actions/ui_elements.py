@@ -30,7 +30,10 @@ _MIN_SCORE = 0.6
 _FIND_BUDGET_S = 2.5
 _STATE_BUDGET_S = 0.6
 _DIALOG_CLASS = "#32770"
+_SCROLL_S = 0.3
+_SELECT_S = 0.5
 _MAX_DEPTH = 28
+_MAX_NODES = 6000
 
 
 @dataclass
@@ -48,7 +51,7 @@ def _available() -> bool:
     return sys.platform == "win32" and importlib.util.find_spec("uiautomation") is not None
 
 
-def _with_automation(work: Callable[[Any], Any], default: Any) -> Any:
+def with_automation(work: Callable[[Any], Any], default: Any) -> Any:
     """Runs UI Automation work on the current thread. COM has to be initialised once for every worker thread."""
     if not _available():
         return default
@@ -105,6 +108,156 @@ def match_score(query: str, label: str) -> float:
     return 0.75 * sum(w in have for w in wanted) / len(wanted)
 
 
+@dataclass
+class Node:
+    """One control, read together with all others in a single request, which is far faster than one by one."""
+
+    element: Any
+    name: str
+    kind: str
+    left: int
+    top: int
+    right: int
+    bottom: int
+    is_password: bool = False
+    enabled: bool = True
+    offscreen: bool = False
+    value: str = ""
+    toggle: Optional[int] = None  # 1 = checked
+    selected: Optional[bool] = None
+    required: bool = False
+    read_only: bool = False
+    help_text: str = ""
+
+    @property
+    def center_x(self) -> int:
+        return (self.left + self.right) // 2
+
+    @property
+    def center_y(self) -> int:
+        return (self.top + self.bottom) // 2
+
+
+def _client(auto: Any) -> Any:
+    from uiautomation import uiautomation as core
+
+    return core._AutomationClient.instance().IUIAutomation
+
+
+def read_nodes(auto: Any, hwnd: Optional[int] = None, *, below: Any = None) -> List[Node]:
+    """All controls of a window, or below one of its controls, in reading order. Those without a size are left out."""
+    client, prop = _client(auto), auto.PropertyId
+    kinds = {number: name.replace("Control", "").lower() for name, number in vars(auto.ControlType).items() if isinstance(number, int)}
+    wanted = (
+        prop.NameProperty, prop.ControlTypeProperty, prop.BoundingRectangleProperty, prop.IsPasswordProperty,
+        prop.IsEnabledProperty, prop.IsOffscreenProperty, prop.ValueValueProperty, prop.ToggleToggleStateProperty,
+        prop.SelectionItemIsSelectedProperty, prop.IsRequiredForFormProperty, prop.HelpTextProperty,
+        prop.ValueIsReadOnlyProperty, prop.IsTogglePatternAvailableProperty, prop.IsSelectionItemPatternAvailableProperty,
+    )
+    request = client.CreateCacheRequest()
+    for item in wanted:
+        request.AddProperty(item)
+    root = below if below is not None else client.ElementFromHandle(hwnd)
+    found = root.FindAllBuildCache(4, client.CreateTrueCondition(), request)  # 4 = all descendants
+    nodes: List[Node] = []
+    for i in range(min(found.Length, _MAX_NODES)):
+        element = found.GetElement(i)
+        name, kind, rect, password, enabled, offscreen, value, toggle, selected, required, hint, read_only, toggles, selects = (
+            element.GetCachedPropertyValue(item) for item in wanted
+        )
+        if not rect or rect[2] <= 0 or rect[3] <= 0:
+            continue
+        nodes.append(Node(
+            element=element, name=" ".join(str(name or "").split()), kind=kinds.get(kind, "control"),
+            left=int(rect[0]), top=int(rect[1]), right=int(rect[0] + rect[2]), bottom=int(rect[1] + rect[3]),
+            is_password=bool(password), enabled=bool(enabled), offscreen=bool(offscreen),
+            value="" if password else str(value or ""), toggle=int(toggle) if toggles else None,
+            selected=bool(selected) if selects else None, required=bool(required),
+            read_only=read_only is True or read_only == 1, help_text=" ".join(str(hint or "").split()),
+        ))
+    return nodes
+
+
+def _pattern(auto: Any, element: Any, name: str) -> Any:
+    control = auto.Control.CreateControlFromElement(element)
+    return control.GetPattern(getattr(auto.PatternId, name)) if control else None
+
+
+def same_element(auto: Any, one: Any, other: Any) -> bool:
+    return bool(_client(auto).CompareElements(one, other))
+
+
+def set_value(auto: Any, element: Any, text: str) -> bool:
+    pattern = _pattern(auto, element, "ValuePattern")
+    if not pattern or pattern.IsReadOnly:
+        return False
+    return bool(pattern.SetValue(text, waitTime=0))
+
+
+def get_value(auto: Any, element: Any) -> str:
+    pattern = _pattern(auto, element, "ValuePattern")
+    return str(pattern.Value or "") if pattern else ""
+
+
+def toggle(auto: Any, element: Any) -> None:
+    pattern = _pattern(auto, element, "TogglePattern")
+    if pattern:
+        pattern.Toggle(waitTime=0)
+    else:
+        press(auto, element)
+
+
+def press(auto: Any, element: Any) -> bool:
+    pattern = _pattern(auto, element, "InvokePattern")
+    return bool(pattern and pattern.Invoke(waitTime=0))
+
+
+def select_item(auto: Any, element: Any) -> None:
+    pattern = _pattern(auto, element, "SelectionItemPattern")
+    if not pattern:
+        press(auto, element)
+        return
+    pattern.Select(waitTime=0)
+    deadline = time.monotonic() + _SELECT_S  # browsers report the change a moment later
+    while time.monotonic() < deadline:
+        time.sleep(0.05)
+        try:
+            if pattern.IsSelected:
+                return
+        except Exception:  # the list closed after the choice
+            return
+    press(auto, element)
+
+
+def open_list(auto: Any, element: Any) -> bool:
+    """Opens a dropdown. False for lists that only react to a mouse click."""
+    pattern = _pattern(auto, element, "ExpandCollapsePattern")
+    if pattern:
+        return bool(pattern.Expand(waitTime=0))
+    return press(auto, element)
+
+
+def close_list(auto: Any, element: Any) -> None:
+    try:
+        pattern = _pattern(auto, element, "ExpandCollapsePattern")
+        if pattern and pattern.ExpandCollapseState == auto.ExpandCollapseState.Expanded:
+            pattern.Collapse(waitTime=0)
+    except Exception as e:  # the list closed and disappeared by itself
+        logger.debug("The list was already closed: %s", e)
+
+
+def window_class(hwnd: int) -> str:
+    if sys.platform != "win32":
+        return ""
+    name = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(ctypes.c_void_p(hwnd), name, 256)
+    return name.value
+
+
+def is_browser(hwnd: int) -> bool:
+    return window_class(hwnd) in ("Chrome_WidgetWin_1", "MozillaWindowClass")
+
+
 def _to_box(ctrl: Any, hwnd: Optional[int]) -> Optional[UIElementBox]:
     rect = ctrl.BoundingRectangle
     name = (ctrl.Name or "").strip()
@@ -127,6 +280,17 @@ def _walk(auto: Any, root: Any, hwnd: Optional[int], deadline: float) -> List[UI
     found: List[UIElementBox] = []
     if root is None:
         return found
+    try:
+        return [
+            UIElementBox(
+                label=n.name[:120], control_type=n.kind, left=n.left, top=n.top, right=n.right, bottom=n.bottom, hwnd=hwnd,
+                is_password=n.is_password, offscreen=n.offscreen, source="uiautomation",
+            )
+            for n in read_nodes(auto, below=root.Element)
+            if n.name and n.right - n.left > 4 and n.bottom - n.top > 4
+        ]
+    except Exception as e:
+        logger.info("Reading the window at once failed, so its controls are read one by one: %s", type(e).__name__)
     for ctrl, _depth in auto.WalkControl(root, includeTop=False, maxDepth=_MAX_DEPTH):
         if time.monotonic() > deadline:
             break
@@ -152,7 +316,7 @@ def _taskbar(auto: Any, deadline: float) -> List[UIElementBox]:
 
 def taskbar_elements() -> List[UIElementBox]:
     """The taskbar buttons, which show pinned and running applications by name."""
-    return _with_automation(lambda auto: _taskbar(auto, time.monotonic() + _FIND_BUDGET_S), [])
+    return with_automation(lambda auto: _taskbar(auto, time.monotonic() + _FIND_BUDGET_S), [])
 
 
 def _readable_texts(elements: List[UIElementBox], window: WindowBox, limit: int) -> List[str]:
@@ -180,10 +344,11 @@ def read_screen(
         if not windows or windows[0].hwnd in private_windows:
             return bar, []
         front = _walk(auto, auto.ControlFromHandle(windows[0].hwnd), windows[0].hwnd, deadline)
+        front = [e for e in front if not e.offscreen]
         usable = [e for e in front if e.control_type in _CLICKABLE_TYPES]
         return bar + usable[: max(5, max_elements - len(bar))], _readable_texts(front, windows[0], max_texts)
 
-    return _with_automation(work, ([], []))
+    return with_automation(work, ([], []))
 
 
 def find_element(query: str) -> Optional[UIElementBox]:
@@ -205,6 +370,8 @@ def find_element(query: str) -> Optional[UIElementBox]:
                 score = max(match_score(name, element.label), 0.95 * match_score(short_name, element.label))
                 if element.control_type not in _CLICKABLE_TYPES:
                     score -= 0.2
+                if element.offscreen:
+                    score -= 0.05
                 if score > best[0]:
                     best = (score, element)
 
@@ -216,9 +383,36 @@ def find_element(query: str) -> Optional[UIElementBox]:
             if best[0] >= 0.85 or time.monotonic() > deadline:
                 break
             consider(_walk(auto, auto.ControlFromHandle(window.hwnd), window.hwnd, deadline))
-        return best[1] if best[0] >= _MIN_SCORE else None
+        if best[1] is None or best[0] < _MIN_SCORE:
+            return None
+        return _scrolled_into_view(auto, best[1]) if best[1].offscreen else best[1]
 
-    return _with_automation(work, None)
+    return with_automation(work, None)
+
+
+def _scrolled_into_view(auto: Any, box: UIElementBox) -> Optional[UIElementBox]:
+    """Scrolls to a control that is out of sight. A click at its old position would hit something else."""
+    if box.hwnd is None:
+        return None
+    for node in read_nodes(auto, box.hwnd):
+        if node.name[:120] == box.label and node.kind == box.control_type and (node.left, node.top) == (box.left, box.top):
+            place = scroll_into_view(auto, node.element)
+            return box.model_copy(update={**place, "offscreen": False}) if place else None
+    return None
+
+
+def scroll_into_view(auto: Any, element: Any) -> Optional[Dict[str, int]]:
+    """Where a control is after scrolling to it, or None when it stays out of sight."""
+    if element.CurrentIsOffscreen:
+        pattern = _pattern(auto, element, "ScrollItemPattern")
+        if not pattern:
+            return None
+        pattern.ScrollIntoView(waitTime=0)
+        time.sleep(_SCROLL_S)
+        if element.CurrentIsOffscreen:
+            return None
+    rect = element.CurrentBoundingRectangle
+    return {"left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom}
 
 
 def element_at(x: int, y: int) -> Optional[UIElementBox]:
@@ -228,7 +422,7 @@ def element_at(x: int, y: int) -> Optional[UIElementBox]:
         ctrl = auto.ControlFromPoint(int(x), int(y))
         return _to_box(ctrl, None) if ctrl else None
 
-    return _with_automation(work, None)
+    return with_automation(work, None)
 
 
 def focused_control() -> FocusInfo:
@@ -245,7 +439,7 @@ def focused_control() -> FocusInfo:
             window_class=(window.ClassName or "") if window else "",
         )
 
-    return _with_automation(work, FocusInfo())
+    return with_automation(work, FocusInfo())
 
 
 def screen_state() -> Dict[str, Any]:
@@ -273,7 +467,7 @@ def screen_state() -> Dict[str, Any]:
                     state["field_contains"] = pattern.Value[:200]
         return state
 
-    return _with_automation(work, {})
+    return with_automation(work, {})
 
 
 def foreground_window() -> int:

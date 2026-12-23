@@ -72,6 +72,7 @@ class UIElementBox(BaseModel):
     bottom: int
     hwnd: Optional[int] = None
     is_password: bool = False
+    offscreen: bool = Field(default=False, description="Scrolled out of sight")
     source: str = "win32_window"
 
     @property
@@ -81,6 +82,38 @@ class UIElementBox(BaseModel):
     @property
     def center_y(self) -> int:
         return self.top + max(0, self.bottom - self.top) // 2
+
+
+class FormField(BaseModel):
+    """One field of a form on the screen. The label is unique within the form."""
+
+    label: str
+    kind: str = Field(default="text", description="text | date | choice | checkbox")
+    value: str = Field(default="", description="What it holds now; always empty for private fields")
+    options: List[str] = Field(default_factory=list, description="Known options of a choice")
+    group: str = ""
+    hint: str = ""
+    required: bool = False
+    private: bool = Field(default=False, description="Password, code, card or identity number: only the user fills it in")
+
+
+class FormSnapshot(BaseModel):
+    title: str
+    hwnd: int
+    fields: List[FormField] = Field(default_factory=list)
+
+
+class FormValue(BaseModel):
+    label: str = Field(..., min_length=1, max_length=200)
+    value: str = Field(..., max_length=5000)
+
+
+class FormValueResult(BaseModel):
+    label: str
+    ok: bool = False
+    value: str = Field(default="", description="What the field shows after filling it in")
+    problem: str = ""
+    options: List[str] = Field(default_factory=list)
 
 
 class GuideAnnotation(BaseModel):
