@@ -140,7 +140,7 @@ def test_gateway_proxy_retries_transient_connect_error():
         async def __aexit__(self, *a):
             return None
 
-        async def request(self, method, path, **kw):
+        async def get(self, path, **kw):
             nonlocal calls
             calls += 1
             if calls == 1:

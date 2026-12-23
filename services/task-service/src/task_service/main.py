@@ -4,15 +4,19 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from task_service.api.router import api_router
 from task_service.config import settings
+from task_service.repositories.task_repository import task_repository
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
+logger = logging.getLogger("task_service")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup actions (e.g. database connection, broker connect)
+    if hasattr(task_repository, "recover_after_restart"):
+        closed = task_repository.recover_after_restart()
+        if closed:
+            logger.info("Closed %d unfinished task(s) left by the previous run.", closed)
     yield
-    # Shutdown actions
 
 
 def create_app() -> FastAPI:

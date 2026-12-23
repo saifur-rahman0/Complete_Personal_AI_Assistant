@@ -605,6 +605,13 @@ class SupervisorBrain:
                 kind="report",
                 correlation_id=corr,
             )
+            if not step_ok:
+                # Later steps build on this one's output, so running them would act on missing results.
+                reports += [
+                    {"role": r, "ok": False, "message": f"Not started, because {role} did not finish."}
+                    for r in pipeline[idx + 1:]
+                ]
+                break
 
         summary_lines = [
             f"- **{r['role']}** ({'ok' if r['ok'] else 'needs follow-up'}): {r['message'][:260]}"

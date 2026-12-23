@@ -640,7 +640,7 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                     return DispatchResponse(
                         decision=decision,
                         task=completed,
-                        message=f"Action '{created_task.title}' requires your authorization. Please check Pending Approvals.",
+                        message=f"Action '{created_task.title}' requires your authorization. Please check Pending Approvals. (Task ID: {created_task.id})",
                     )
                 elif completed and completed.status == TaskStatus.FAILED:
                     if decision.structured_action in ("list_directory", "search_files"):
@@ -817,7 +817,7 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                     return DispatchResponse(
                         decision=decision,
                         task=completed,
-                        message=f"Action '{created_task.title}' requires your authorization. Please check Pending Approvals.",
+                        message=f"Action '{created_task.title}' requires your authorization. Please check Pending Approvals. (Task ID: {created_task.id})",
                     )
                 elif completed and completed.status == TaskStatus.FAILED:
                     agent_orchestrator.mark_worker_finished(

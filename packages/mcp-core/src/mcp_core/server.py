@@ -307,7 +307,11 @@ class MCPNamespaceServer:
                 raw_out = entry.handler(raw_args, **kwargs)
 
             if isinstance(raw_out, ToolCallResult):
-                result_obj = raw_out
+                result_obj = raw_out.model_copy(
+                    update={"namespace": self.namespace, "tool": tool_name, "correlation_id": correlation_id}
+                )
+                if entry.definition.taint_output == "untrusted":
+                    result_obj.taint_level = "untrusted"
             else:
                 text_val = _format_tool_output_text(raw_out)
                 result_obj = ToolCallResult(

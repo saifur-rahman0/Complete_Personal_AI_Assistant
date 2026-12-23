@@ -10,8 +10,8 @@ client = TestClient(app)
 def test_e2e_resilience_downstream_service_outage():
     """
     Validates gateway graceful degradation:
-    When a downstream service is down, Gateway returns standard 502 Bad Gateway
-    with structured error message instead of crashing or leaking raw stack traces.
+    When the router is down, the chat gets a plain explanation, no task is claimed,
+    and the raw error is not leaked.
     """
     with patch("httpx.AsyncClient.post", side_effect=Exception("Connection refused")):
         resp = client.post(
@@ -19,16 +19,17 @@ def test_e2e_resilience_downstream_service_outage():
             json={"prompt": "Organize my Downloads"},
             headers={"X-Correlation-ID": "corr-resilience-1", "X-Device-Id": "mobile-1"},
         )
-        assert resp.status_code == 502
+        assert resp.status_code == 200
         data = resp.json()
-        assert "detail" in data
-        assert "decision-router error" in data["detail"]
+        assert data["task"] is None
+        assert "trouble reaching the decision router" in data["message"]
+        assert "Connection refused" not in data["message"]
 
 
 def test_e2e_resilience_cluster_observability():
     """
     Validates multi-service health and readiness observability aggregation:
-    Cluster health endpoint probes all 4 downstream services and reflects state.
+    Cluster health endpoint probes all 5 downstream services and reflects state.
     """
     mock_ok = AsyncMock()
     mock_ok.status_code = 200
@@ -38,7 +39,7 @@ def test_e2e_resilience_cluster_observability():
         assert resp.status_code == 200
         data = resp.json()
         assert data["cluster_status"] == "healthy"
-        assert data["online_services"] == "4/4"
+        assert data["online_services"] == "5/5"
 
 
 def test_e2e_resilience_audit_trail_flow():

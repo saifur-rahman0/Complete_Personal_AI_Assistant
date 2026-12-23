@@ -5,7 +5,7 @@ from pydantic import BaseModel
 class GatewaySettings(BaseModel):
     SERVICE_NAME: str = "gateway"
     PORT: int = int(os.getenv("PORT", "8000"))
-    HOST: str = os.getenv("HOST", "0.0.0.0")
+    HOST: str = os.getenv("HOST", "127.0.0.1")
 
     # Downstream microservice endpoints
     TASK_SERVICE_URL: str = os.getenv("TASK_SERVICE_URL", "http://127.0.0.1:8001")

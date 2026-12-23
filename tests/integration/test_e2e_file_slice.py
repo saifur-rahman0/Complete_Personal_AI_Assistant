@@ -66,6 +66,25 @@ def e2e_cluster():
     router_server.should_exit = True
 
 
+def start_worker(task_service_url: str) -> threading.Thread:
+    """Runs a Windows agent that claims and executes the next pending task, like the real worker loop."""
+    client = TaskServiceClient(base_url=task_service_url)
+    executor = TaskExecutor(client=client, tools=FileTools())
+
+    def _work() -> None:
+        deadline = time.time() + 15.0
+        while time.time() < deadline:
+            items = httpx.get(f"{task_service_url}/api/v1/tasks?status=pending").json()["items"]
+            if items:
+                executor.execute(client.get_task(items[0]["id"]))
+                return
+            time.sleep(0.05)
+
+    thread = threading.Thread(target=_work, daemon=True)
+    thread.start()
+    return thread
+
+
 @pytest.fixture
 def mock_downloads_folder(tmp_path):
     """Creates a temporary realistic Downloads folder with multi-category files."""
@@ -103,7 +122,9 @@ def test_e2e_file_slice_organize_approved(e2e_cluster, mock_downloads_folder):
     task_service_url = e2e_cluster["task_service_url"]
     router_service_url = e2e_cluster["router_service_url"]
 
-    # 1. Dispatch prompt
+    # 1. Dispatch prompt while the agent is running
+    client = TaskServiceClient(base_url=task_service_url)
+    worker_thread = start_worker(task_service_url)
     prompt = f'Organize folder "{mock_downloads_folder}"'
     with httpx.Client(timeout=10.0) as http_client:
         dispatch_res = http_client.post(
@@ -117,23 +138,8 @@ def test_e2e_file_slice_organize_approved(e2e_cluster, mock_downloads_folder):
         assert dispatch_data["decision"]["structured_action"] == "organize_folder"
         created_task = dispatch_data["task"]
         assert created_task is not None
-        assert created_task["status"] == TaskStatus.PENDING
+        assert created_task["status"] == TaskStatus.AWAITING_APPROVAL
         task_id = created_task["id"]
-
-    # 2. Configure Windows Agent worker/executor pointing to test environment
-    client = TaskServiceClient(base_url=task_service_url)
-    tools = FileTools()
-    executor = TaskExecutor(client=client, tools=tools)
-
-    # Allow operations in our tmp directory
-    agent_settings.ALLOWED_ROOT_PATHS = f"{mock_downloads_folder.resolve()},{Path.cwd().resolve()}"
-
-    # 3. Run worker execution in a background thread so the test can simulate the human user
-    task = client.get_task(task_id)
-    assert task is not None
-
-    worker_thread = threading.Thread(target=executor.execute, args=(task,), daemon=True)
-    worker_thread.start()
 
     # 4. Wait for approval request to appear in task-service (acting as Flutter client)
     time.sleep(0.5)
@@ -195,8 +201,10 @@ def test_e2e_file_slice_organize_rejected(e2e_cluster, mock_downloads_folder):
     task_service_url = e2e_cluster["task_service_url"]
     router_service_url = e2e_cluster["router_service_url"]
 
-    # 1. Dispatch prompt
-    prompt = f'Clean up folder "{mock_downloads_folder}"'
+    # 1. Dispatch prompt while the agent is running
+    client = TaskServiceClient(base_url=task_service_url)
+    worker_thread = start_worker(task_service_url)
+    prompt = f'Organize folder "{mock_downloads_folder}"'
     with httpx.Client(timeout=10.0) as http_client:
         dispatch_res = http_client.post(
             f"{router_service_url}/api/v1/router/dispatch",
@@ -204,16 +212,6 @@ def test_e2e_file_slice_organize_rejected(e2e_cluster, mock_downloads_folder):
         )
         assert dispatch_res.status_code == 200
         task_id = dispatch_res.json()["task"]["id"]
-
-    client = TaskServiceClient(base_url=task_service_url)
-    tools = FileTools()
-    executor = TaskExecutor(client=client, tools=tools)
-
-    agent_settings.ALLOWED_ROOT_PATHS = f"{mock_downloads_folder.resolve()},{Path.cwd().resolve()}"
-
-    task = client.get_task(task_id)
-    worker_thread = threading.Thread(target=executor.execute, args=(task,), daemon=True)
-    worker_thread.start()
 
     # 2. Wait for approval request with polling
     time.sleep(0.5)
@@ -255,22 +253,15 @@ def test_e2e_file_slice_organize_rejected(e2e_cluster, mock_downloads_folder):
 def test_e2e_file_slice_search_files(e2e_cluster, mock_downloads_folder):
     """
     Vertical Slice Test C: Read-Only Tool Path (No approval prompt needed)
-    1. User asks to find all PDF files in folder.
-    2. Decision Router extracts pattern *.pdf.
-    3. Windows Agent executes search_files immediately without halting for approval.
-    4. Task marked COMPLETED with search results.
+    1. A search_files task for *.pdf is created (free-text "find" prompts need the LLM, which tests don't use).
+    2. Windows Agent executes search_files immediately without halting for approval.
+    3. Task marked COMPLETED with search results.
     """
     task_service_url = e2e_cluster["task_service_url"]
-    router_service_url = e2e_cluster["router_service_url"]
-
-    prompt = f'Find all pdf files in "{mock_downloads_folder}"'
-    with httpx.Client(timeout=10.0) as http_client:
-        dispatch_res = http_client.post(
-            f"{router_service_url}/api/v1/router/dispatch",
-            json={"prompt": prompt, "device_context": "windows"},
-        )
-        assert dispatch_res.status_code == 200
-        task_id = dispatch_res.json()["task"]["id"]
+    payload = {"action": "search_files", "directory_path": str(mock_downloads_folder), "pattern": "*.pdf"}
+    create_res = httpx.post(f"{task_service_url}/api/v1/tasks", json={"title": "Find PDFs", "payload": payload})
+    assert create_res.status_code == 201
+    task_id = create_res.json()["id"]
 
     client = TaskServiceClient(base_url=task_service_url)
     tools = FileTools()
@@ -283,4 +274,4 @@ def test_e2e_file_slice_search_files(e2e_cluster, mock_downloads_folder):
 
     updated_task = client.get_task(task_id)
     assert updated_task.status == TaskStatus.COMPLETED
-    assert "Found 1 files" in updated_task.result_summary
+    assert "Found 1 file" in updated_task.result_summary

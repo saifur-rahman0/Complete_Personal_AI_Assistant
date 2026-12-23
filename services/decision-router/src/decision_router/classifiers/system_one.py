@@ -57,6 +57,23 @@ _APP_ALIAS_MAP: Dict[str, str] = {
 }
 
 
+def _extract_target_folder(text: str) -> Tuple[Optional[str], str]:
+    """
+    Returns the folder the user named (explicit path first, then a known folder such as Downloads)
+    and the command text without the path, so words inside a path are not read as instructions.
+    """
+    m_path = re.search(r"[\"'“]([A-Za-z]:[\\/][^\"'”]*)[\"'”]", text)
+    if m_path is None:
+        # Unquoted paths may contain spaces, so take the rest of the sentence rather than cut the name short
+        m_path = re.search(r"\b([A-Za-z]:[\\/].*?)(?:\s+(?:folder|please))*[\s.?!]*$", text, re.IGNORECASE)
+    if m_path:
+        return m_path.group(1).strip(), text[: m_path.start()] + text[m_path.end():]
+    for name, path in KNOWN_FOLDERS.items():
+        if re.search(rf"\b{name}\b", text, re.IGNORECASE):
+            return path, text
+    return None, text
+
+
 class SystemOneClassifier(BaseClassifier):
     """
     Minimal zero-token fast-path for instant UI quick-tools, greetings, local clock,
@@ -160,14 +177,13 @@ class SystemOneClassifier(BaseClassifier):
         if re.search(r"\b(and also|and then|copy|কপি|ফোল্ডার|ড্রাইভ)\b", text, re.IGNORECASE):
             return None
 
-        folder = KNOWN_FOLDERS["downloads"]
-        for name, path in KNOWN_FOLDERS.items():
-            if re.search(rf"\b{name}\b", text, re.IGNORECASE):
-                folder = path
-                break
-
-        if re.search(r"\b(organize|preview organizing|preview folder clean)\b", text, re.IGNORECASE):
-            dry_run = any(k in text.lower() for k in ("preview", "dry run", "clean"))
+        folder, command = _extract_target_folder(text)
+        if re.search(r"\b(organize|preview organizing|preview folder clean)\b", command, re.IGNORECASE):
+            if folder is None:
+                if not re.match(r"\s*preview\b", command, re.IGNORECASE):
+                    return None  # Never guess which folder to reorganize
+                folder = KNOWN_FOLDERS["downloads"]  # Quick-tool button; a preview moves nothing
+            dry_run = any(k in command.lower() for k in ("preview", "dry run", "clean"))
             return ("organize_folder", {"directory_path": folder, "strategy": "by_extension", "dry_run": dry_run}, 0.95)
 
         if re.search(r"^move\s+.+\s+to\s+", text, re.IGNORECASE):

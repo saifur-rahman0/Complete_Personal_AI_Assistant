@@ -45,6 +45,9 @@ def _load_env_file(env_path: Path) -> None:
 
 _load_env_file(ROOT_DIR / ".env")
 
+# The gateway has no login yet, so it only accepts connections from this PC by default.
+GATEWAY_HOST = os.environ.get("GATEWAY_HOST", "127.0.0.1")
+
 SERVICES = [
     {
         "name": "gateway",
@@ -54,7 +57,7 @@ SERVICES = [
             "uvicorn",
             "gateway.main:app",
             "--host",
-            "0.0.0.0",
+            GATEWAY_HOST,
             "--port",
             "8000",
             "--log-level",
@@ -318,7 +321,8 @@ def main():
     print("\n" + "=" * 60)
     print(" All services running:")
     print("   - Gateway (Workstation):  http://127.0.0.1:8000")
-    print(f"   - Gateway (Phone Wi-Fi):  http://{lan_ip}:8000")
+    if GATEWAY_HOST != "127.0.0.1":
+        print(f"   - Gateway (Wi-Fi, NO LOGIN): http://{lan_ip}:8000")
     print("   - Task Service:           http://127.0.0.1:8001")
     print("   - Decision Router:        http://127.0.0.1:8002")
     print("   - Automation Service:     http://127.0.0.1:8003")
@@ -337,7 +341,6 @@ def main():
     )
     print(f"   - Conversational LLM:     {llm_provider}")
     print("   - Flutter Client:         Launch via 'flutter run' in apps/client")
-    print("   - Device Pairing:         Zero-PIN Auto-Pairing Active on Wi-Fi")
     print(" Press Ctrl+C to terminate all services.")
     print("=" * 60 + "\n")
 

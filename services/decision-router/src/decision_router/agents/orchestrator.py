@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -33,7 +34,8 @@ class CharacterProfileStore:
 
     def __init__(self, path: Optional[Path] = None) -> None:
         service_root = Path(__file__).resolve().parent.parent.parent.parent
-        self._path = path or (service_root / "data" / "character_profile.json")
+        env_path = (os.getenv("CHARACTER_PROFILE_PATH") or "").strip()
+        self._path = path or (Path(env_path) if env_path else service_root / "data" / "character_profile.json")
         self._lock = threading.RLock()
         self._profile = self._load()
 

@@ -14,6 +14,7 @@ from contracts.tasks.models import (
     TaskUpdateRequest,
 )
 from contracts.approvals.models import ApprovalResponse, ApprovalStatus
+from task_service.repositories.sqlite_task_repository import SqliteTaskRepository
 
 logger = logging.getLogger("task_service.repository")
 
@@ -139,6 +140,9 @@ class InMemoryTaskRepository:
         })
         self._approvals[approval_id] = resolved
         return resolved
+
+    def attach_confirm_token(self, approval: ApprovalResponse) -> None:
+        self._approvals[approval.id] = approval
 
 
 class PostgresTaskRepository:
@@ -423,8 +427,12 @@ def _create_task_repository():
         try:
             return PostgresTaskRepository(db_url)
         except Exception as e:
-            logger.warning(f"PostgreSQL task repository init failed ({e}); falling back to InMemoryTaskRepository.")
-    return InMemoryTaskRepository()
+            logger.warning(f"PostgreSQL task repository init failed ({e}); falling back to SQLite.")
+    try:
+        return SqliteTaskRepository()
+    except Exception as e:
+        logger.error(f"SQLite task repository init failed ({e}); tasks will be lost on restart.")
+        return InMemoryTaskRepository()
 
 
 # Global repository instance

@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from contracts.approvals.models import ApprovalResponse, ApprovalStatus
 from contracts.desktop.models import (
     AllowlistedCommandType,
@@ -300,18 +300,29 @@ class TaskExecutor:
                     self.client.update_task(task.id, status=TaskStatus.FAILED, error_message=f"Move token rejected: {tok_err}")
                     return
             moved_pairs = []
+            errors: List[str] = []
             for s in sources:
-                res_m = self.tools.move_file(s, dest, overwrite=overwrite)
+                try:
+                    res_m = self.tools.move_file(s, dest, overwrite=overwrite)
+                except Exception as e:
+                    errors.append(f"{Path(s).name}: {e}")
+                    continue
                 dst_actual = (res_m.details or {}).get("destination") or str(Path(dest) / Path(s).name)
-                moved_pairs.append({"src": str(s), "dst": str(dst_actual)})
+                verified = self.verifier.verify_move(s, dst_actual, message=res_m.message)
+                if verified.status == VerificationStatus.FAILED:
+                    errors.append(f"{Path(s).name}: {verified.message}")
+                else:
+                    moved_pairs.append({"src": str(s), "dst": str(dst_actual)})
             undo_id = self.undo.record_batch_move(moved_pairs, description=desc) if moved_pairs else None
             self.client.update_task(
                 task.id,
-                status=TaskStatus.COMPLETED,
-                result_summary=f"Moved {len(moved_pairs)} item(s) to '{dest}'.",
+                status=TaskStatus.FAILED if errors else TaskStatus.COMPLETED,
+                result_summary=f"Moved {len(moved_pairs)} of {len(sources)} item(s) to '{dest}'.",
+                error_message=f"{len(errors)} item(s) not moved: {'; '.join(errors[:3])}" if errors else None,
                 result_data={
                     "type": "move_result",
-                    "verification_status": VerificationStatus.DONE.value,
+                    "verification_status": (VerificationStatus.FAILED if errors else VerificationStatus.DONE).value,
+                    "errors": errors[:20],
                     "undo_id": undo_id,
                     "count": len(moved_pairs),
                 },
@@ -490,10 +501,12 @@ class TaskExecutor:
             return
 
         result = self.tools.execute_organize(folder, strategy=strategy)
+        errors = (result.details or {}).get("errors") or []
         self.client.update_task(
             task.id,
-            status=TaskStatus.COMPLETED,
+            status=TaskStatus.COMPLETED if result.success else TaskStatus.FAILED,
             result_summary=result.message,
+            error_message=None if result.success else f"{result.message} {'; '.join(errors[:3])}",
         )
 
     def _handle_open_file(self, task: TaskResponse, payload: Dict[str, Any]) -> None:

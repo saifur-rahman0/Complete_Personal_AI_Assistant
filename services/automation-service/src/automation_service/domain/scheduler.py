@@ -19,6 +19,7 @@ logger = logging.getLogger("automation_service.scheduler")
 class ReminderScheduler:
     def __init__(self, repo: InMemoryReminderRepository = reminder_repo) -> None:
         self.repo = repo
+        self._due_lock = threading.Lock()
 
     def create_reminder(self, req: ReminderCreateRequest) -> ReminderResponse:
         now = datetime.now(timezone.utc)
@@ -46,7 +47,11 @@ class ReminderScheduler:
         return self.repo.save(reminder)
 
     def check_due_reminders(self, now: Optional[datetime] = None) -> List[ReminderResponse]:
-        """Scans for due reminders and marks them as DUE."""
+        """Scans for due reminders and marks them as DUE (locked: the monitor loop and API both call this)."""
+        with self._due_lock:
+            return self._mark_due(now)
+
+    def _mark_due(self, now: Optional[datetime]) -> List[ReminderResponse]:
         current_time = now or datetime.now(timezone.utc)
         due_items = self.repo.get_due(current_time)
 

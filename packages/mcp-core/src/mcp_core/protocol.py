@@ -49,6 +49,7 @@ class ToolDefinition(BaseModel):
 
 class ToolCallResult(BaseModel):
     ok: bool = True
+    status: str = "completed"  # completed | failed | pending | running | awaiting_approval | cancelled
     namespace: str
     tool: str
     data: Any = None

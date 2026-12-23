@@ -74,7 +74,7 @@ def test_e2e_desktop_slice_telemetry_flow(task_app_client, router_app_client):
     )
 
     # Intercept update_task so it actually calls task-service
-    def update_task_in_svc(t_id, status=None, result_summary=None, error_message=None):
+    def update_task_in_svc(t_id, status=None, result_summary=None, error_message=None, result_data=None):
         payload = {}
         if status:
             payload["status"] = status.value
@@ -82,6 +82,8 @@ def test_e2e_desktop_slice_telemetry_flow(task_app_client, router_app_client):
             payload["result_summary"] = result_summary
         if error_message:
             payload["error_message"] = error_message
+        if result_data:
+            payload["result_data"] = result_data
         task_app_client.patch(f"/api/v1/tasks/{t_id}", json=payload)
 
     mock_client.update_task.side_effect = update_task_in_svc

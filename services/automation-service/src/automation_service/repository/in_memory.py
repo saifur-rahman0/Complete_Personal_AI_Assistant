@@ -15,6 +15,7 @@ from contracts.reminders.models import ReminderResponse, ReminderStatus
 from automation_service.config import settings
 from automation_service.repository.memory_scoring import cosine_similarity, score_memory_entry
 from automation_service.repository.sqlite_memory import SqliteMemoryRepository
+from automation_service.repository.sqlite_reminders import SqliteReminderRepository
 
 logger = logging.getLogger("automation_service.repository")
 
@@ -205,9 +206,9 @@ def _create_automation_repos():
         except Exception as e:
             logger.warning(f"PostgreSQL automation repository init failed ({e}); falling back to SQLite.")
     try:
-        return InMemoryReminderRepository(), SqliteMemoryRepository(settings.MEMORY_DB_PATH)
+        return SqliteReminderRepository(settings.MEMORY_DB_PATH), SqliteMemoryRepository(settings.MEMORY_DB_PATH)
     except Exception as e:
-        logger.warning(f"SQLite memory repository init failed ({e}); using in-memory fallback.")
+        logger.warning(f"SQLite repository init failed ({e}); memories and reminders will be lost on restart.")
         return InMemoryReminderRepository(), InMemoryMemoryRepository()
 
 

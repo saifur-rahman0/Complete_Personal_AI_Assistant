@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from contracts.desktop.models import DesktopActionType
 from core_security.confirm_tokens import confirm_token_manager
-from mcp_core.protocol import MCPStreamEvent
+from mcp_core.protocol import MCPStreamEvent, ToolCallResult
 from mcp_core.server import MCPNamespaceServer
 from mcp_hub.config import settings
 from mcp_hub.events import mcp_event_hub
@@ -64,6 +64,7 @@ def _enqueue_and_wait(
     task_id = str(created.get("id") or "")
     if not task_id or wait_seconds <= 0:
         return created
+    latest = created
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         time.sleep(0.15)
@@ -71,9 +72,38 @@ def _enqueue_and_wait(
             polled = _http_get(settings.TASK_SERVICE_URL, f"/api/v1/tasks/{task_id}", correlation_id=correlation_id, timeout=3.0)
             if str(polled.get("status") or "").lower() in ("completed", "failed", "awaiting_approval", "cancelled"):
                 return polled
+            latest = polled
         except Exception:
             break
-    return created
+    return latest
+
+
+def _task_result(task: Dict[str, Any]) -> ToolCallResult:
+    """Maps the real task status onto the tool result, so unfinished or failed work is never reported as done."""
+    status = str(task.get("status") or "pending").lower()
+    task_id = task.get("id")
+    if status == "completed":
+        text = str(task.get("result_summary") or "Task completed.")
+    elif status in ("failed", "cancelled"):
+        reason = task.get("error_message") or task.get("result_summary") or "no reason was reported"
+        text = f"Task {status}: {reason}"
+    elif status == "awaiting_approval":
+        text = f"Not done yet: waiting for approval in the app (Task ID: {task_id})"
+    else:
+        text = f"Not done yet: the task is still {status} (Task ID: {task_id})"
+    return ToolCallResult(
+        ok=status == "completed",
+        status=status,
+        namespace="",
+        tool="",
+        data=task,
+        text=text[:2000],
+        error=text[:500] if status in ("failed", "cancelled") else None,
+    )
+
+
+def _run_agent_task(*args: Any, **kwargs: Any) -> ToolCallResult:
+    return _task_result(_enqueue_and_wait(*args, **kwargs))
 
 
 def _verify_confirm(token: str, tool_name: str, args: Dict[str, Any]) -> tuple[bool, str]:
@@ -298,7 +328,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     fs.register_tool(
         "live_search_files",
         "Live recursive file search executed by Windows Agent.",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             "File Action: Search Files",
             f"Search {a.pattern} in {a.directory_path}",
             "search_files",
@@ -312,7 +342,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     fs.register_tool(
         "list_directory",
         "List files and subfolders inside a directory.",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             "File Action: List Directory",
             f"List {a.directory_path}",
             "list_directory",
@@ -350,7 +380,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     fs.register_tool(
         "copy_files",
         "Copy one or more files/folders to destination_path (auto-creates target folder).",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             "File Action: Copy File",
             f"Copy to {a.destination_path}",
             "copy_file",
@@ -364,7 +394,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     fs.register_tool(
         "move_file",
         "Move a file or folder safely with Undo recording.",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             "File Action: Move File",
             f"Move {a.source_path} -> {a.destination_path}",
             "move_file",
@@ -377,7 +407,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     fs.register_tool(
         "create_folder",
         "Create a folder on allowed drives/paths.",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             "File Action: Create Folder",
             f"Create folder {a.directory_path}",
             "create_folder",
@@ -390,7 +420,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     fs.register_tool(
         "organize_folder",
         "Organize a directory by extension or date (supports dry_run preview).",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             "File Action: Organize Folder",
             f"Organize {a.directory_path}",
             "organize_folder",
@@ -403,7 +433,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     fs.register_tool(
         "undo_last",
         "Undo the most recent reversible file operation via persistent Undo Stack.",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             "File Action: Undo Last",
             "Undo last reversible action",
             "undo_last",
@@ -425,7 +455,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     desk.register_tool(
         "app_launch",
         "Launch an allowlisted Windows application (e.g. chrome, notepad, calculator, vscode, terminal, explorer, edge).",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             f"Desktop Action: App Launch ({a.app_name})",
             f"Launch {a.app_name}",
             DesktopActionType.APP_LAUNCH.value,
@@ -438,7 +468,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     desk.register_tool(
         "app_close",
         "Close a running desktop application (requires valid confirm_token).",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             f"Desktop Action: App Close ({a.app_name})",
             f"Close {a.app_name}",
             DesktopActionType.APP_CLOSE.value,
@@ -452,7 +482,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     desk.register_tool(
         "system_telemetry",
         "Read live CPU, RAM, disk, battery, and system telemetry.",
-        lambda _a, correlation_id=None: _enqueue_and_wait(
+        lambda _a, correlation_id=None: _run_agent_task(
             "Desktop Action: System Telemetry",
             "Check system telemetry",
             DesktopActionType.SYSTEM_TELEMETRY.value,
@@ -465,7 +495,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     desk.register_tool(
         "list_windows",
         "List visible controllable desktop windows (excluding assistant self).",
-        lambda _a, correlation_id=None: _enqueue_and_wait(
+        lambda _a, correlation_id=None: _run_agent_task(
             "Desktop Action: List Windows",
             "List open windows",
             DesktopActionType.LIST_WINDOWS.value,
@@ -478,11 +508,11 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     desk.register_tool(
         "run_allowlisted_command",
         "Run a strictly allowlisted diagnostic command (requires confirm_token).",
-        lambda a, correlation_id=None: _enqueue_and_wait(
+        lambda a, correlation_id=None: _run_agent_task(
             f"Desktop Action: Command ({a.command_type})",
             f"Run allowlisted {a.command_type}",
             DesktopActionType.RUN_ALLOWLISTED_COMMAND.value,
-            {"command_type": a.command_type, "args": a.args},
+            {"command": a.command_type, "params": a.args},
             agent_role="desktop_agent",
             correlation_id=correlation_id,
         ),
@@ -924,8 +954,14 @@ def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
             wait_seconds=2.5,
             correlation_id=correlation_id,
         )
-        _emit_cu("screen_action_executed", "run_screen_goal", correlation_id, {"goal": a.goal, "mode": eff_mode.value})
-        return {"message": f"Dispatched screen goal in '{eff_mode.value}' mode: {a.goal[:80]}", "task": task_res}
+        result = _task_result(task_res)
+        _emit_cu(
+            "screen_action_executed",
+            "run_screen_goal",
+            correlation_id,
+            {"goal": a.goal, "mode": eff_mode.value, "status": result.status, "ok": result.ok},
+        )
+        return result
 
     def _panic(a: _PanicStopArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
         released = panic_kill_switch.trigger_abort(reason=a.reason)

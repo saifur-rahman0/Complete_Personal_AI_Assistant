@@ -100,7 +100,7 @@ def inspect_ui_tree(
     Returns clickable UI elements + bounding boxes using `uiautomation` when installed,
     with graceful fallback to Win32 visible window boxes from `gui_grounding`.
     """
-    if sys.platform == "win32" and importlib.util.find_spec("uiautomation") is not None:
+    if windows is None and sys.platform == "win32" and importlib.util.find_spec("uiautomation") is not None:
         try:
             import uiautomation as auto
 

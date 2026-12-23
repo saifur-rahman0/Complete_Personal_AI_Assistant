@@ -119,9 +119,9 @@ class TaskService:
                         "args_hash": args_hash,
                     }
                 )
-                # Persist updated token metadata on in-memory store if present
-                if hasattr(task_repository, "_approvals") and approval.id in task_repository._approvals:
-                    task_repository._approvals[approval.id] = approval
+                # Hand the single-use token to the agent polling this approval
+                if hasattr(task_repository, "attach_confirm_token"):
+                    task_repository.attach_confirm_token(approval)
             # If approved, move task back to RUNNING or PENDING
             new_status = TaskStatus.RUNNING if req.approved else TaskStatus.FAILED
             task_repository.update_task(

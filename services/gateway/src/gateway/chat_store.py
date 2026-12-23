@@ -17,6 +17,16 @@ INITIAL_GREETING = (
 )
 
 
+def _task_outcome_text(task: Dict[str, Any]) -> Optional[str]:
+    """Chat text for a finished task, or None while it is still in progress."""
+    status = str(task.get("status") or "").lower()
+    if status == "completed":
+        return task.get("result_summary") or "Task completed."
+    if status in ("failed", "cancelled"):
+        return f"Task {status}: {task.get('error_message') or task.get('result_summary') or 'no reason was reported'}"
+    return None
+
+
 class ChatMessageStore:
     """
     Database-backed synchronized cross-device chat history store.
@@ -307,6 +317,28 @@ class ChatMessageStore:
                 )
                 conn.commit()
                 return cur.rowcount > 0
+
+    def apply_task_outcomes(self, tasks: List[Dict[str, Any]]) -> None:
+        """Replaces 'Dispatched / waiting' chat placeholders with what really happened to each task."""
+        outcomes = {str(t.get("id")): text for t in tasks if (text := _task_outcome_text(t))}
+        if not outcomes:
+            return
+        waiting = " ".join(self._placeholder_texts())
+        for task_id, text in outcomes.items():
+            if f"Task ID: {task_id}" in waiting:
+                self.update_task_message(task_id, text)
+
+    def _placeholder_texts(self) -> List[str]:
+        query = "SELECT text FROM chat_messages WHERE text LIKE '%Task ID: %'"
+        if self.database_url:
+            try:
+                with self._pg_connect() as conn:
+                    return [r[0] for r in conn.execute(query).fetchall()]
+            except Exception as e:
+                logger.warning(f"Failed to read task messages in PostgreSQL: {e}")
+        with self._lock:
+            with self._sqlite_connect() as conn:
+                return [r[0] for r in conn.execute(query).fetchall()]
 
     def delete_message(self, message_id: str) -> bool:
         if self.database_url:

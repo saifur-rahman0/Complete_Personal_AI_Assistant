@@ -55,6 +55,17 @@ def _filter_names_for_taint(tool_names: List[str], taint_level: TaintLevel) -> S
     return out
 
 
+_UNFINISHED = ("pending", "running", "awaiting_approval")
+
+
+def _all_work_succeeded(results: List[ToolCallResult], read_only_tools: set[str]) -> bool:
+    """True only when the last call worked and no changing tool's most recent call failed."""
+    if not results or not results[-1].ok:
+        return False
+    latest = {r.tool: r.ok for r in results}
+    return all(ok for tool, ok in latest.items() if tool not in read_only_tools)
+
+
 class BaseSpecialistAgent:
     """
     Independent LLM-powered specialist agent scoped strictly to its allowed MCP
@@ -172,8 +183,8 @@ class BaseSpecialistAgent:
 
         agent_orchestrator.log_trace(
             self.role,
-            "tool_result" if res.ok else "error",
-            f"{namespace}.{tool_name} -> {'ok' if res.ok else 'failed'}",
+            "tool_result" if res.ok or res.status in _UNFINISHED else "error",
+            f"{namespace}.{tool_name} -> {'ok' if res.ok else res.status if res.status in _UNFINISHED else 'failed'}",
             (res.text or res.error or "")[:350],
             correlation_id=correlation_id,
         )
@@ -217,7 +228,8 @@ class BaseSpecialistAgent:
         scratchpad: List[str] = []
         tool_results: List[ToolCallResult] = []
         final_reply = ""
-        used_ok = False
+        warned_no_tool = False
+        read_only_tools = {t.name for t in tools if t.read_only}
         now_local = datetime.now().astimezone().isoformat()
 
         for step in range(1, self.max_steps + 1):
@@ -244,6 +256,7 @@ class BaseSpecialistAgent:
             )
             raw_llm = self._call_llm(sys_block, user_block)
             plan = _extract_json_object(raw_llm or "")
+            plan_from_llm = plan is not None
 
             if plan is None and step == 1:
                 plan = self._fallback_plan(goal, tools, correlation_id=corr_id)
@@ -261,6 +274,14 @@ class BaseSpecialistAgent:
                 agent_orchestrator.log_trace(self.role, "thought", f"Step {step}", thought, correlation_id=corr_id)
 
             if str(plan.get("action") or "").lower() == "final":
+                if plan_from_llm and not tool_results and tools and not warned_no_tool and step < self.max_steps:
+                    # Without a tool result nothing has happened yet: give the model one chance to act.
+                    warned_no_tool = True
+                    scratchpad.append(
+                        "No tool has been called, so nothing has been done or looked up. "
+                        "Call a tool now, or answer final stating clearly that you did not do it."
+                    )
+                    continue
                 final_reply = str(plan.get("answer") or "").strip() or (
                     tool_results[-1].text if tool_results else "Done."
                 )
@@ -281,8 +302,10 @@ class BaseSpecialistAgent:
                 correlation_id=corr_id,
             )
             tool_results.append(res)
-            if res.ok:
-                used_ok = True
+            if res.status in _UNFINISHED:
+                # Still queued or waiting for approval: report that instead of retrying and duplicating it.
+                final_reply = res.text
+                break
             if res.taint_level == TaintLevel.UNTRUSTED.value:
                 turn_taint = TaintLevel.UNTRUSTED
                 safe_obs = wrap_untrusted_content(res.text or json.dumps(res.data)[:600], source=f"mcp:{ns}.{t_name}")
@@ -298,10 +321,21 @@ class BaseSpecialistAgent:
             else:
                 final_reply = f"No verified result produced for '{goal}'."
 
+        unfinished = bool(tool_results) and tool_results[-1].status in _UNFINISHED
+        ok = _all_work_succeeded(tool_results, read_only_tools)
+        if not tool_results and not final_reply.startswith("I couldn't plan"):
+            final_reply = f"No action was taken. {final_reply}"
+
         agent_orchestrator.log_trace(self.role, "reply", "Final report", final_reply[:300], correlation_id=corr_id)
-        agent_orchestrator.mark_worker_finished(self.role, summary=final_reply[:240], failed=(bool(tool_results) and not used_ok))
+        agent_orchestrator.mark_worker_finished(
+            self.role,
+            summary=final_reply[:240],
+            failed=not ok and not unfinished,
+            awaiting_approval=unfinished,
+        )
         return {
-            "ok": used_ok or (not tool_results and bool(final_reply)),
+            "ok": ok,
+            "status": tool_results[-1].status if unfinished else ("completed" if ok else "failed"),
             "role": self.role,
             "message": final_reply,
             "tool_results": [r.model_dump(mode="json") for r in tool_results],

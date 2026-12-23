@@ -8,9 +8,9 @@ from automation_service.repository.in_memory import reminder_repo
 
 @pytest.fixture(autouse=True)
 def clean_repo():
-    reminder_repo._reminders.clear()
+    for r in reminder_repo.list():
+        reminder_repo.delete(r.id)
     yield
-    reminder_repo._reminders.clear()
 
 
 @pytest.fixture
