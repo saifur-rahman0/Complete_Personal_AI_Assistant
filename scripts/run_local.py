@@ -12,6 +12,7 @@ Services launched:
 """
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -237,7 +238,12 @@ def main():
     combined_log_path = logs_dir / "combined.log"
     log_lock = threading.Lock()
 
+    stated_level = re.compile(r"\[(DEBUG|INFO|WARNING|ERROR|CRITICAL)\]|^(DEBUG|INFO|WARNING|ERROR|CRITICAL):")
+
     def _infer_level(line: str) -> str:
+        if stated := stated_level.search(line):  # words like "error" may also be in an address or a title
+            level = stated[1] or stated[2]
+            return {"DEBUG": "INFO", "CRITICAL": "ERROR"}.get(level, level)
         up = line.upper()
         if "ERROR" in up or "TRACEBACK" in up or "EXCEPTION" in up:
             return "ERROR"

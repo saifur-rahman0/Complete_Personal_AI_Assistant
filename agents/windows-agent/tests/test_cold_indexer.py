@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
 from unittest.mock import MagicMock, patch
 
 from contracts.files.index_models import FilePendingChunkItem
@@ -109,3 +110,13 @@ def test_cloud_embedder_records_error_status_on_429():
     assert status["state"] == "backoff"
     assert status["reason"] == "http_429"
     assert status["cooldown_remaining_s"] > 0
+
+
+def test_somebody_who_talks_is_here(monkeypatch):
+    indexer = ColdFileIndexer()
+    module = sys.modules[ColdFileIndexer.__module__]
+    monkeypatch.setattr(indexer, "_idle_seconds", lambda: 600.0)
+    monkeypatch.setattr(module, "microphone_in_use", lambda: True)
+    assert not indexer._nobody_is_here()
+    monkeypatch.setattr(module, "microphone_in_use", lambda: False)
+    assert indexer._nobody_is_here()

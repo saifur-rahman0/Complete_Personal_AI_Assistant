@@ -169,7 +169,11 @@ class NotesController extends ChangeNotifier {
 
   Future<bool> _save() async {
     final note = open!;
-    if (note.isDraft && note.isEmpty) return true; // nothing worth keeping yet
+    if (note.isDraft && note.isEmpty) {
+      // Nothing worth keeping yet. The notebook, colour and tags stay in [open], and the first words save them too.
+      _unsaved = {};
+      return true;
+    }
     final changes = _unsaved;
     _unsaved = {};
     isSaving = true;

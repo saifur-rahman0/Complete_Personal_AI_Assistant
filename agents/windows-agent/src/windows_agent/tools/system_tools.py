@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from contracts.desktop.models import DesktopActionResult, DesktopActionType, MediaCommand, PowerCommand
 from windows_agent.actions import ui_elements
+from windows_agent.tools import youtube
 
 _MAX_URL_LENGTH = 2000
 _VOLUME_STEPS = 50  # Windows changes the volume by 2% for each key press.
@@ -86,12 +87,16 @@ class SystemTools:
         press_key: Callable[[int, int], None] = _press,
         run: Callable[[List[str]], None] = _run,
         find_open_tab: Optional[Callable[[str], Optional[str]]] = None,
+        find_video: Callable[[str], Optional[youtube.Video]] = youtube.find_video,
+        wait_until_it_plays: Callable[[str], bool] = youtube.wait_until_it_plays,
     ) -> None:
         # With an injected opener nothing on the real desktop is looked at.
         self._find_open_tab = find_open_tab or (_open_tab_of if open_address is None else (lambda _url: None))
         self._open_address = open_address or (lambda url: os.startfile(url))
         self._press = press_key
         self._run = run
+        self._find_video = find_video
+        self._wait_until_it_plays = wait_until_it_plays
 
     def open_url(self, raw_url: str) -> DesktopActionResult:
         url = normalize_web_url(raw_url)
@@ -99,6 +104,23 @@ class SystemTools:
             return self._done(DesktopActionType.OPEN_URL, f"'{tab}' was open already, so I switched to that tab.")
         self._open_address(url)
         return self._done(DesktopActionType.OPEN_URL, f"Opened {url} in the browser.")
+
+    def play_video(self, words: str) -> DesktopActionResult:
+        """Says that something plays only when the player shows it."""
+        words = " ".join(words.split())[:200]
+        if not words:
+            raise ValueError("Say what to play: the name of a song, video or singer.")
+        video = self._find_video(words)
+        if video is None:
+            self._open_address(youtube.results_url(words))
+            message = f"NOTHING plays yet. Only the YouTube results for '{words}' are open; click the title that fits."
+        else:
+            self._open_address(video.url)
+            plays = self._wait_until_it_plays(video.title)
+            message = f"'{video.title}' is playing on YouTube." if plays else (
+                f"Opened '{video.title}' on YouTube, but it does NOT play yet. Look at the page and press play."
+            )
+        return self._done(DesktopActionType.PLAY_VIDEO, message)
 
     def media(self, command: MediaCommand, level: Optional[int] = None) -> DesktopActionResult:
         if command == MediaCommand.VOLUME_SET:

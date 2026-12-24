@@ -9,7 +9,7 @@ from contracts.desktop.models import DesktopActionType, MediaCommand, PowerComma
 DESKTOP_ACTION_TOOL: Dict[str, Any] = {
     "name": "desktop_action",
     "description": (
-        "Control this Windows PC: open ANY installed application by name, close it, open a web page, focus/minimize/"
+        "Control this Windows PC: open ANY installed application by name, close it, open a web page, play a song or video on YouTube, focus/minimize/"
         "maximize a window, change volume or playback, lock/sleep/restart/shut down, list windows, or read CPU/RAM/battery. "
         "Closing an application and sleep/sign out/restart/shutdown wait for the user's approval in the app."
     ),
@@ -19,7 +19,7 @@ DESKTOP_ACTION_TOOL: Dict[str, Any] = {
             "action": {
                 "type": "STRING",
                 "description": (
-                    "app_launch | app_close | open_url | window_control | media_control | power_control | "
+                    "app_launch | app_close | open_url | play_video | window_control | media_control | power_control | "
                     "list_windows | system_telemetry"
                 ),
             },
@@ -28,6 +28,7 @@ DESKTOP_ACTION_TOOL: Dict[str, Any] = {
                 "description": "Application or window name in English letters, e.g. 'WhatsApp'. For app_launch, app_close, window_control.",
             },
             "url": {"type": "STRING", "description": "Full address for open_url, e.g. https://www.youtube.com"},
+            "query": {"type": "STRING", "description": "For play_video: the song, video, singer or mood, e.g. 'relaxing bangla songs'. It finds the video, starts it and says whether it really plays."},
             "operation": {"type": "STRING", "description": f"For window_control: {' | '.join(o.value for o in WindowOperation)}"},
             "command": {
                 "type": "STRING",
@@ -56,6 +57,8 @@ def build_desktop_payload(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return {**payload, "target": name, "require_approval": True}
         if action == DesktopActionType.OPEN_URL and args.get("url"):
             return {**payload, "url": str(args["url"]).strip()}
+        if action == DesktopActionType.PLAY_VIDEO and str(args.get("query") or "").strip():
+            return {**payload, "query": str(args["query"]).strip()}
         if action == DesktopActionType.WINDOW_CONTROL:
             operation = WindowOperation(str(args.get("operation") or "focus").strip().lower())
             if name or operation == WindowOperation.SHOW_DESKTOP:

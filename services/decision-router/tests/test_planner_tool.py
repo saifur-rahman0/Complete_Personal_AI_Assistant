@@ -5,7 +5,9 @@ import pytest
 
 from contracts.router.models import IntentType, RouteRequest
 from decision_router.api.routes.route import _tool_call_to_decision, classify_prompt
+from decision_router import planner_tool
 from decision_router.memory_coordinator import is_standing_instruction
+from decision_router.notes_tool import run_notes
 from decision_router.planner_tool import _OPERATIONS, build_planner_call, is_planner_request, repeat_label, run_planner, without_ids
 from decision_router.voice.live_relay import build_live_setup_payload
 from mcp_hub.namespaces import build_namespaces
@@ -79,7 +81,7 @@ def test_repeat_survives_the_typed_chat_path():
 def test_voice_model_gets_the_tool():
     setup = build_live_setup_payload(model_name="gemini-4-live")["setup"]
     names = {d["name"] for t in setup["tools"] for d in t.get("functionDeclarations", [])}
-    assert {"manage_planner", "create_reminder"} <= names
+    assert "manage_planner" in names and "create_reminder" not in names  # two tools for one thing confuse the model
 
 
 @pytest.mark.parametrize(
@@ -118,3 +120,40 @@ def test_a_reminder_takes_its_time_from_any_time_field_and_never_invents_one():
     assert args["trigger_at"] == "2030-01-01T09:00:00+06:00"
     with pytest.raises(ValueError, match="when it should ring"):
         build_planner_call({"operation": "add_reminder", "title": "x"})
+
+
+@pytest.fixture
+def hub(monkeypatch):
+    calls = []
+    monkeypatch.setattr(planner_tool, "_recent_note", ("", 0.0))
+
+    def call(namespace, tool, args, **_):
+        calls.append((tool, args))
+        return SimpleNamespace(ok=True, text="ok", error=None, data={"items": []})
+
+    call.calls = calls
+    return call
+
+
+def test_a_reminder_about_the_note_just_made_is_linked(hub):
+    run_notes({"operation": "add", "title": "Today's System Faults", "content": "- [ ] music"}, hub)
+    outcome = run_planner({"operation": "add_reminder", "title": "Check system faults", "time_iso": "2030-01-01T12:00:00+06:00"}, hub)
+    assert hub.calls[-1][1]["note"] == "Today's System Faults" and "hint" not in outcome
+
+
+def test_another_reminder_is_not_linked_but_the_model_hears_of_the_note(hub):
+    run_notes({"operation": "add", "title": "Shopping list", "content": "milk"}, hub)
+    outcome = run_planner({"operation": "add_reminder", "title": "Call Rahim", "time_iso": "2030-01-01T12:00:00+06:00"}, hub)
+    assert "note" not in hub.calls[-1][1] and "Shopping list" in outcome["hint"]
+
+
+def test_an_old_note_is_no_longer_meant(hub, monkeypatch):
+    run_notes({"operation": "add", "title": "System faults", "content": "x"}, hub)
+    monkeypatch.setattr(planner_tool, "_RECENT_NOTE_S", 0.0)
+    outcome = run_planner({"operation": "add_task", "title": "Check system faults"}, hub)
+    assert "note" not in hub.calls[-1][1] and "hint" not in outcome
+
+
+def test_bangla_titles_are_compared_too():
+    assert planner_tool._is_about("বাজারের তালিকা দেখা", "বাজারের তালিকা")
+    assert not planner_tool._is_about("মাকে ফোন করা", "বাজারের তালিকা")

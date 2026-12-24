@@ -17,7 +17,7 @@ from decision_router.engines import (
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
 from decision_router.memory_tool import MANAGE_MEMORY_TOOL
 from decision_router.notes_tool import MANAGE_NOTES_TOOL
-from decision_router.planner_tool import MANAGE_PLANNER_TOOL, REPEAT_PROPERTIES
+from decision_router.planner_tool import MANAGE_PLANNER_TOOL
 from decision_router.skill_tool import MANAGE_SKILL_TOOL
 from decision_router.visuals import SHOW_VISUAL_TOOL
 
@@ -74,27 +74,6 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                     "type": "OBJECT",
                     "properties": {"question": {"type": "STRING", "description": "The user's question, in their language."}},
                     "required": ["question"],
-                },
-            },
-            {
-                "name": "create_reminder",
-                "description": (
-                    "Schedule a real reminder or alarm in the user's local timezone (English or Bangla, e.g. 'আটটা ছয় মিনিটে ডাক দিও'). "
-                    "Convert relative/clock times using Current Local Date & Time. Never claim a reminder is set without calling this. "
-                    "If the user gave no time at all, do not call this: ask when it should ring. "
-                    "If it is for one of the user's notes, call `manage_planner` `add_reminder` with `note` instead, so that it is linked."
-                ),
-                "parameters": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "title": {"type": "STRING", "description": "Clean concise action label ONLY (e.g. 'Get up from the table', 'ওষুধ খাওয়া'), NEVER include 'Set a reminder for...'."},
-                        "trigger_at_iso": {
-                            "type": "STRING",
-                            "description": "Local or offset-aware ISO-8601 timestamp (e.g. 2026-12-18T20:06:00+06:00).",
-                        },
-                        **REPEAT_PROPERTIES,
-                    },
-                    "required": ["title", "trigger_at_iso"],
                 },
             },
             {

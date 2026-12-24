@@ -168,6 +168,8 @@ def test_stop_ends_with_the_next_request_or_session(monkeypatch, registry, drive
         ({"action": "app_launch", "app_name": "WhatsApp"}, {"action": "app_launch", "app_name": "WhatsApp"}),
         ({"action": "app_close", "app_name": "x"}, {"action": "app_close", "target": "x", "require_approval": True}),
         ({"action": "open_url", "url": "youtube.com"}, {"action": "open_url", "url": "youtube.com"}),
+        ({"action": "play_video", "query": " bangla songs "}, {"action": "play_video", "query": "bangla songs"}),
+        ({"action": "play_video"}, None),
         ({"action": "window_control", "operation": "show_desktop"}, {"action": "window_control", "operation": "show_desktop", "target": ""}),
         ({"action": "media_control", "command": "volume_set", "level": 300}, {"action": "media_control", "command": "volume_set", "level": 100}),
         ({"action": "power_control", "command": "lock"}, {"action": "power_control", "command": "lock"}),

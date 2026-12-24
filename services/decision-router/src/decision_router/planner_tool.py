@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 from decision_router.config import settings
@@ -63,7 +64,7 @@ MANAGE_PLANNER_TOOL: Dict[str, Any] = {
             "title": {"type": "STRING", "description": "New or changed title, short, in the user's language."},
             "notes": {"type": "STRING", "description": "Free text kept with the reminder or task. Reminders have notes too."},
             "note": {"type": "STRING", "description": "Required when the user says which note it is for or belongs to: words from that note's title, e.g. 'Trip plan' for "
-                "'Trip plan note er jonno reminder dao'. 'none' removes the link."},
+                "'Trip plan note er jonno reminder dao'. Also when the user wants a note and a reminder for it in one request: the title you gave the note. 'none' removes the link."},
             "time_iso": {"type": "STRING", "description": "When a reminder rings: local ISO-8601 with offset. Only a time the user gave; ask when none was given."},
             "due_iso": {"type": "STRING", "description": "When a task is due: local ISO-8601 with offset, or 'none' to remove it."},
             "all_day": {"type": "BOOLEAN", "description": "True when the user gave only a date for a task."},
@@ -172,6 +173,33 @@ def build_planner_call(args: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
     return tool, out
 
 
+_RECENT_NOTE_S = 180.0
+_COMMON_WORDS = {"the", "and", "for", "about", "with", "this", "that", "today", "check", "look", "reminder", "remind", "task", "note", "notes", "list", "new"}
+_recent_note: tuple[str, float] = ("", 0.0)
+
+
+def remember_note(title: str) -> None:
+    """A reminder made right after a note is often about it, and the model does not always say so."""
+    global _recent_note
+    _recent_note = (title.strip(), time.monotonic())
+
+
+def _just_made_note() -> str:
+    title, made_at = _recent_note
+    return title if title and time.monotonic() - made_at < _RECENT_NOTE_S else ""
+
+
+def _subject_words(text: str) -> set[str]:
+    words = re.split(r"[^\w\u0980-\u09FF]+", text.lower())
+    return {w[:-1] if w.endswith("s") and w.isascii() else w for w in words if len(w) > 2} - _COMMON_WORDS
+
+
+def _is_about(title: str, note: str) -> bool:
+    """True when at least half of what a reminder is about is in the title of the note."""
+    wanted = _subject_words(title)
+    return bool(wanted) and len(wanted & _subject_words(note)) * 2 >= len(wanted)
+
+
 def _named_note(said: str, call: Callable[..., Any]) -> Optional[str]:
     """The id of the note whose title is in the user's words, or None."""
     from decision_router.notes_tool import is_note_request  # that module builds on this one
@@ -189,14 +217,23 @@ def run_planner(args: Dict[str, Any], call_tool: Optional[Callable[..., Any]] = 
     try:
         tool, tool_args = build_planner_call(args)
         call = call_tool or MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=8.0).call_tool
-        if args.get("operation") in _ADDING and not tool_args.get("note") and (note := _named_note(said, call)):
-            tool_args["note"] = note  # the model often forgets it
+        just_made, unlinked = _just_made_note(), False
+        if args.get("operation") in _ADDING and not tool_args.get("note"):  # the model often forgets it
+            note = just_made if _is_about(tool_args["title"], just_made) else _named_note(said, call)
+            tool_args.update({"note": note} if note else {})
+            unlinked = not note
         result = call("tasks", tool, tool_args, allowed_namespaces={"tasks"})
     except Exception as e:
         return {"ok": False, "message": f"Nothing was changed: {str(e)[:400]}"}
     if not result.ok:
         return {"ok": False, "message": f"Nothing was changed: {(result.error or result.text)[:600]}"}
-    return {"ok": True, "message": result.text}
+    outcome = {"ok": True, "message": result.text}
+    if unlinked and just_made:
+        outcome["hint"] = (
+            f"It is not linked to the note '{just_made}' that was just made. If the user wants it for that note, link it now with "
+            "`change_reminder` or `change_task` and `note`."
+        )
+    return outcome
 
 
 def planner_title(args: Dict[str, Any]) -> str:

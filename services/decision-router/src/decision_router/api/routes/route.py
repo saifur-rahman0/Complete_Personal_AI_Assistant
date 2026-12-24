@@ -44,6 +44,7 @@ logger = logging.getLogger("decision_router.api")
 
 # Opening an application is only reported once its window is there, which can take a few seconds.
 _DESKTOP_WAIT_SECONDS = 9.0
+_VIDEO_WAIT_SECONDS = 16.0  # it is searched for, opened, and watched until it plays
 router = APIRouter(prefix="/api/v1/router", tags=["router"])
 
 
@@ -949,7 +950,8 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
                 created_task = TaskResponse(**resp.json())
 
                 # Await quick task completion for instant telemetry/status results in chat
-                completed = _wait_for_task_completion(created_task.id, timeout_seconds=_DESKTOP_WAIT_SECONDS)
+                wait_s = _VIDEO_WAIT_SECONDS if decision.structured_action == "play_video" else _DESKTOP_WAIT_SECONDS
+                completed = _wait_for_task_completion(created_task.id, timeout_seconds=wait_s)
                 if completed and completed.status == TaskStatus.COMPLETED:
                     agent_orchestrator.mark_worker_finished(
                         AgentRole.DESKTOP_AGENT.value, summary=completed.result_summary

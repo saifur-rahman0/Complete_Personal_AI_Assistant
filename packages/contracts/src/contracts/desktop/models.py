@@ -12,6 +12,7 @@ class DesktopActionType(str, Enum):
     RUN_ALLOWLISTED_COMMAND = "run_allowlisted_command"
     COMPUTER_USE = "computer_use"
     OPEN_URL = "open_url"
+    PLAY_VIDEO = "play_video"  # finds a video or song on YouTube and starts it
     WINDOW_CONTROL = "window_control"
     MEDIA_CONTROL = "media_control"
     POWER_CONTROL = "power_control"

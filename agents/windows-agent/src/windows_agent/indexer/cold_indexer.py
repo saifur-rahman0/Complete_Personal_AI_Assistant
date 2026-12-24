@@ -47,13 +47,13 @@ from windows_agent.indexer.image_text import (
     open_picture,
 )
 from windows_agent.indexer.media_info import describe_info, read_info
-from windows_agent.tools.telemetry_tools import telemetry_tools
+from windows_agent.tools.telemetry_tools import microphone_in_use, telemetry_tools
 
 logger = logging.getLogger("windows_agent.indexer")
 
 # Reading in the background leaves the PC free: after each file the thread rests this long.
 _REST_BETWEEN_FILES_S = 0.25
-_REST_WHEN_ALONE_S = 0.03  # nobody has touched the computer for a while
+_REST_WHEN_ALONE_S = 0.03  # nobody has touched the computer or talked to it for a while
 _ALONE_AFTER_S = 90.0
 _VISIT_CHECK_S = 6.0
 _READINGS_KEPT = 32
@@ -713,17 +713,26 @@ class ColdFileIndexer:
                 for item in batch:
                     if not self.running or self._wake_reader.is_set():
                         break
+                    if self._is_resource_constrained():
+                        self._wake_reader.wait(_VISIT_CHECK_S)
+                        break
+                    began = time.monotonic()
                     self._read_quietly(Path(item.file_path))
                     read += 1
                     if read % 500 == 0:
                         logger.info("Read %d pictures and media files in the background.", read)
-                    time.sleep(_REST_WHEN_ALONE_S if self._idle_seconds() > _ALONE_AFTER_S else _REST_BETWEEN_FILES_S)
+                    # A large picture keeps all processors busy, so the rest after it is at least as long as the work.
+                    time.sleep(_REST_WHEN_ALONE_S if self._nobody_is_here() else max(_REST_BETWEEN_FILES_S, min(3.0, time.monotonic() - began)))
                 busy = bool(batch)
             except Exception as e:
                 logger.warning("Reading files paused after an error: %s", e)
                 busy = False
             if not busy:
                 self._wake_reader.wait(_VISIT_CHECK_S)
+
+    def _nobody_is_here(self) -> bool:
+        """Somebody who talks to Jarvis or is in a call does not touch the mouse, but is there."""
+        return self._idle_seconds() > _ALONE_AFTER_S and not microphone_in_use()
 
     @staticmethod
     def _idle_seconds() -> float:

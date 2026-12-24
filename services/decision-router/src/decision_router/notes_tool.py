@@ -6,7 +6,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional
 
 from decision_router.config import settings
-from decision_router.planner_tool import fix_bangla
+from decision_router.planner_tool import fix_bangla, remember_note
 from mcp_core import MCPClientHub
 
 MANAGE_NOTES = "manage_notes"
@@ -112,6 +112,8 @@ def run_notes(args: Dict[str, Any], call_tool: Optional[Callable[..., Any]] = No
         return {"ok": False, "message": f"It did not work: {str(e)[:400]}"}
     if not result.ok:
         return {"ok": False, "message": f"It did not work: {(result.error or result.text)[:600]}"}
+    if tool == "create_note":
+        remember_note(str(tool_args["title"]))
     return {"ok": True, "message": result.text}
 
 

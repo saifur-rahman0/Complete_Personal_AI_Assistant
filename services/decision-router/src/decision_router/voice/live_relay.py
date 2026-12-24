@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import struct
 import time
+import unicodedata
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 from uuid import uuid4
 
@@ -31,7 +32,7 @@ from decision_router.form_tool import FORM_TOOLS, use_form
 from decision_router.memory_tool import MANAGE_MEMORY, MANAGE_MEMORY_TOOL, MEMORY_VOICE_RULE, TIDY, run_memory, tidy_memory
 from decision_router.notes_tool import MANAGE_NOTES, MANAGE_NOTES_TOOL, NOTES_VOICE_RULES, is_reading_notes, note_title, run_notes
 from decision_router.page_tool import READ_PAGE, READ_PAGE_TOOL, read_page_on_screen
-from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PLANNER_VOICE_RULES, REPEAT_PROPERTIES, is_reading, planner_title, run_planner, without_ids
+from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PLANNER_VOICE_RULES, is_reading, planner_title, run_planner, without_ids
 from decision_router.skill_tool import MANAGE_SKILL, MANAGE_SKILL_TOOL, SKILL_VOICE_RULE, is_reading_skills, run_skill, skill_title
 from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, is_drawing, make_and_publish, publish_visual
 from decision_router.voice.echo_guard import SelfEchoGuard
@@ -58,12 +59,22 @@ _SETTLE_S = 0.45
 _USER_BUSY_WAIT_S = 1.0
 _AFTER_ALLOW_WAIT_S = 4.0
 _SAME_MESSAGE_S = 20.0
+_SAME_CHANGE_S = 10.0
+_CLICK_EFFECT_S = 1.5
 _SPOKEN_YES_PAUSE_S = 1.2
 _INSPECT_IMAGE_WIDTH = 1280
 _LEARN_BEFORE_START_S = 4.0
 _AFTER_OPENING = (
     "Only the opening is done, and the page may still be loading: `wait_for` tells you when it is there. If the user also asked for something in it, such as writing a text, do it now with "
     "`computer_use_action` before you answer; do not just promise it."
+)
+_START_VIDEO = (
+    "Start it yourself now with `computer_use_action`: `click` with target_query 'Play', or the title of a video in a list, then "
+    "`wait_for` 'Pause'. Do not ask the user to click."
+)
+_NO_EFFECT = (
+    "But NOTHING on the screen changed after it, so it probably did not do what was wanted. Look with `inspect_screen` and try "
+    "something else; do not tell the user that it worked."
 )
 # Delegated jobs outlive the voice connection that started them; this keeps their tasks referenced.
 _RUNNING_DELEGATES: "set[asyncio.Task[Any]]" = set()
@@ -128,6 +139,20 @@ _LIVE_RUNNING_CLAIM_RE = re.compile(
 )
 
 
+# "I am doing it right now", said without doing anything.
+_LIVE_ACT_PROMISE_RE = re.compile(
+    unicodedata.normalize(
+        "NFC",
+        r"(?:এখনই|এখনি|এক্ষুনি|এক্ষুণি|আরেকবার|একটু\s*(?:অপেক্ষা|সময়)|সেকেন্ড\s*সময়)[^।!?]{0,90}?(?:দিচ্ছি|নিচ্ছি|দেখছি|করছি)(?=[\s,।!.]|$)"
+        r"|(?:(?:ক্লিক|চালু|প্লে|ওপেন|সেভ|সেন্ড)\s*করে|চালিয়ে|খুলে|পাঠিয়ে)\s*দিচ্ছি(?=[\s,।!.]|$)"
+        r"|\b(?:I'?ll|I'?m|let me)\b[^.!?]{0,60}\b(?:right now|right away|again)\b",
+    ),
+    re.IGNORECASE,
+)
+# "Tell me what, and I do it at once" waits for the user.
+_LIVE_WAITS_FOR_USER_RE = re.compile(r"বললে|বলো|বলুন|বলেন|চাইলে|\b(?:if you|tell me|when you)\b", re.IGNORECASE)
+
+
 def should_forward_live_screen_frame(
     *,
     screen_consent_granted: bool,
@@ -169,7 +194,17 @@ def detect_missed_live_action(
     # Only inject status truth when the assistant claimed something is running/watching
     if _LIVE_STATUS_USER_RE.search(u) and _LIVE_RUNNING_CLAIM_RE.search(a) and "কোনো ব্যাকগ্রাউন্ড কাজ তো এখন চলছে না" not in a:
         return {"kind": "status_check"}
+    if _LIVE_ACT_PROMISE_RE.search(unicodedata.normalize("NFC", a)) and not _LIVE_WAITS_FOR_USER_RE.search(a):
+        return {"kind": "act"}
     return None
+
+
+_EMPTY_PROMISE = (
+    "[SYSTEM CORRECTION] You said that you are doing something right now, but you called no tool, so NOTHING is happening. "
+    "Call the right tool now for what the user asked last, without speaking first. If a tool result already shows that it is done, "
+    "call nothing and only say that it is done. If the user said not to do it, or it cannot "
+    "be done, say that honestly in one short sentence. Never promise it again without a tool call."
+)
 
 
 def missing_tool_nudge(role: str) -> str:
@@ -299,7 +334,7 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), create folder (`create_folder`), copy files/folders (`copy_files`), create reminders (`create_reminder`), look after reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), create folder (`create_folder`), copy files/folders (`copy_files`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`).\n"
         "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask once, as its message says; the result then arrives by itself. Never say a message was sent before a tool said so. You may look whenever it helps: `inspect_screen` turns **Screen** on by itself, so never ask the user to press it first. Only when it returns `consent_required`, tell the user what its message says. `set_screen_watch` turns Screen on or off when the user asks for that.\n"
         "- REAL LOOK RULE: Say what is on a page, in a feed or on the screen only after `inspect_screen` showed it to you in this turn. Opening a page or scrolling shows you nothing by itself. To go through a page: look, scroll, look again, up to five times, then name the real titles and sites you saw. `text_on_screen` holds the words of the front window, such as the names in a chat list: when the user asks who or what, answer with those names instead of saying it is unclear. Opening a search page is not research: read the results with `inspect_screen` and list them, or use `research_agent`.\n"
@@ -319,6 +354,7 @@ def build_live_setup_payload(
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
         "- `delegate_to_agent` goals must stand alone: write them in English and include every name, username, URL and folder from the conversation. Specialists cannot hear the conversation.\n"
         "- When the user asks whether a document CONTAINS something ('আমার সিভিতে গিটহাব লিংক আছে?'), call `find_info_in_files`. `search_indexed_files` only lists files, so NEVER say you checked inside a file after using only that.\n"
+        "- MUSIC RULE: To play a song or video, call `desktop_action` `play_video`. Say that it plays only when the result says \"is playing\".\n"
         "- FINISH THE JOB RULE: Every executed action returns `screen_after`: the window in front, an open dialog and what the field contains. Read it before you speak. An open dialog means the job is NOT done yet, so deal with it first. If `screen_after` does not show the result, call `inspect_screen`.\n"
         "- To search or open an address, use `type_text` with `submit: true`, which presses Enter. For a web search, `desktop_action` `open_url` with 'https://www.google.com/search?q=...' is faster than typing.\n"
         "- SAVE RULE: Ask where to save unless the user said it. In a Save As window type the FULL path ('C:\\\\Users\\\\Name\\\\Downloads\\\\note.txt') into the 'File name' field with `submit: true`. It is saved only when `screen_after` no longer shows the dialog. Then tell the user the full path.\n"
@@ -356,19 +392,6 @@ def build_live_setup_payload(
             "tools": [
                 {
                     "functionDeclarations": [
-                        {
-                            "name": "create_reminder",
-                            "description": "Schedule a real persistent reminder in automation-service using local ISO-8601 time (English or Bangla).",
-                            "parameters": {
-                                "type": "OBJECT",
-                                "properties": {
-                                    "title": {"type": "STRING", "description": "Clean concise reminder title."},
-                                    "trigger_at_iso": {"type": "STRING", "description": "ISO-8601 timestamp with local offset or UTC."},
-                                    **REPEAT_PROPERTIES,
-                                },
-                                "required": ["title", "trigger_at_iso"],
-                            },
-                        },
                         DESKTOP_ACTION_TOOL,
                         MANAGE_PLANNER_TOOL,
                         MANAGE_NOTES_TOOL,
@@ -752,6 +775,31 @@ def _screen_after_action() -> Dict[str, Any]:
     return screen_state()
 
 
+def _what_is_next(action: Optional[str], worked: bool, message: str) -> Dict[str, str]:
+    """What the model still has to do after a desktop action that is only the beginning."""
+    if worked and action in ("app_launch", "open_url"):
+        return {"next": _AFTER_OPENING}
+    if worked and action == "play_video" and "is playing" not in message:
+        return {"next": _START_VIDEO}
+    return {}
+
+
+def _view_signature() -> int:
+    from windows_agent.actions import ui_elements
+
+    return ui_elements.view_signature()
+
+
+def _nothing_changed(before: int) -> bool:
+    """True when the front window still shows exactly the same some time after a click."""
+    deadline = time.monotonic() + _CLICK_EFFECT_S
+    while _view_signature() == before:
+        if time.monotonic() > deadline:
+            return True
+        time.sleep(0.3)
+    return False
+
+
 def _execute_screen_action(action: Any, *, approved: bool = False) -> Any:
     """Runs one screen action, waiting briefly when the user is moving the mouse. Blocks, so call it in a thread."""
     from core_security.confirm_tokens import confirm_token_manager
@@ -850,6 +898,9 @@ async def relay_live_voice_session(
     # True when the next model turn only answers an injected status message, which is not a promise of new work.
     system_turn_pending = False
     tool_lock = asyncio.Lock()
+    unanswered_calls = 0
+    finished_results: List[Tuple[Any, Dict[str, Any]]] = []
+    last_change: Tuple[str, float, Dict[str, Any]] = ("", 0.0, {})
     screen_geometry: Optional[Tuple[int, int, int, int]] = None
     last_click: Optional[Tuple[Any, ...]] = None
     identical_clicks = 0
@@ -1286,9 +1337,21 @@ async def relay_live_voice_session(
                         _abort_active_screen_work("client_stop")
                         break
 
-        async def _run_tool_call(tool_call: Dict[str, Any]) -> None:
+        async def _change_once(tool: str, args: Dict[str, Any], run: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+            """The model sometimes makes the same call twice in one breath. The second one must not add or delete again."""
+            nonlocal last_change
+            call = json.dumps([tool, args], sort_keys=True, ensure_ascii=False)
+            if call == last_change[0] and time.monotonic() - last_change[1] < _SAME_CHANGE_S:
+                return {**last_change[2], "already_done": True, "message": f"Done already, a moment ago: {last_change[2]['message']}"}
+            outcome = await asyncio.to_thread(run)
+            if outcome["ok"] and not is_reading(args) and not is_reading_notes(args):
+                last_change = (call, time.monotonic(), outcome)
+            return outcome
+
+        async def _run_tool_call(tool_call: Dict[str, Any], said: str) -> None:
             """Runs one tool request off the receive loop, so speech and interruptions keep flowing meanwhile."""
             nonlocal session_screen_mode, screen_geometry, last_click, identical_clicks, last_typed, last_sent, words_since_question
+            nonlocal unanswered_calls
             call_ws = gemini_ws
             responses: List[Dict[str, Any]] = []
             async with tool_lock:
@@ -1397,52 +1460,12 @@ async def relay_live_voice_session(
                                     "error": None if ok_saved else "Memory store failed or automation-service unreachable.",
                                 },
                             })
-                        elif fn_name == "create_reminder":
-                            from contracts.router.models import IntentType, RouteDecision
-                            from decision_router.api.routes.route import _execute_single_decision, _tool_call_to_decision
-
-                            base_dec = RouteDecision(
-                                intent=IntentType.REMINDER,
-                                confidence=0.98,
-                                target_service="automation-service",
-                                agent_role=AgentRole.SCHEDULER_AGENT.value,
-                            )
-                            mapped = _tool_call_to_decision({"name": "create_reminder", "args": args}, base_dec)
-                            if mapped is None:
-                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": "Invalid reminder arguments."}})
-                            else:
-                                try:
-                                    dispatch_res = await asyncio.to_thread(
-                                        _execute_single_decision,
-                                        RouteRequest(
-                                            prompt=str(args.get("title") or "Reminder"),
-                                            device_context=device_context,
-                                            voice_mode=True,
-                                            language_mode=language_mode,
-                                            emotional_intensity=emotional_intensity,
-                                        ),
-                                        mapped,
-                                    )
-                                    await client_ws.send_json({
-                                        "type": "action_result",
-                                        "command": str(args.get("title") or "Reminder"),
-                                        "text": dispatch_res.message,
-                                        "decision": dispatch_res.decision.model_dump(mode="json"),
-                                        "task": None,
-                                    })
-                                    responses.append({
-                                        "id": fn_id,
-                                        "name": fn_name,
-                                        "response": {"ok": True, "result": dispatch_res.message},
-                                    })
-                                except Exception as e:
-                                    responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
                         elif fn_name == MANAGE_PLANNER:
                             with agent_activity(AgentRole.SCHEDULER_AGENT.value, planner_title(args)) as activity:
-                                outcome = await asyncio.to_thread(run_planner, args)
+                                outcome = await _change_once(fn_name, args, lambda: run_planner(args, said=said))
                                 activity.summary, activity.failed = without_ids(outcome["message"]), not outcome["ok"]
                             logger.info("Live manage_planner: %s ok=%s", args.get("operation"), outcome["ok"])
-                            if outcome["ok"] and not is_reading(args):
+                            if outcome["ok"] and not is_reading(args) and not outcome.get("already_done"):
                                 await client_ws.send_json({
                                     "type": "action_result",
                                     "command": str(args.get("operation") or MANAGE_PLANNER),
@@ -1452,10 +1475,10 @@ async def relay_live_voice_session(
                             responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == MANAGE_NOTES:
                             with agent_activity(AgentRole.SCHEDULER_AGENT.value, note_title(args)) as activity:
-                                outcome = await asyncio.to_thread(run_notes, args)
+                                outcome = await _change_once(fn_name, args, lambda: run_notes(args))
                                 activity.summary, activity.failed = without_ids(outcome["message"])[:300], not outcome["ok"]
                             logger.info("Live manage_notes: %s ok=%s", args.get("operation"), outcome["ok"])
-                            if outcome["ok"] and not is_reading_notes(args):
+                            if outcome["ok"] and not is_reading_notes(args) and not outcome.get("already_done"):
                                 await client_ws.send_json({
                                     "type": "action_result",
                                     "command": note_title(args),
@@ -1533,7 +1556,7 @@ async def relay_live_voice_session(
                                             "ok": ok_flag,
                                             "status": task_obj.status.value if task_obj else "completed",
                                             "result": dispatch_res.message,
-                                            **({"next": _AFTER_OPENING} if ok_flag and mapped.structured_action in ("app_launch", "open_url") else {}),
+                                            **_what_is_next(mapped.structured_action, ok_flag, dispatch_res.message),
                                         },
                                     })
                                 except Exception as e:
@@ -2052,6 +2075,7 @@ async def relay_live_voice_session(
                                     continue
                                 action_title = screen_action_title(args)
                                 agent_orchestrator.mark_worker_started(AgentRole.SCREEN_AGENT.value, task_title=action_title)
+                                view_before = await asyncio.to_thread(_view_signature) if is_click else 0
                                 res = await asyncio.to_thread(_execute_screen_action, cu_act)
                                 if (
                                     args.get("submit")
@@ -2111,6 +2135,8 @@ async def relay_live_voice_session(
                                     else ("blocked" if res.status == "aborted" else "allowed")
                                 )
                                 screen_after = await asyncio.to_thread(_screen_after_action) if res.status == "executed" else None
+                                if view_before and res.status == "executed" and await asyncio.to_thread(_nothing_changed, view_before):
+                                    res = res.model_copy(update={"message": f"{res.message}. {_NO_EFFECT}"})
                                 if chat and res.status == "executed" and _still_in_field(screen_after, last_typed):
                                     res = res.model_copy(update={"ok": False, "status": "failed", "message": _NOT_SENT})
                                 elif chat and res.status == "executed":
@@ -2181,6 +2207,8 @@ async def relay_live_voice_session(
                             )
                             await client_ws.send_json({"type": "panic_stopped", "reason": reason_s})
                             responses.append({"id": fn_id, "name": fn_name, "response": {"ok": True, "aborted": True}})
+                        else:
+                            responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": f"There is no tool '{fn_name}'."}})
                 except Exception as ex:
                     logger.exception("Voice tool call crashed")
                     answered = {r["id"] for r in responses}
@@ -2191,19 +2219,23 @@ async def relay_live_voice_session(
                                 "name": fn.get("name", ""),
                                 "response": {"ok": False, "error": str(ex)[:300]},
                             })
-            if not responses:
-                return
-            if call_ws is gemini_ws:
-                await _send_upstream({"toolResponse": {"functionResponses": responses}})
-            else:
-                # The connection was replaced while the tool ran, so the new one does not know this call id.
-                results = json.dumps([{r["name"]: r["response"]} for r in responses], ensure_ascii=False)
+            unanswered_calls -= 1
+            finished_results.extend((call_ws, r) for r in responses)
+            if unanswered_calls:
+                return  # Sent together with the next ones. The model would answer each result with a turn of its own.
+            batch = finished_results[:]
+            finished_results.clear()
+            if current := [r for ws, r in batch if ws is gemini_ws]:
+                await _send_upstream({"toolResponse": {"functionResponses": current}})
+            if late := [{r["name"]: r["response"]} for ws, r in batch if ws is not gemini_ws]:
+                # The connection was replaced while the tool ran, so the new one does not know these call ids.
+                results = json.dumps(late, ensure_ascii=False)
                 await _inject_system_turn(f"[SYSTEM UPDATE — tool results] {results[:3000]}. Tell the user the outcome briefly.")
 
         async def _pump_upstream(upstream: aiohttp.ClientWebSocketResponse) -> None:
             """Forwards Gemini events until this connection ends or has to be replaced."""
             nonlocal turn_called_tool, resume_handle, go_away_pending, nudge_pending, system_turn_pending
-            nonlocal words_since_question, user_finished, finished_turns
+            nonlocal words_since_question, user_finished, finished_turns, unanswered_calls
             async for msg in upstream:
                 if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
@@ -2302,10 +2334,12 @@ async def relay_live_voice_session(
                         turn_called_tool = False
                         system_turn_pending = False
                         was_nudged, nudge_pending = nudge_pending, False
+                        if missed and missed["kind"] == "act" and unanswered_calls:
+                            missed = None  # it is being done
                         if missed:
                             kind = missed["kind"]
-                            if kind == "delegate":
-                                if live_workflow_registry.has_running():
+                            if kind in ("delegate", "act"):
+                                if kind == "delegate" and live_workflow_registry.has_running():
                                     logger.debug("Promise refers to work that is already running; nothing to start.")
                                 elif was_nudged:
                                     logger.warning("Gemini Live promised work twice without calling a tool.")
@@ -2316,9 +2350,9 @@ async def relay_live_voice_session(
                                         "task": None,
                                     })
                                 else:
-                                    logger.info("Gemini Live promised %s work without a tool call; asking it to call the tool.", missed["role"])
+                                    logger.info("Gemini Live promised %s work without a tool call; asking it to call the tool.", missed.get("role", "its own"))
                                     nudge_pending = True
-                                    await _send_user_turn(missing_tool_nudge(missed["role"]))
+                                    await _send_user_turn(missing_tool_nudge(missed["role"]) if kind == "delegate" else _EMPTY_PROMISE)
                             elif kind == "clear_memory_lie":
                                 await _inject_system_turn(
                                     "[SYSTEM CORRECTION] You told the user you are deleting memories, but you called no tool and "
@@ -2347,7 +2381,8 @@ async def relay_live_voice_session(
                 tool_call = data.get("toolCall")
                 if tool_call:
                     turn_called_tool = True
-                    tool_task = asyncio.create_task(_run_tool_call(tool_call))
+                    unanswered_calls += 1
+                    tool_task = asyncio.create_task(_run_tool_call(tool_call, "" if system_turn_pending else "".join(turn_user_buf)))
                     tool_tasks.add(tool_task)
                     tool_task.add_done_callback(tool_tasks.discard)
 

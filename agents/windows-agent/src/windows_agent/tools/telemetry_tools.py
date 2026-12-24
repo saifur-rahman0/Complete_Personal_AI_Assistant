@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import logging
 import platform
 import threading
+import sys
 import time
 from typing import List, Optional, Tuple
 
@@ -10,6 +11,30 @@ from contracts.desktop.models import SystemTelemetry, WindowInfo
 logger = logging.getLogger("windows_agent.tools.telemetry")
 
 _SHORTEST_LOOK_S, _LONGEST_LOOK_S = 0.4, 30.0
+
+
+_MICROPHONE_USERS = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+
+
+def microphone_in_use() -> bool:
+    """True while any program listens. Windows notes for each one when it stopped; 0 means that it has not."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+
+    def listens(path: str) -> bool:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+            try:
+                if winreg.QueryValueEx(key, "LastUsedTimeStop")[0] == 0:
+                    return True
+            except OSError:
+                pass  # a folder, or a program that never listened
+            return any(listens(f"{path}\\{winreg.EnumKey(key, i)}") for i in range(winreg.QueryInfoKey(key)[0]))
+
+    try:
+        return listens(_MICROPHONE_USERS)
+    except OSError:
+        return False
 
 
 class TelemetryTools:

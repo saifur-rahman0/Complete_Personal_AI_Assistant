@@ -286,3 +286,84 @@ def test_job_result_waits_for_the_current_sentence_to_end(monkeypatch, registry)
         await _until(lambda: any("Found 12 repositories" in t for t in upstreams[0].user_turns()))
 
     _run(monkeypatch, scenario)
+
+
+def test_quick_calls_are_answered_together_and_never_done_twice(monkeypatch, registry):
+    done = []
+
+    def notes(args):
+        time.sleep(0.15)
+        done.append(args["operation"])
+        return {"ok": True, "message": "ok"}
+
+    monkeypatch.setattr(live_relay, "run_notes", notes)
+    heard = []
+    monkeypatch.setattr(live_relay, "run_planner", lambda args, said="": heard.append(said) or {"ok": True, "message": "Reminder set"})
+
+    async def scenario(client, upstreams, calls):
+        upstreams[0].push({"serverContent": {"inputTranscription": {"text": "Test Note muche dao"}}})
+        delete = {"operation": "delete", "item": "Test Note"}
+        wanted = [("manage_notes", delete), ("manage_notes", delete), ("manage_notes", {"operation": "add", "title": "Faults"}),
+                  ("manage_planner", {"operation": "add_reminder", "title": "Check"})]
+        for i, (name, args) in enumerate(wanted):
+            upstreams[0].push({"toolCall": {"functionCalls": [{"id": str(i), "name": name, "args": args}]}})
+        upstreams[0].push({"serverContent": {"turnComplete": True}})  # comes at once, while the tools still run
+        await _until(lambda: any("toolResponse" in m for m in upstreams[0].sent))
+        await asyncio.sleep(0.1)
+        assert heard == ["Test Note muche dao"]
+        answers = [m["toolResponse"]["functionResponses"] for m in upstreams[0].sent if "toolResponse" in m]
+        assert [[r["id"] for r in a] for a in answers] == [["0", "1", "2", "3"]]  # one answer, so one spoken reply
+        assert done == ["delete", "add"] and answers[0][1]["response"]["already_done"]
+
+    _run(monkeypatch, scenario)
+
+
+def test_an_unknown_tool_is_answered(monkeypatch, registry):
+    async def scenario(client, upstreams, calls):
+        upstreams[0].push({"toolCall": {"functionCalls": [{"id": "1", "name": "make_coffee", "args": {}}]}})
+        await _until(lambda: any("toolResponse" in m for m in upstreams[0].sent))
+
+    _run(monkeypatch, scenario)
+
+
+@pytest.mark.parametrize(
+    ("said", "is_empty_promise"),
+    [
+        ("আমি এখনই ইউটিউব উইন্ডোটা ফোকাস করে গানটা চালু করে দিচ্ছি।", True),
+        ("একটু অপেক্ষা করুন, আমি বিষয়টি দেখে নিচ্ছি।", True),
+        ("আমি আরেকবার চেষ্টা করছি, অথবা আপনি চাইলে অন্য কিছু করতে পারি।", False),
+        ("I'll try that again.", True),
+        ("কোন বিষয় নিয়ে রিসার্চ করতে হবে বলো, আমি এখনই গুছিয়ে নিচ্ছি।", False),
+        ("আমি স্ক্রিনটা দেখে প্লে বাটনে ক্লিক করে দিচ্ছি।", True),
+        ("গানটা এখন চলছে।", False),
+        ("গানটা চালিয়ে দিয়েছি।", False),
+    ],
+)
+def test_saying_it_is_being_done_without_doing_it(said, is_empty_promise):
+    found = live_relay.detect_missed_live_action("গানটা চালাও", said, turn_called_tool=False)
+    assert (found == {"kind": "act"}) is is_empty_promise
+    assert live_relay.detect_missed_live_action("গানটা চালাও", said, turn_called_tool=True) is None
+
+
+def test_an_empty_promise_is_followed_up_once(monkeypatch, registry):
+    async def scenario(client, upstreams, calls):
+        for _ in range(2):
+            _turn(upstreams[0], user="গানটা চালাও", assistant="আমি এখনই চালু করে দিচ্ছি।")
+        await _until(lambda: "action_result" in client.types())
+        assert len(upstreams[0].user_turns()) == 1 and "NOTHING is happening" in upstreams[0].user_turns()[0]
+
+    _run(monkeypatch, scenario)
+
+
+def test_a_click_without_any_effect_is_noticed(monkeypatch):
+    monkeypatch.setattr(live_relay, "_CLICK_EFFECT_S", -1.0)
+    views = iter([1, 2])
+    monkeypatch.setattr(live_relay, "_view_signature", lambda: next(views, 2))
+    assert live_relay._nothing_changed(1) is True  # the first look still shows the old view and the time is up
+    assert live_relay._nothing_changed(1) is False
+
+
+def test_only_a_video_that_stands_still_needs_another_step():
+    assert "Play" in live_relay._what_is_next("play_video", True, "Opened 'Song' on YouTube, but it does NOT play yet.")["next"]
+    assert live_relay._what_is_next("play_video", True, "'Song' is playing on YouTube.") == {}
+    assert "wait_for" in live_relay._what_is_next("open_url", True, "Opened")["next"]

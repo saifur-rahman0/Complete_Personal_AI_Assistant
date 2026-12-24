@@ -1392,3 +1392,83 @@
 [2026-12-24 11:01:00] [mcp-hub] INFO:     Waiting for application shutdown.
 [2026-12-24 11:01:00] [mcp-hub] INFO:     Application shutdown complete.
 [2026-12-24 11:01:00] [mcp-hub] INFO:     Finished server process [10168]
+[2026-12-24 11:49:43] [mcp-hub] INFO:     Started server process [21348]
+[2026-12-24 11:49:43] [mcp-hub] INFO:     Waiting for application startup.
+[2026-12-24 11:49:43] [mcp-hub] 2026-12-24 11:49:43,173 [INFO] mcp_hub: MCP Hub ready on port 8005 with namespaces: ['computer_use', 'desktop', 'filesystem', 'memory', 'notes', 'tasks', 'web', 'workflows']
+[2026-12-24 11:49:43] [mcp-hub] INFO:     Application startup complete.
+[2026-12-24 11:49:43] [mcp-hub] INFO:     Uvicorn running on http://127.0.0.1:8005 (Press CTRL+C to quit)
+[2026-12-24 11:50:31] [mcp-hub] INFO:     127.0.0.1:2839 - "POST /mcp/memory HTTP/1.1" 200 OK
+[2026-12-24 11:50:32] [mcp-hub] INFO:     127.0.0.1:2874 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:50:52] [mcp-hub] INFO:     127.0.0.1:2954 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:50:55] [mcp-hub] INFO:     127.0.0.1:2972 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:09] [mcp-hub] INFO:     127.0.0.1:3025 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:12] [mcp-hub] INFO:     127.0.0.1:3049 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:20] [mcp-hub] INFO:     127.0.0.1:3092 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:23] [mcp-hub] INFO:     127.0.0.1:3107 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:33] [mcp-hub] INFO:     127.0.0.1:3155 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:36] [mcp-hub] INFO:     127.0.0.1:3176 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:51] [mcp-hub] INFO:     127.0.0.1:3000 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:54] [mcp-hub] INFO:     127.0.0.1:3074 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:51:58] [mcp-hub] INFO:     127.0.0.1:3196 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:01] [mcp-hub] INFO:     127.0.0.1:3215 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:11] [mcp-hub] INFO:     127.0.0.1:3275 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:14] [mcp-hub] INFO:     127.0.0.1:3305 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:15] [mcp-hub] INFO:     127.0.0.1:3324 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:17] [mcp-hub] INFO:     127.0.0.1:3345 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:23] [mcp-hub] INFO:     127.0.0.1:3386 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:28] [mcp-hub] INFO:     127.0.0.1:3418 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:30] [mcp-hub] INFO:     127.0.0.1:3436 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:43] [mcp-hub] INFO:     127.0.0.1:3504 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:46] [mcp-hub] INFO:     127.0.0.1:3537 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:52:49] [mcp-hub] INFO:     127.0.0.1:3566 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:19] [mcp-hub] INFO:     127.0.0.1:3684 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:22] [mcp-hub] INFO:     127.0.0.1:3706 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:38] [mcp-hub] INFO:     127.0.0.1:3791 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:41] [mcp-hub] INFO:     127.0.0.1:3815 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:49] [mcp-hub] INFO:     127.0.0.1:3873 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:51] [mcp-hub] INFO:     127.0.0.1:3902 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:56] [mcp-hub] INFO:     127.0.0.1:3925 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:53:59] [mcp-hub] INFO:     127.0.0.1:3950 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:12] [mcp-hub] INFO:     127.0.0.1:3997 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:15] [mcp-hub] INFO:     127.0.0.1:4026 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:16] [mcp-hub] INFO:     127.0.0.1:4045 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:19] [mcp-hub] INFO:     127.0.0.1:4068 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:41] [mcp-hub] INFO:     127.0.0.1:4146 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:45] [mcp-hub] INFO:     127.0.0.1:4168 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:46] [mcp-hub] INFO:     127.0.0.1:4193 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:48] [mcp-hub] INFO:     127.0.0.1:4212 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:50] [mcp-hub] INFO:     127.0.0.1:4234 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:53] [mcp-hub] INFO:     127.0.0.1:4255 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:54:56] [mcp-hub] INFO:     127.0.0.1:4274 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:10] [mcp-hub] INFO:     127.0.0.1:4356 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:12] [mcp-hub] INFO:     127.0.0.1:4377 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:15] [mcp-hub] INFO:     127.0.0.1:4403 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:18] [mcp-hub] INFO:     127.0.0.1:4427 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:29] [mcp-hub] INFO:     127.0.0.1:4482 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:32] [mcp-hub] INFO:     127.0.0.1:4503 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:47] [mcp-hub] INFO:     127.0.0.1:8056 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:55:50] [mcp-hub] INFO:     127.0.0.1:8078 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:56:39] [mcp-hub] INFO:     127.0.0.1:2816 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:56:42] [mcp-hub] INFO:     127.0.0.1:2851 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:56:46] [mcp-hub] INFO:     127.0.0.1:2879 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:56:48] [mcp-hub] INFO:     127.0.0.1:2899 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:56:49] [mcp-hub] INFO:     127.0.0.1:2923 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:27] [mcp-hub] INFO:     127.0.0.1:3079 - "POST /mcp/notes HTTP/1.1" 200 OK
+[2026-12-24 11:57:28] [mcp-hub] INFO:     127.0.0.1:3114 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:28] [mcp-hub] 2026-12-24 11:57:28,259 [WARNING] mcp_core.server: MCP tool 'notes.delete_note' failed: Nothing matches 'Test Note'. Present items: the list is empty
+[2026-12-24 11:57:28] [mcp-hub] INFO:     127.0.0.1:3119 - "POST /mcp/notes HTTP/1.1" 200 OK
+[2026-12-24 11:57:28] [mcp-hub] INFO:     127.0.0.1:3126 - "POST /mcp/notes HTTP/1.1" 200 OK
+[2026-12-24 11:57:29] [mcp-hub] INFO:     127.0.0.1:3160 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:30] [mcp-hub] INFO:     127.0.0.1:3182 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:31] [mcp-hub] INFO:     127.0.0.1:3199 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:34] [mcp-hub] INFO:     127.0.0.1:3228 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:37] [mcp-hub] INFO:     127.0.0.1:3253 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:45] [mcp-hub] INFO:     127.0.0.1:3305 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:48] [mcp-hub] INFO:     127.0.0.1:3339 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:56] [mcp-hub] INFO:     127.0.0.1:10659 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:57:59] [mcp-hub] INFO:     127.0.0.1:10688 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:58:07] [mcp-hub] INFO:     127.0.0.1:10737 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:58:11] [mcp-hub] INFO:     127.0.0.1:10766 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:58:19] [mcp-hub] INFO:     127.0.0.1:10835 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 11:58:22] [mcp-hub] INFO:     127.0.0.1:10860 - "GET /health HTTP/1.1" 200 OK
+[2026-12-24 12:02:15] [mcp-hub] INFO:     Shutting down

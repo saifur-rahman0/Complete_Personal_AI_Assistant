@@ -184,6 +184,8 @@ class TaskExecutor:
                     self._handle_computer_use(task, payload)
                 elif action == DesktopActionType.OPEN_URL:
                     self._finish_desktop(task, self.system.open_url(str(payload.get("url") or "")))
+                elif action == DesktopActionType.PLAY_VIDEO:
+                    self._finish_desktop(task, self.system.play_video(str(payload.get("query") or "")))
                 elif action == DesktopActionType.WINDOW_CONTROL:
                     operation = WindowOperation(str(payload.get("operation") or "focus"))
                     self._finish_desktop(task, self.windows.control(operation, str(payload.get("target") or "")))

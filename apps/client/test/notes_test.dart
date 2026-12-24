@@ -396,6 +396,26 @@ void main() {
     expect(service.notes, isEmpty);
   });
 
+  testWidgets('Labels of an empty new note never block the app, and are saved with the first words', (tester) async {
+    service.add('Old', more: {'notebook': 'Work'});
+    await open(tester);
+    await tester.tap(find.byKey(const Key('notes-new')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('note-notebook')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Work').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Keep at the top'));
+    await tester.enterText(find.byKey(const Key('note-title')), ' '); // still empty
+    await tester.pumpAndSettle(const Duration(milliseconds: 60));
+    expect(service.writes, isEmpty);
+    expect(find.text('New note'), findsWidgets);
+    await tester.enterText(find.byKey(const Key('note-title')), 'Plan');
+    await tester.pumpAndSettle(const Duration(milliseconds: 60));
+    expect(service.writes, ['POST']);
+    expect(service.bodies.single, allOf(containsPair('title', 'Plan'), containsPair('notebook', 'Work'), containsPair('pinned', true)));
+  });
+
   testWidgets('Notebook, tag, pin and privacy are saved at once', (tester) async {
     service.add('Idea');
     await open(tester);

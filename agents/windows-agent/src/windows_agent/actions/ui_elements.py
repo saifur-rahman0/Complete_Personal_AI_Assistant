@@ -419,6 +419,16 @@ def survey(query: str) -> Tuple[Optional[UIElementBox], int]:
     return with_automation(work, (None, 0))
 
 
+def view_signature() -> int:
+    """A number that changes when the front window shows something else. 0 when it cannot be read."""
+
+    def work(auto: Any) -> int:
+        windows, visible = user_windows(), _front_boxes(auto)[1]
+        return hash((windows[0].title if windows else "", tuple((b.label, b.top) for b in visible))) if visible else 0
+
+    return with_automation(work, 0)
+
+
 def _front_boxes(auto: Any) -> Tuple[List[UIElementBox], List[UIElementBox]]:
     """Everything the window in front has loaded, and what of it can be seen."""
     windows = user_windows()
