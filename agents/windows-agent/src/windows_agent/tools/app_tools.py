@@ -26,6 +26,11 @@ APPROVED_APPLICATIONS: Dict[str, List[str]] = {
     "terminal": ["wt.exe", "powershell.exe"],
 }
 
+# What people say -> the name in the Start menu. "cmd" would otherwise find "Git CMD".
+_START_MENU_NAMES: Dict[str, str] = {
+    "cmd": "Command Prompt", "cmd.exe": "Command Prompt", "command line": "Command Prompt", "command prompt": "Command Prompt",
+}
+
 # Mark-LVIII self-protection: never terminate, minimize, or hijack our own assistant/client
 PROTECTED_SELF_PROCESSES: Set[str] = {
     "personal_ai_assistant_apps.exe",
@@ -140,7 +145,7 @@ class AppTools:
         if name in self.allowlist:
             label, cmd = app_name.strip(), [self.resolve_application_binary(name), *safe_args]
         else:
-            app = self._catalog.find(app_name)
+            app = self._catalog.find(_START_MENU_NAMES.get(name, app_name))
             label, cmd = app.name, ["explorer.exe", f"shell:AppsFolder\\{app.app_id}"]
         logger.info("Launching application: %s", cmd)
 
@@ -188,7 +193,10 @@ class AppTools:
         known = next((c for key, c in self.allowlist.items() if normalized_target in (key, *map(str.lower, c))), None)
         # Ending explorer.exe would take the taskbar with it, so File Explorer is closed by its windows instead.
         if not known or "explorer.exe" in known:
-            return self._windows.close_windows(target, is_protected=self.is_self_or_protected_target)
+            also = "cmd" if normalized_target in _START_MENU_NAMES else ""  # its window is titled "Command Prompt" or "...\\cmd.exe"
+            return self._windows.close_windows(
+                _START_MENU_NAMES.get(normalized_target, target), also=also, is_protected=self.is_self_or_protected_target
+            )
 
         image_name = next((c for c in known if c.endswith(".exe")), known[0])
         cmd = ["taskkill", "/IM", image_name]

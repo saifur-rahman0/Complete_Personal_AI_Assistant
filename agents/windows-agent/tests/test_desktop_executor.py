@@ -122,3 +122,22 @@ def test_executor_app_close_with_approval():
     mock_apps.close_app.assert_called_once_with("notepad", force=False)
     calls = mock_client.update_task.call_args_list
     assert calls[-1].kwargs["status"] == TaskStatus.COMPLETED
+
+
+def _run_command(outcome: DesktopActionResult) -> dict:
+    client, scripts = MagicMock(), MagicMock()
+    scripts.execute_command.return_value = outcome
+    now = datetime.now(timezone.utc)
+    TaskExecutor(client=client, scripts=scripts).execute(TaskResponse(
+        id="t-command", title="Battery", description="", target_device=TaskTargetDevice.WINDOWS, priority=TaskPriority.NORMAL,
+        status=TaskStatus.PENDING, payload={"action": "run_allowlisted_command", "command": "battery_report"}, created_at=now, updated_at=now,
+    ))
+    return client.update_task.call_args.kwargs
+
+
+def test_a_command_hands_over_its_output_or_its_error():
+    command = DesktopActionType.RUN_ALLOWLISTED_COMMAND
+    done = _run_command(DesktopActionResult(action=command, status="success", message="Done.", data={"output": "health 52%"}))
+    assert done["status"] == TaskStatus.COMPLETED and done["result_summary"] == "Done.\nhealth 52%"
+    failed = _run_command(DesktopActionResult(action=command, status="failed", message="It timed out."))
+    assert failed["status"] == TaskStatus.FAILED and failed["error_message"] == "It timed out."

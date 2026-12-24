@@ -11,6 +11,25 @@ DANGEROUS_SYSTEM_PATHS = [
 _FORBIDDEN_SEGMENT_NAMES = {"$recycle.bin", "system volume information", "recovery"}
 
 
+# Ordinary documents only: no settings, keys, scripts or data files, which programs also keep in the home folder.
+_HOME_DOCUMENT_TYPES = {
+    ".html", ".htm", ".txt", ".md", ".pdf", ".csv", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".webp",
+}
+
+
+def is_home_document(path: str | Path, home: Path) -> bool:
+    """
+    True for a document that lies directly in the user's home folder, where the command prompt saves its reports.
+    Hidden files, other file types and everything in subfolders (AppData, .ssh, ...) stay out.
+    """
+    target = Path(path).resolve()
+    return (
+        target.parent == home.resolve()
+        and target.suffix.lower() in _HOME_DOCUMENT_TYPES
+        and not target.name.startswith((".", "_", "~"))
+    )
+
+
 class SecurityValidationError(PermissionError):
     """Raised when an operation targets an unauthorized or dangerous path."""
     pass
@@ -21,12 +40,14 @@ def validate_path(
     allowed_roots: List[Path],
     *,
     access_mode: str = "write",
+    home: Optional[Path] = None,
 ) -> Path:
     """
     Validates that a path is safe and strictly contained within permitted root directories.
     - access_mode="write" (default): forbids direct drive roots (C:\\, D:\\) and OS system paths.
     - access_mode="read": permits read-only listing/searching of non-OS drive roots (e.g. D:\\, E:\\, F:\\)
       when listed in allowed_roots, while still blocking OS root (C:\\) and all system directories.
+    - home: with access_mode="read", documents directly in this folder are allowed too (see is_home_document).
     """
     if not path:
         raise SecurityValidationError("Path cannot be empty.")
@@ -56,7 +77,7 @@ def validate_path(
                 raise SecurityValidationError(f"Access to critical system path '{target}' is strictly forbidden.")
 
     # Check if target is inside at least one allowed root
-    is_allowed = False
+    is_allowed = access_mode == "read" and home is not None and is_home_document(target, home)
     for root in allowed_roots:
         resolved_root = root.resolve()
         try:

@@ -43,3 +43,11 @@ def test_the_newest_file_is_taken_when_asked_for(agent):
 def test_an_unknown_file_is_not_invented(agent):
     agent.search_indexed_files = lambda _req: None
     assert agent.read_one("nothing") == {"ok": False, "error": "No file matching 'nothing' is in the file index."}
+
+
+def test_a_file_that_goes_on_is_marked_so_nothing_is_guessed(agent):
+    assert "only_the_beginning" not in agent.read_one("bill")
+    agent._run_windows_file_task = lambda *_a, **_k: SimpleNamespace(
+        status=TaskStatus.COMPLETED, result_data={"content": "x" * 9000}, result_summary="", error_message=None
+    )
+    assert "do not guess" in agent.read_one("bill")["only_the_beginning"]

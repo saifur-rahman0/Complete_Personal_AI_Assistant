@@ -52,8 +52,8 @@ _APP_ALIAS_MAP: Dict[str, str] = {
     "terminal": "terminal",
     "windows terminal": "terminal",
     "powershell": "terminal",
-    "cmd": "terminal",
-    "command prompt": "terminal",
+    "cmd": "command prompt",
+    "command prompt": "command prompt",
 }
 
 

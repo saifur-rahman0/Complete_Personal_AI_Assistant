@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import re
 import sys
 import time
 from typing import Callable, List, Optional, Set
@@ -20,6 +21,19 @@ _CLOSE_WAIT_S = 3.0
 _MIN_SCORE = 0.7
 _WM_CLOSE = 0x0010
 _SHOW_COMMANDS = {WindowOperation.MINIMIZE: 6, WindowOperation.MAXIMIZE: 3, WindowOperation.RESTORE: 9}
+
+
+_BROWSER_RE = re.compile(r"(?:Google Chrome|Microsoft\W*Edge|Mozilla Firefox|Brave|Opera|Vivaldi)$")
+
+
+def _is_only_a_page_title(name: str, title: str) -> bool:
+    """
+    True when a browser window matches just because the page's title contains the words. Closing it would take the
+    whole browser along: "cmd" is not "cmd battery report - Google Search - Google Chrome", but "YouTube" is
+    "Some song - YouTube - Google Chrome".
+    """
+    title = title.strip()
+    return bool(_BROWSER_RE.search(title)) and all(match_score(name, part) < 1.0 for part in re.split(r"\s[-\u2014\u2013]\s", title))
 
 
 def _show(hwnd: int, command: int) -> None:
@@ -90,11 +104,17 @@ class WindowTools:
         self._show(window.hwnd, _SHOW_COMMANDS[operation])
         return self._result(True, f"Window '{window.title}': {operation.value} done.")
 
-    def close_windows(self, target: str, *, is_protected: Callable[..., bool]) -> DesktopActionResult:
-        """Closes matching windows the way the X button does, so an application can still ask to save work."""
+    def close_windows(self, target: str, *, is_protected: Callable[..., bool], also: str = "") -> DesktopActionResult:
+        """
+        Closes matching windows the way the X button does, so an application can still ask to save work.
+        `also` is a second name the application's window may have.
+        """
         matches = [
-            w for w in self._matching(target, self._visible_windows()) if not is_protected("", window_title=w.title)
+            w for w in self._visible_windows()
+            if any(name and match_score(name, w.title) >= _MIN_SCORE and not _is_only_a_page_title(name, w.title) for name in (target, also))
+            and not is_protected("", window_title=w.title)
         ]
+        matches.sort(key=lambda w: -match_score(target, w.title))
         if not matches:
             return self._result(False, f"No open window matches '{target}'.", DesktopActionType.APP_CLOSE)
         for window in matches:

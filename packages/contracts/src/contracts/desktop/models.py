@@ -193,6 +193,7 @@ class AllowlistedCommandType(str, Enum):
     GET_DISK_SPACE = "get_disk_space"
     GET_SYSTEM_INFO = "get_system_info"
     FLUSH_DNS = "flush_dns"
+    BATTERY_REPORT = "battery_report"  # health: what the battery still holds compared with when it was new
 
 
 class WindowInfo(BaseModel):

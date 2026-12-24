@@ -16,8 +16,9 @@ from contracts.files.models import (
 from windows_agent.config import settings
 from windows_agent.indexer.extractors import OPENXML_EXTS, detect_bijoy_ansi_garbled, extract_document_text
 from windows_agent.indexer.image_text import READABLE_PICTURES
-from windows_agent.safety import validate_path
+from windows_agent.safety import is_home_document, validate_path
 from windows_agent.tools import document_search
+from windows_agent.tools.html_text import visible_text
 
 EXTENSION_CATEGORIES: Dict[str, str] = {
     ".pdf": "Documents", ".doc": "Documents", ".docx": "Documents", ".txt": "Documents",
@@ -70,6 +71,21 @@ class FileTools:
             return self._allowed_roots
         return settings.get_allowed_roots()
 
+    @property
+    def home(self) -> Optional[Path]:
+        return settings.get_home_folder() if self._allowed_roots is None else None
+
+    def _home_documents(self, directory_path: Optional[str | Path]) -> List[Path]:
+        """The loose documents of the home folder, when a search covers that folder."""
+        home = self.home
+        wanted = str(directory_path or "").strip()
+        if home is None or (wanted and not home.resolve().is_relative_to(Path(wanted).expanduser().resolve())):
+            return []
+        try:
+            return [p for p in home.iterdir() if is_home_document(p, home) and p.is_file()]
+        except OSError:
+            return []
+
     def _allowed_roots_below(self, directory_path: str | Path) -> List[Path]:
         """
         A folder such as 'C:\\' or the user's home is not allowed as a whole, but the allowed folders
@@ -87,7 +103,7 @@ class FileTools:
         when the real folder is 'D:\\Media\\Movies\\One Punch Men'), searches shallowly across
         the matching drive/root for the closest fuzzy folder match.
         """
-        target_dir = validate_path(directory_path, self.allowed_roots, access_mode="read")
+        target_dir = validate_path(directory_path, self.allowed_roots, access_mode="read", home=self.home)
         if target_dir.is_dir():
             return target_dir
 
@@ -245,8 +261,8 @@ class FileTools:
                 for fn in filenames:
                     yield Path(dirpath) / fn
 
-        for s_dir in search_dirs:
-            for entry in _iter_entries(s_dir):
+        for entries in (self._home_documents(directory_path), *map(_iter_entries, search_dirs)):
+            for entry in entries:
                 try:
                     entry_name_lower = entry.name.lower()
                     entry_ext = entry.suffix.lower()
@@ -326,7 +342,7 @@ class FileTools:
         return document_search.find_in_documents(
             file_paths,
             looking_for,
-            resolve=lambda p: validate_path(p, self.allowed_roots, access_mode="read"),
+            resolve=lambda p: validate_path(p, self.allowed_roots, access_mode="read", home=self.home),
             text_in_pictures=_text_in_pictures,
         )
 
@@ -336,7 +352,7 @@ class FileTools:
         max_bytes: int = 15000,
     ) -> Dict[str, Any]:
         """Safely reads preview content of a text or document file."""
-        target_file = validate_path(file_path, self.allowed_roots, access_mode="read")
+        target_file = validate_path(file_path, self.allowed_roots, access_mode="read", home=self.home)
         if not target_file.is_file():
             raise FileNotFoundError(f"File not found: '{target_file}'")
 
@@ -350,6 +366,8 @@ class FileTools:
                     text = _text_in_pictures(target_file, True) or text
                 if not text:
                     raise OSError("nothing could be read in it")
+                content, truncated = text[:max_bytes], len(text) > max_bytes
+            elif suffix in (".html", ".htm") and (text := visible_text(target_file)):
                 content, truncated = text[:max_bytes], len(text) > max_bytes
             else:
                 with open(target_file, "r", encoding="utf-8", errors="replace") as f:
@@ -461,7 +479,7 @@ class FileTools:
         for raw in candidates:
             if not raw or not str(raw).strip():
                 continue
-            p = validate_path(raw, self.allowed_roots, access_mode="read")
+            p = validate_path(raw, self.allowed_roots, access_mode="read", home=self.home)
             if p.exists() and str(p) not in seen:
                 seen.add(str(p))
                 resolved.append(p)
@@ -474,7 +492,7 @@ class FileTools:
                 max_results=200,
             )
             for m in matches:
-                p = validate_path(m.path, self.allowed_roots, access_mode="read")
+                p = validate_path(m.path, self.allowed_roots, access_mode="read", home=self.home)
                 if p.exists() and not p.is_dir() and str(p) not in seen:
                     seen.add(str(p))
                     resolved.append(p)
@@ -593,7 +611,7 @@ class FileTools:
         reveal: bool = False,
     ) -> FileActionResult:
         """Opens or reveals a file or folder safely."""
-        target = validate_path(file_path, self.allowed_roots, access_mode="read")
+        target = validate_path(file_path, self.allowed_roots, access_mode="read", home=self.home)
         if not target.exists():
             raise FileNotFoundError(f"Target path does not exist: '{target}'")
 

@@ -3,7 +3,7 @@ import os
 import string
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_ENV = Path(__file__).resolve().parent.parent.parent.parent.parent / ".env"
@@ -77,6 +77,10 @@ class AgentSettings(BaseSettings):
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(json.dumps(cur, indent=2), encoding="utf-8")
         return cur
+
+    def get_home_folder(self) -> Optional[Path]:
+        """The folder whose loose documents may be read. None when the allowed folders were set by hand."""
+        return None if self.ALLOWED_ROOT_PATHS.strip() else Path.home()
 
     def get_allowed_roots(self) -> List[Path]:
         """Returns the list of canonical paths where filesystem operations are permitted."""

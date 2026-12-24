@@ -808,7 +808,8 @@ class ComputerUseDriver:
                 mode=action.mode,
                 action=action.action,
                 status="blocked",
-                message="Typing into a terminal or the Run box is not allowed. Ask the user to type the command.",
+                message="Typing into a terminal or the Run box is not allowed, so nothing was typed. `desktop_action` `run_allowlisted_command` runs the "
+                    "common ones without a window; any other command the user types.",
                 planned_events=planned,
                 safety_reason="command_prompt",
             )

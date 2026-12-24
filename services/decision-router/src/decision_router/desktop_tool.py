@@ -4,13 +4,22 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from contracts.desktop.models import DesktopActionType, MediaCommand, PowerCommand, WindowOperation
+from contracts.desktop.models import AllowlistedCommandType, DesktopActionType, MediaCommand, PowerCommand, WindowOperation
+
+# Commands that only read something. Anything that changes the PC is left out here.
+READ_ONLY_COMMANDS: Dict[AllowlistedCommandType, str] = {
+    AllowlistedCommandType.BATTERY_REPORT: "battery health, capacity and charge cycles (powercfg /batteryreport)",
+    AllowlistedCommandType.GET_DISK_SPACE: "free space of every drive",
+    AllowlistedCommandType.GET_IP_CONFIG: "ipconfig",
+    AllowlistedCommandType.GET_WIFI_STATUS: "Wi-Fi connection and signal",
+    AllowlistedCommandType.GET_SYSTEM_INFO: "systeminfo",
+}
 
 DESKTOP_ACTION_TOOL: Dict[str, Any] = {
     "name": "desktop_action",
     "description": (
         "Control this Windows PC: open ANY installed application by name, close it, open a web page, play a song or video on YouTube, focus/minimize/"
-        "maximize a window, change volume or playback, lock/sleep/restart/shut down, list windows, or read CPU/RAM/battery. "
+        "maximize a window, change volume or playback, lock/sleep/restart/shut down, list windows, read CPU/RAM/battery charge, or run a ready-made CMD command and get its output. "
         "Closing an application and sleep/sign out/restart/shutdown wait for the user's approval in the app."
     ),
     "parameters": {
@@ -20,7 +29,7 @@ DESKTOP_ACTION_TOOL: Dict[str, Any] = {
                 "type": "STRING",
                 "description": (
                     "app_launch | app_close | open_url | play_video | window_control | media_control | power_control | "
-                    "list_windows | system_telemetry"
+                    "list_windows | system_telemetry | run_allowlisted_command"
                 ),
             },
             "app_name": {
@@ -34,7 +43,8 @@ DESKTOP_ACTION_TOOL: Dict[str, Any] = {
                 "type": "STRING",
                 "description": (
                     f"For media_control: {' | '.join(c.value for c in MediaCommand)}. "
-                    f"For power_control: {' | '.join(c.value for c in PowerCommand)}"
+                    f"For power_control: {' | '.join(c.value for c in PowerCommand)}. "
+                    f"For run_allowlisted_command: {' | '.join(f'{c.value} ({what})' for c, what in READ_ONLY_COMMANDS.items())}"
                 ),
             },
             "level": {"type": "INTEGER", "description": "Volume from 0 to 100, only with volume_set."},
@@ -70,6 +80,8 @@ def build_desktop_payload(args: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             return {**payload, "command": media.value, "level": max(0, min(100, int(args["level"])))}
         if action == DesktopActionType.POWER_CONTROL:
             return {**payload, "command": PowerCommand(command).value}
+        if action == DesktopActionType.RUN_ALLOWLISTED_COMMAND and AllowlistedCommandType(command) in READ_ONLY_COMMANDS:
+            return {**payload, "command": command}
         if action in (DesktopActionType.LIST_WINDOWS, DesktopActionType.SYSTEM_TELEMETRY):
             return payload
     except (ValueError, KeyError, TypeError):

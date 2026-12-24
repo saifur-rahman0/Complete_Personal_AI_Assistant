@@ -176,6 +176,8 @@ def test_stop_ends_with_the_next_request_or_session(monkeypatch, registry, drive
         ({"action": "app_launch"}, None),
         ({"action": "power_control", "command": "format"}, None),
         ({"action": "run_allowlisted_command", "command": "x"}, None),
+        ({"action": "run_allowlisted_command", "command": "flush_dns"}, None),  # it changes something
+        ({"action": "run_allowlisted_command", "command": "battery_report"}, {"action": "run_allowlisted_command", "command": "battery_report"}),
         ({"action": "computer_use"}, None),
         ({"action": "shell", "command": "dir"}, None),
     ],

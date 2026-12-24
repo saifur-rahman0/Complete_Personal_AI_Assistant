@@ -28,6 +28,7 @@ from windows_agent.verification.undo_stack import UndoStack, undo_stack
 from windows_agent.verification.verifier import ActionVerifier, action_verifier
 
 logger = logging.getLogger("windows_agent.executor")
+_MAX_COMMAND_OUTPUT_CHARS = 4000
 
 # Opening one of these runs a program instead of showing a document.
 _RUNNABLE_SUFFIXES = {
@@ -789,11 +790,13 @@ class TaskExecutor:
         cmd_type = AllowlistedCommandType(cmd_str)
         res = self.scripts.execute_command(cmd_type, params=payload.get("params"))
 
+        output = str((res.data or {}).get("output") or "")[:_MAX_COMMAND_OUTPUT_CHARS]
         status = TaskStatus.COMPLETED if res.status == "success" else TaskStatus.FAILED
         self.client.update_task(
             task.id,
             status=status,
-            result_summary=res.message,
+            result_summary="\n".join(filter(None, (res.message, output))),
+            error_message=None if status == TaskStatus.COMPLETED else f"{res.message} {output}".strip(),
         )
 
     def _handle_computer_use(self, task: TaskResponse, payload: Dict[str, Any]) -> None:

@@ -230,6 +230,8 @@ def _format_file_url(path: str) -> str:
 _MOST_LISTED, _MOST_FOUND = 300, 150
 # A picture that was not read before is looked at by the model first.
 _READ_WAIT_S = 60.0
+_READ_CHARS = 6000
+_CUT_NOTE = "The file goes on after this. If the answer is not in this part, say so; do not guess it."
 _FULL_PATH = re.compile(r"^(?:file:/+)?([A-Za-z]:[\\/].+)$")
 
 
@@ -618,13 +620,16 @@ class AutonomousFileAgent:
                 return {"error": f"Could not read file {fp}"}, None
             if t.status != TaskStatus.COMPLETED:
                 return {"status": t.status.value, "error": t.error_message or "failed"}, t
-            raw_content = str((t.result_data or {}).get("content") or "")[:6000]
+            whole = str((t.result_data or {}).get("content") or "")
+            raw_content = whole[:_READ_CHARS]
+            is_cut = len(whole) > _READ_CHARS or bool((t.result_data or {}).get("truncated"))
             inj_warnings = detect_prompt_injection(raw_content)
             return {
                 "file_path": fp,
                 "taint_level": "untrusted",
                 "injection_warnings": inj_warnings,
                 "content": wrap_untrusted_content(raw_content, source=f"file:{fp}"),
+                **({"only_the_beginning": _CUT_NOTE} if is_cut else {}),
             }, t
 
         return {"error": f"Unknown file agent tool: {name}"}, None

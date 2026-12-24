@@ -83,6 +83,33 @@ def test_uninstallers_and_unknown_names_are_not_opened():
         catalog.find("studio premium suite")
 
 
+def test_cmd_is_the_command_prompt_and_not_a_web_page_about_it():
+    apps = [InstalledApp("Git CMD", "git"), InstalledApp("Command Prompt", "prompt")]
+    windows = _windows([], [_window(5, "Command Prompt")])
+    with patch("subprocess.Popen", return_value=MagicMock(pid=1)) as popen:
+        result = AppTools(windows=windows, catalog=InstalledAppCatalog(lambda: apps)).launch_app("cmd")
+    assert popen.call_args.args[0][1].endswith("prompt") and result.message.startswith("Opened Command Prompt")
+
+    page = _window(1, "cmd battery report - Google Search - Google Chrome")
+    song = _window(2, "A song - YouTube - Google Chrome")
+    prompt = _window(3, r"C:\WINDOWS\system32\cmd.exe")
+
+    def closed_by(name, *state):
+        state, closed = list(state), []
+
+        def close(hwnd):
+            closed.append(hwnd)
+            state[:] = [w for w in state if w.hwnd != hwnd]
+
+        found = WindowTools(window_provider=lambda: state, visible_provider=lambda: list(state), close_window=close, sleep=lambda s: None)
+        _apps(found).close_app(name)
+        return closed
+
+    assert closed_by("cmd", page, song, prompt) == [3]
+    assert closed_by("cmd", page) == []
+    assert closed_by("YouTube", page, song) == [2]
+
+
 def test_closing_uses_the_window_and_protects_the_assistant():
     closed, state = [], [_window(3, "WhatsApp"), _window(4, "Jarvis AI")]
 
