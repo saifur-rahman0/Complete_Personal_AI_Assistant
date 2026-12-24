@@ -161,6 +161,8 @@ def test_open_tasks_are_sorted_by_date_then_priority(todos):
     assert [t.title for t in todos.list()] == ["tomorrow", "no date, urgent", "no date, low"]
     assert [t.title for t in todos.list(list_name="office")] == ["tomorrow"]
     assert [t.title for t in todos.list(text="LOW")] == ["no date, low"]
+    todos.create(TodoCreateRequest(title="only a reminder", remind_at=due - timedelta(hours=1)))
+    assert [t.title for t in todos.list()][:2] == ["only a reminder", "tomorrow"]
 
 
 def test_todo_api():

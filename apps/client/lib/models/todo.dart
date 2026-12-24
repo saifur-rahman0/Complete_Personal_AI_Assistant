@@ -54,6 +54,9 @@ class TodoItem {
   bool get isOpen => status == 'open';
   bool get isDone => status == 'done';
 
+  /// The time the task belongs to: when it is due, or else when it reminds.
+  DateTime? get plannedAt => dueAt ?? remindAt;
+
   /// A task for a whole day is late only when that day is over.
   bool isOverdue(DateTime now) {
     final due = dueAt?.toLocal();

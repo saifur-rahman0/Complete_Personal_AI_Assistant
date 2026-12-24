@@ -40,6 +40,17 @@ class PlannerController extends ChangeNotifier {
   /// The note a reminder belongs to, by itself or through its task.
   String? noteOf(ReminderItem reminder) => reminder.noteId ?? todos.where((t) => t.id == reminder.todoId).firstOrNull?.noteId;
 
+  List<TodoItem> openTodosOf(String? noteId) => [
+        for (final t in openTodos)
+          if (noteId != null && t.noteId == noteId) t,
+      ];
+
+  /// The open reminders of a note. Those of a task are left out: the task shows its own time.
+  List<ReminderItem> openRemindersOf(String? noteId) => [
+        for (final r in openReminders)
+          if (noteId != null && r.noteId == noteId && r.todoId == null) r,
+      ];
+
   Future<void> refresh() async {
     try {
       final answers = await Future.wait([

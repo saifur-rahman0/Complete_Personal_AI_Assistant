@@ -157,6 +157,26 @@ void main() {
     expect(find.text('Dentist'), findsNothing);
   });
 
+  testWidgets('A task with only a reminder time belongs to the day of the reminder', (tester) async {
+    service
+      ..todo('Check the battery', more: {'remind_at': noon.toUtc().toIso8601String()})
+      ..todo('Call home', more: {'remind_at': noon.add(const Duration(days: 2)).toUtc().toIso8601String()})
+      ..todo('Someday');
+    await open(tester);
+    expect(find.text('Check the battery'), findsOneWidget);
+    expect(find.text('Today  1'), findsOneWidget);
+    expect(find.text('Today, 12:00 PM'), findsOneWidget, reason: 'the time is not said twice');
+    expect(find.text('Call home'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('planner-upcoming')));
+    await tester.pumpAndSettle();
+    expect(find.text('Call home'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('planner-tasks')));
+    await tester.pumpAndSettle();
+    expect(find.text('No date  1'), findsOneWidget);
+  });
+
   testWidgets('A task can be added, finished, deleted and restored', (tester) async {
     await open(tester);
     await tester.enterText(find.byKey(const Key('planner-quick-add')), 'Buy milk');

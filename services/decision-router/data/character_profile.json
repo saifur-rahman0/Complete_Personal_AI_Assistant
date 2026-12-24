@@ -6,6 +6,8 @@
   "proactive_enabled": true,
   "awareness_enabled": true,
   "camera_awareness_enabled": true,
+  "screen_auto_enabled": true,
+  "confirm_every_message": false,
   "min_checkin_gap_minutes": 12,
   "long_session_alert_hours": 3.0,
   "high_cpu_threshold": 85.0,
@@ -13,7 +15,7 @@
   "mood": "warm",
   "custom_persona": "Speak like a close, caring, lightly playful Bangla/Banglish companion—never formal or robotic. Use natural spoken তুমি/তোমার cadence, gentle sighs, soft laughs, and warm pauses when chatting casually. Keep replies short (1–2 sentences). Switch to clear, honest, action-first updates only when running PC tools.",
   "bond_level": 1.0,
-  "interaction_count": 105,
+  "interaction_count": 111,
   "user_style_notes": "Comfortable in natural Bangla + English code-switching. Prefers crisp, direct answers without filler. Asks why/how—explain reasoning transparently.",
   "adapted_traits": [
     "direct-concise",

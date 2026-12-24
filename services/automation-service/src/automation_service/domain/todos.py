@@ -46,7 +46,7 @@ class TodoService:
         text: Optional[str] = None,
         note_id: Optional[str] = None,
     ) -> List[TodoResponse]:
-        """Open tasks by due time and priority, then finished ones, newest first. Deleted ones only on request."""
+        """Open tasks by due (or else reminder) time and priority, then finished ones, newest first. Deleted ones only on request."""
         found = [t for t in self._repo.list(status) if status or t.status != TodoStatus.DELETED]
         if list_name:
             found = [t for t in found if t.list_name.lower() == list_name.lower()]
@@ -56,7 +56,7 @@ class TodoService:
             found = [t for t in found if text.lower() in f"{t.title}\n{t.notes}".lower()]
         still_open = [t for t in found if t.status == TodoStatus.OPEN]
         others = [t for t in found if t.status != TodoStatus.OPEN]
-        still_open.sort(key=lambda t: (t.due_at or _FAR_AWAY, _PRIORITY_ORDER[t.priority], t.created_at))
+        still_open.sort(key=lambda t: (t.due_at or t.remind_at or _FAR_AWAY, _PRIORITY_ORDER[t.priority], t.created_at))
         others.sort(key=lambda t: t.completed_at or t.updated_at, reverse=True)
         return still_open + others
 

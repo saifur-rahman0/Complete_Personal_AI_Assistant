@@ -40,6 +40,7 @@ class _NotesViewState extends State<NotesView> {
   void initState() {
     super.initState();
     unawaited(_notes.refresh());
+    unawaited(widget.planner?.refresh());
   }
 
   @override
@@ -91,7 +92,7 @@ class _NotesViewState extends State<NotesView> {
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): _notes.flush,
       },
       child: ListenableBuilder(
-        listenable: _notes,
+        listenable: Listenable.merge([_notes, widget.planner]),
         builder: (context, _) => LayoutBuilder(
           builder: (context, box) {
             const line = VerticalDivider(width: 1, color: HudColors.lineSoft);
@@ -217,12 +218,28 @@ class _NotesViewState extends State<NotesView> {
                     note: shown[i],
                     selected: shown[i].id == _notes.open?.id,
                     showNotebook: _notes.notebook == null,
+                    links: _linksOf(shown[i].id),
                     onTap: () => _notes.openNote(shown[i].id),
                   ),
                 ),
         ),
       ],
     );
+  }
+
+  /// The open tasks and reminders of a note, as its entry in the list names them.
+  List<(IconData, String)> _linksOf(String? noteId) {
+    final planner = widget.planner;
+    if (planner == null) return const [];
+    final now = DateTime.now();
+    return [
+      for (final t in planner.openTodosOf(noteId))
+        (
+          Icons.check_box_outline_blank_rounded,
+          t.plannedAt == null ? t.title : '${whenLabel(t.plannedAt!, now, allDay: t.dueAt != null && t.allDay)}  ·  ${t.title}',
+        ),
+      for (final r in planner.openRemindersOf(noteId)) (Icons.alarm_rounded, '${whenLabel(r.triggerAt, now)}  ·  ${r.title}'),
+    ];
   }
 
   String _emptyText() {
@@ -246,12 +263,15 @@ class _NotesViewState extends State<NotesView> {
 }
 
 class _NoteTile extends StatelessWidget {
+  static const _shownLinks = 2;
+
   final Note note;
   final bool selected;
   final bool showNotebook;
+  final List<(IconData, String)> links;
   final VoidCallback onTap;
 
-  const _NoteTile({super.key, required this.note, required this.selected, required this.showNotebook, required this.onTap});
+  const _NoteTile({super.key, required this.note, required this.selected, required this.showNotebook, required this.links, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -296,6 +316,24 @@ class _NoteTile extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 3),
                     child: Text(body, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 12.5, height: 1.35)),
+                  ),
+                for (final (icon, label) in links.take(_shownLinks))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(
+                      children: [
+                        Icon(icon, size: 13, color: HudColors.teal),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.tealSoft, fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (links.length > _shownLinks)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text('${links.length - _shownLinks} more linked', style: const TextStyle(color: HudColors.textDim, fontSize: 12)),
                   ),
                 const SizedBox(height: 5),
                 Text(details.join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.steel, fontSize: 11.5)),

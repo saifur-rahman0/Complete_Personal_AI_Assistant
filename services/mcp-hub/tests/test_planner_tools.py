@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from mcp_hub.main import app
-from mcp_hub.planner_tools import find_item
+from mcp_hub.planner_tools import _line, find_item
 
 client = TestClient(app)
 WATER = {"id": "r-1", "title": "Drink water", "status": "pending", "trigger_at": "2026-12-24T03:00:00Z"}
@@ -73,6 +73,12 @@ def test_a_time_without_offset_is_the_local_clock(service):
     call("create_reminder", title="x", trigger_at="2026-12-24T09:00:00")
     sent = datetime.fromisoformat(service.writes[0][2]["trigger_at"])
     assert sent.astimezone(timezone.utc) == datetime(2026, 12, 24, 9).astimezone(timezone.utc)
+
+
+def test_a_task_names_its_reminder_time():
+    line = _line({**BILL, "remind_at": "2026-12-24T09:23:00Z"})
+    assert "no due date" in line and "reminds Thu 24 Dec 2026" in line
+    assert "| no date |" in _line(BILL)
 
 
 def test_unclear_names_change_nothing(service):

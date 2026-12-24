@@ -291,7 +291,8 @@ void main() {
     await open(tester, planner: planner);
     await tester.tap(find.text('Trip'));
     await tester.pumpAndSettle();
-    expect(find.text('Book the hotel'), findsOneWidget);
+    expect(find.byKey(const Key('note-link-a')), findsOneWidget);
+    expect(find.text('Book the hotel'), findsNWidgets(2), reason: 'in the list and in the open note');
     expect(find.textContaining('Of the hotel'), findsNothing, reason: 'the task shows its own reminder');
 
     Future<void> add(String way) async {
@@ -318,6 +319,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(work.todos.last, allOf(containsPair('title', 'Trip'), containsPair('note_id', 'n1')));
     planner.reminders = [];
+  });
+
+  testWidgets('The list and the open note name the linked tasks with their time', (tester) async {
+    service
+      ..add('Battery', content: 'x')
+      ..add('Other', content: 'y');
+    final now = DateTime.now();
+    final at = DateTime(now.year, now.month, now.day, 15, 23).toUtc().toIso8601String();
+    final work = FakePlanner()..todos.add({'id': 'a', 'title': 'Check it', 'note_id': 'n1', 'remind_at': at});
+    final planner = PlannerController(work.call);
+    await open(tester, planner: planner); // the page loads the tasks itself
+    expect(find.text('Today, 3:23 PM  ·  Check it'), findsOneWidget);
+
+    await tester.tap(find.text('Battery'));
+    await tester.pumpAndSettle();
+    expect(find.text('Linked:'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('note-link-a')), matching: find.text('Today, 3:23 PM  ·  Check it')), findsOneWidget);
+
+    for (final (i, title) in ['Second', 'Third'].indexed) {
+      work.todos.add({'id': 'b$i', 'title': title, 'note_id': 'n1'});
+    }
+    await planner.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('1 more linked'), findsOneWidget);
+
+    await tester.tap(find.text('Other'));
+    await tester.pumpAndSettle();
+    expect(find.text('Linked:'), findsNothing);
   });
 
   testWidgets('What Jarvis adds appears in the open note, also while the user types', (tester) async {

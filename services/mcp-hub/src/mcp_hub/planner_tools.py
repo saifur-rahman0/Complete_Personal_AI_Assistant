@@ -158,11 +158,13 @@ def _local(value: Optional[str], all_day: bool = False) -> str:
 
 
 def _when(item: Dict[str, Any]) -> str:
-    return _local(item.get("trigger_at") or item.get("due_at"), bool(item.get("all_day"))) or "no date"
+    return _local(item.get("trigger_at") or item.get("due_at"), bool(item.get("all_day"))) or ("no due date" if item.get("remind_at") else "no date")
 
 
 def _line(item: Dict[str, Any]) -> str:
     parts = [item["title"], _when(item), item["status"]]
+    if item.get("remind_at"):
+        parts.append(f"reminds {_local(item['remind_at'])}")
     if item.get("repeat"):
         every = int(item["repeat"].get("interval") or 1)
         parts.append(f"repeats {item['repeat']['frequency']}" + (f" (interval {every})" if every > 1 else ""))

@@ -31,7 +31,7 @@ class _Entry {
   const _Entry.todo(TodoItem this.todo) : reminder = null;
   const _Entry.reminder(ReminderItem this.reminder) : todo = null;
 
-  DateTime? get time => todo == null ? reminder!.triggerAt : todo!.dueAt;
+  DateTime? get time => todo == null ? reminder!.triggerAt : todo!.plannedAt;
   String get searchText => '${todo?.title ?? reminder!.title}\n${todo?.notes ?? reminder!.description ?? ''}'.toLowerCase();
 }
 
@@ -84,7 +84,7 @@ class _PlannerViewState extends State<PlannerView> {
     final open = {for (final t in _planner.openTodos) t.id};
     return [
       for (final t in _planner.openTodos)
-        if (t.dueAt != null) _Entry.todo(t),
+        if (t.plannedAt != null) _Entry.todo(t),
       for (final r in _planner.openReminders)
         if (!open.contains(r.todoId)) _Entry.reminder(r),
     ]..sort((a, b) => a.time!.compareTo(b.time!));
@@ -555,7 +555,8 @@ class _EntryRow extends StatelessWidget {
   Widget _details(DateTime now, bool isLate) {
     final todo = entry.todo;
     final repeat = todo?.repeat ?? entry.reminder?.repeat;
-    final time = entry.time;
+    // A task without a due time shows its reminder time next to the bell only.
+    final time = todo == null ? entry.time : todo.dueAt;
     final allDay = todo?.allDay ?? false;
     final doneSteps = todo?.subtasks.where((s) => s.done).length ?? 0;
     final parts = <(IconData?, String, Color)>[

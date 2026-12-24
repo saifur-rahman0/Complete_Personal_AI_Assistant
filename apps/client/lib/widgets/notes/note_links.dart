@@ -61,8 +61,8 @@ class NoteLinks extends StatelessWidget {
         listenable: planner,
         builder: (context, _) {
           final now = DateTime.now();
-          final todos = note.isDraft ? const [] : planner.openTodos.where((t) => t.noteId == note.id).toList();
-          final reminders = note.isDraft ? const [] : planner.openReminders.where((r) => r.noteId == note.id && r.todoId == null).toList();
+          final todos = planner.openTodosOf(note.isDraft ? null : note.id);
+          final reminders = planner.openRemindersOf(note.isDraft ? null : note.id);
           return Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
             child: Wrap(
@@ -70,12 +70,14 @@ class NoteLinks extends StatelessWidget {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (todos.isNotEmpty || reminders.isNotEmpty)
+                  const Text('Linked:', style: TextStyle(color: HudColors.textDim, fontSize: 12.5)),
                 for (final t in todos)
                   _chip(
                     key: Key('note-link-${t.id}'),
                     icon: Icons.check_box_outline_blank_rounded,
                     color: t.isOverdue(now) ? HudColors.red : HudColors.teal,
-                    label: t.dueAt == null ? t.title : '${t.title}  ·  ${whenLabel(t.dueAt!, now, allDay: t.allDay)}',
+                    label: t.plannedAt == null ? t.title : '${whenLabel(t.plannedAt!, now, allDay: t.dueAt != null && t.allDay)}  ·  ${t.title}',
                     onTap: () => showTodoEditor(context, planner, todo: t, notes: notes),
                     onUnlink: () => _unlink('todo:${t.id}'),
                   ),
@@ -84,7 +86,7 @@ class NoteLinks extends StatelessWidget {
                     key: Key('note-link-${r.id}'),
                     icon: Icons.alarm_rounded,
                     color: HudColors.amber,
-                    label: '${r.title}  ·  ${whenLabel(r.triggerAt, now)}',
+                    label: '${whenLabel(r.triggerAt, now)}  ·  ${r.title}',
                     onTap: () => showReminderEditor(context, planner, reminder: r, notes: notes),
                     onUnlink: () => _unlink('reminder:${r.id}'),
                   ),
