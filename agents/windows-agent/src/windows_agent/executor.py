@@ -17,6 +17,7 @@ from contracts.tasks.models import TaskResponse, TaskStatus
 from core_security.confirm_tokens import ConfirmTokenManager, confirm_token_manager
 from windows_agent.actions.computer_use import ComputerUseDriver, computer_use_driver
 from windows_agent.client import TaskServiceClient, task_client
+from windows_agent.indexer import ColdFileIndexer, cold_indexer
 from windows_agent.tools.app_tools import AppTools, app_tools
 from windows_agent.tools.file_tools import FileTools, file_tools
 from windows_agent.tools.script_tools import ScriptTools, script_tools
@@ -48,7 +49,9 @@ class TaskExecutor:
         tokens: ConfirmTokenManager = confirm_token_manager,
         windows: WindowTools = window_tools,
         system: SystemTools = system_tools,
+        index: ColdFileIndexer = cold_indexer,
     ) -> None:
+        self.index = index
         self.windows = windows
         self.system = system
         self.client = client
@@ -216,6 +219,8 @@ class TaskExecutor:
         recursive = payload.get("recursive", False)
         items = self.tools.list_directory(folder, recursive=recursive)
 
+        if items:
+            self.index.note_visit(Path(items[0].path).parent)
         # Sort: directories first, then alphabetical
         items = sorted(items, key=lambda x: (not x.is_directory, x.name.lower()))
 
@@ -305,6 +310,7 @@ class TaskExecutor:
             raise ValueError("Missing required 'file_path' parameter.")
 
         result = self.tools.read_file_content(file_path)
+        self.index.note_visit(result["path"])
         content_preview = result["content"]
         trunc_note = f"\n\n*(Preview truncated: total size {self._format_file_size(result['size_bytes'])})*" if result["truncated"] else ""
         summary = f"📄 **File Content: `{result['name']}`**\n\n```\n{content_preview}\n```{trunc_note}"
@@ -323,6 +329,7 @@ class TaskExecutor:
             raise ValueError("Both 'file_paths' and 'looking_for' are required.")
         files = self.tools.find_in_documents([str(p) for p in paths[:20]], looking_for)
         matched = sum(bool(f["matches"]) for f in files)
+        self.index.note_visit(*(f["path"] for f in files if f["readable"]))
         self.client.update_task(
             task.id,
             status=TaskStatus.COMPLETED,
@@ -387,6 +394,7 @@ class TaskExecutor:
                     errors.append(f"{Path(s).name}: {verified.message}")
                 else:
                     moved_pairs.append({"src": str(s), "dst": str(dst_actual)})
+            self.index.note_visit(*(path for pair in moved_pairs[:40] for path in (pair["src"], pair["dst"])))
             undo_id = self.undo.record_batch_move(moved_pairs, description=desc) if moved_pairs else None
             self.client.update_task(
                 task.id,
@@ -431,6 +439,7 @@ class TaskExecutor:
         result = self.tools.move_file(src, dest, overwrite=overwrite)
         dst_actual = (result.details or {}).get("destination") or str(Path(dest) / Path(src).name)
         verified = self.verifier.verify_move(src, dst_actual, message=result.message)
+        self.index.note_visit(src, dst_actual)
         undo_id = self.undo.record_file_move(src, dst_actual) if verified.status == VerificationStatus.DONE else None
         self.client.update_task(
             task.id,
@@ -493,6 +502,7 @@ class TaskExecutor:
             }
             for item in (result.details or {}).get("copied", [])
         ]
+        self.index.note_visit(*(item["path"] for item in copied_files[:40]))
         self.client.update_task(
             task.id,
             status=TaskStatus.COMPLETED if result.success else TaskStatus.FAILED,
@@ -593,6 +603,7 @@ class TaskExecutor:
         ):
             return
         result = self.tools.open_file(file_path, reveal=reveal)
+        self.index.note_visit((result.details or {}).get("path") or file_path)
         self.client.update_task(
             task.id,
             status=TaskStatus.COMPLETED,
@@ -610,6 +621,7 @@ class TaskExecutor:
         new_path = (result.details or {}).get("new_path") or str(Path(file_path).with_name(new_name))
         verified = self.verifier.verify_move(file_path, new_path, message=result.message)
         verified.action = "rename_file"
+        self.index.note_visit(file_path, new_path)
         undo_id = self.undo.record_file_rename(file_path, new_path) if verified.status == VerificationStatus.DONE else None
         self.client.update_task(
             task.id,
@@ -659,6 +671,7 @@ class TaskExecutor:
 
         result = self.tools.delete_file(file_path, permanent=permanent)
         verified = self.verifier.verify_absent("delete_file", file_path, message=result.message)
+        self.index.note_visit(file_path)
         self.client.update_task(
             task.id,
             status=TaskStatus.COMPLETED if verified.status != VerificationStatus.FAILED else TaskStatus.FAILED,

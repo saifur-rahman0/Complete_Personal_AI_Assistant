@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from automation_service.api.routes import file_index_router, jobs_router, memory_router, reminders_router, todos_router
+from automation_service.api.routes import file_index_router, jobs_router, memory_router, notes_router, reminders_router, todos_router
 from automation_service.config import settings
 from automation_service.domain.memory_store import contextual_memory_store
 from automation_service.domain.scheduler import reminder_scheduler
@@ -37,6 +37,10 @@ async def reminder_monitor_loop():
             if ticks >= 1800:
                 ticks = 0
                 contextual_memory_store.consolidate(MemoryConsolidateRequest())
+                if settings.ARCHIVE_KEEP_DAYS > 0:
+                    contextual_memory_store.clean_archive(
+                        confirmed=True, older_than_days=settings.ARCHIVE_KEEP_DAYS, by="The upkeep"
+                    )
         except Exception as e:
             logger.error(f"Error checking due reminders: {e}", exc_info=True)
         await asyncio.sleep(settings.POLL_INTERVAL_SECONDS)
@@ -74,6 +78,7 @@ app.add_middleware(
 
 app.include_router(reminders_router)
 app.include_router(todos_router)
+app.include_router(notes_router)
 app.include_router(memory_router)
 app.include_router(file_index_router)
 app.include_router(jobs_router)

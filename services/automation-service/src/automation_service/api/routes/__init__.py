@@ -1,6 +1,7 @@
 from automation_service.api.routes.file_index import router as file_index_router
 from automation_service.api.routes.jobs import router as jobs_router
 from automation_service.api.routes.memory import router as memory_router
+from automation_service.api.routes.notes import router as notes_router
 from automation_service.api.routes.reminders import router as reminders_router
 from automation_service.api.routes.todos import router as todos_router
 
@@ -9,5 +10,6 @@ __all__ = [
     "memory_router",
     "file_index_router",
     "jobs_router",
+    "notes_router",
     "todos_router",
 ]

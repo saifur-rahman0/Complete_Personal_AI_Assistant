@@ -147,6 +147,12 @@ class FileIndexStatsItem {
   final int totalChunks;
   final int cloudEmbeddedChunks;
   final int pendingCloudChunks;
+
+  /// Pictures, videos and documents that still wait to be read.
+  final int unreadFiles;
+
+  /// Pictures in which words were found.
+  final int imageTextFiles;
   final List<String> drives;
   final Map<String, int> mediaCounts;
   final String? lastIndexedAt;
@@ -162,6 +168,8 @@ class FileIndexStatsItem {
     this.totalChunks = 0,
     this.cloudEmbeddedChunks = 0,
     this.pendingCloudChunks = 0,
+    this.unreadFiles = 0,
+    this.imageTextFiles = 0,
     this.drives = const [],
     this.mediaCounts = const {},
     this.lastIndexedAt,
@@ -180,6 +188,8 @@ class FileIndexStatsItem {
       totalChunks: (json['total_chunks'] as num?)?.toInt() ?? 0,
       cloudEmbeddedChunks: (json['cloud_embedded_chunks'] as num?)?.toInt() ?? 0,
       pendingCloudChunks: (json['pending_cloud_chunks'] as num?)?.toInt() ?? 0,
+      unreadFiles: (json['unread_files'] as num?)?.toInt() ?? 0,
+      imageTextFiles: (json['image_text_files'] as num?)?.toInt() ?? 0,
       drives: (json['drives'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
       mediaCounts: rawCounts.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0)),
       lastIndexedAt: json['last_indexed_at'] as String?,

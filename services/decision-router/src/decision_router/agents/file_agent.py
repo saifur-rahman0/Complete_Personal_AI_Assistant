@@ -9,6 +9,7 @@ import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import unicodedata
+from urllib.parse import unquote
 from uuid import uuid4
 import httpx
 from core_security.http_tls import shared_ssl_context
@@ -227,6 +228,9 @@ def _format_file_url(path: str) -> str:
 
 # The Windows agent stops after this many entries.
 _MOST_LISTED, _MOST_FOUND = 300, 150
+# A picture that was not read before is looked at by the model first.
+_READ_WAIT_S = 60.0
+_FULL_PATH = re.compile(r"^(?:file:/+)?([A-Za-z]:[\\/].+)$")
 
 
 def _counts(files: List[Dict[str, Any]], limit: int) -> Dict[str, Any]:
@@ -299,7 +303,10 @@ _FILE_BRAIN_TOOLS: List[Dict[str, Any]] = [
             },
             {
                 "name": "read_file_content",
-                "description": "Read a safe text preview of a specific discovered file to verify it matches the user's question.",
+                "description": (
+                    "Read one specific file: text, PDF, Office, and also pictures, screenshots and scans "
+                    "(returns the words in them in any language and what they show)."
+                ),
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
@@ -316,7 +323,7 @@ _FILE_BRAIN_SYSTEM_PROMPT = """You are the autonomous File & Workspace Agent bra
 YOU decide which tool to call step-by-step until you verify the exact answer from real data:
 1. Prefer `search_file_index` first (fast DB search across metadata, content chunks, dates, and fuzzy episode names).
 2. If the index misses or a drive/folder might not be scanned yet, inspect `get_index_stats`, `list_directory` (supports `D:\\`, `E:\\`, `F:\\`), or `search_files` inside the right subfolder.
-3. Use `read_file_content` when the user asks about a file's internal details and snippets aren't enough.
+3. Use `read_file_content` when the user asks about a file's internal details and snippets aren't enough. It also reads pictures, so NEVER say you cannot see an image. `metadata` holds when and where a photo was taken, its camera, the length of a video, the author and pages of a document.
 4. NEVER fabricate paths, never output CMD/PowerShell commands, and never claim a file is deleted/moved/copied (this brain is read & investigation only; destructive actions go through approval workflow).
 5. When presenting found files or folders, ALWAYS format each match as a clickable markdown link:
    `• [exact_file_name](file:///D:/path/to/file) — size • YYYY-MM-DD` (use `📁 ` prefix for folders).
@@ -545,6 +552,7 @@ class AutonomousFileAgent:
                         "mtime_utc": _short_date(m.file.mtime_utc.isoformat() if isinstance(m.file.mtime_utc, datetime) else str(m.file.mtime_utc or "")),
                         "score": round(float(m.score), 3),
                         "matched_chunk": (m.matched_chunk or "")[:360],
+                        "metadata": m.file.metadata,
                         "match_reasons": m.match_reasons,
                     }
                     for m in resp.results[:15]
@@ -605,23 +613,53 @@ class AutonomousFileAgent:
 
         if name == "read_file_content":
             fp = str(args.get("file_path") or "").strip()
-            t = self._run_windows_file_task("read_file", {"file_path": fp}, timeout_seconds=10.0)
+            t = self._run_windows_file_task("read_file", {"file_path": fp}, timeout_seconds=_READ_WAIT_S)
             if not t:
                 return {"error": f"Could not read file {fp}"}, None
             if t.status != TaskStatus.COMPLETED:
                 return {"status": t.status.value, "error": t.error_message or "failed"}, t
-            raw_content = str((t.result_data or {}).get("content") or "")[:2000]
-            raw_summary = (t.result_summary or "")[:1200]
+            raw_content = str((t.result_data or {}).get("content") or "")[:6000]
             inj_warnings = detect_prompt_injection(raw_content)
             return {
                 "file_path": fp,
                 "taint_level": "untrusted",
                 "injection_warnings": inj_warnings,
-                "summary": wrap_untrusted_content(raw_summary, source=f"file:{fp}"),
                 "content": wrap_untrusted_content(raw_content, source=f"file:{fp}"),
             }, t
 
         return {"error": f"Unknown file agent tool: {name}"}, None
+
+    def read_one(self, file: str, *, newest: bool = False, media_kind: Optional[str] = None) -> Dict[str, Any]:
+        """Finds one file by path, name or topic and reads it. `newest` takes the latest file that fits."""
+        full = _FULL_PATH.match(file.strip())
+        others: List[str] = []
+        if full:
+            path = unquote(full.group(1)).replace("/", "\\") if file.strip().lower().startswith("file:") else full.group(1)
+        else:
+            found = self._newest_files(file, media_kind) if newest else []
+            if not found:
+                hits = self.search_indexed_files(FileHybridSearchRequest(
+                    query=translate_bangla_file_terms(file).strip() or "*", query_embedding=self.embed_query_768d(file),
+                    media_kind=media_kind, limit=5,
+                ))
+                found = [m.file.file_path for m in hits.results] if hits else []
+            if not found:
+                return {"ok": False, "error": f"No file matching '{file}' is in the file index."}
+            path, others = found[0], found[1:5]
+        out, _ = self._run_brain_tool("read_file_content", {"file_path": path})
+        if "content" not in out:
+            return {"ok": False, "file_path": path, "error": out.get("error") or "The file could not be read.", "other_matches": others}
+        return {"ok": True, **out, "file_url": _format_file_url(path), "other_matches": others}
+
+    def _newest_files(self, query: str, media_kind: Optional[str]) -> List[str]:
+        try:
+            with httpx.Client(verify=shared_ssl_context(), base_url=self._automation_url, timeout=5.0) as client:
+                answer = client.get(
+                    "/api/v1/files/index/browse", params={"query": query, "media_kind": media_kind or "all", "limit": 5}
+                )
+                return [str(f["file_path"]) for f in answer.json().get("items", [])] if answer.status_code == 200 else []
+        except (httpx.HTTPError, ValueError, KeyError):
+            return []
 
     def _run_llm_brain_loop(
         self,

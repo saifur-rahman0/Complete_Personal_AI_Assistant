@@ -174,3 +174,28 @@ def test_todo_api():
     assert client.post(f"{url}/restore").json()["status"] == "done"
     assert client.post("/api/v1/todos", json={"title": "x", "repeat": {"frequency": "daily"}}).status_code == 422
     assert client.post("/api/v1/todos/unknown/complete").status_code == 404
+
+
+def test_tasks_and_reminders_belong_to_a_note(tmp_path, todos, reminders, notifier):
+    from automation_service.domain.note_links import check_note, unlink_note
+    from automation_service.domain.notes import NoteService
+    from automation_service.repository.sqlite_notes import SqliteNoteRepository
+    from contracts.notes.models import NoteCreateRequest
+
+    notes = NoteService(SqliteNoteRepository(tmp_path / "notes.db"), notifier, embed_after_s=3600)
+    note_id = notes.create(NoteCreateRequest(title="Trip")).id
+    check_note(None, notes)
+    check_note(note_id, notes)
+    with pytest.raises(ValueError):
+        check_note("unknown", notes)
+
+    hotel = todos.create(TodoCreateRequest(title="Book the hotel", note_id=note_id))
+    other = todos.create(TodoCreateRequest(title="Something else"))
+    gone = todos.delete(todos.create(TodoCreateRequest(title="Not needed", note_id=note_id)).id)
+    pack = reminders.create_reminder(ReminderCreateRequest(title="Pack", trigger_at=local(2030, 1, 1, 9), note_id=note_id))
+    assert [t.id for t in todos.list(note_id=note_id)] == [hotel.id]
+    assert todos.update(hotel.id, TodoUpdateRequest(title="Book a hotel")).note_id == note_id  # what is not sent stays
+
+    assert unlink_note(note_id, todos, reminders) == 3
+    assert [todos.get(t.id).note_id for t in (hotel, other, gone)] == [None, None, None]
+    assert reminders.repo.get(pack.id).note_id is None and reminders.repo.get(pack.id).title == "Pack"

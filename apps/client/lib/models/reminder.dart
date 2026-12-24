@@ -11,6 +11,9 @@ class ReminderItem {
   final Map<String, dynamic> metadata;
   final DateTime createdAt;
 
+  /// The note this reminder belongs to.
+  final String? noteId;
+
   ReminderItem({
     required this.id,
     required this.title,
@@ -21,6 +24,7 @@ class ReminderItem {
     this.repeat,
     this.metadata = const {},
     required this.createdAt,
+    this.noteId,
   });
 
   bool get isDue => status.toLowerCase() == 'due';
@@ -48,6 +52,7 @@ class ReminderItem {
       createdAt: json['created_at'] != null
           ? DateTime.parse(json['created_at'] as String)
           : DateTime.now(),
+      noteId: json['note_id'] as String?,
     );
   }
 }

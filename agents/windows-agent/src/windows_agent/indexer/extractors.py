@@ -1,6 +1,5 @@
 from datetime import datetime, timezone
 import hashlib
-import importlib.util
 import logging
 from pathlib import Path
 import re
@@ -8,6 +7,8 @@ from typing import Dict, List, Optional, Tuple
 import xml.etree.ElementTree as ET
 import zipfile
 
+# It reports every small flaw of a PDF, hundreds of lines for one file. A PDF that cannot be read is reported by the indexer.
+logging.getLogger("pypdf").setLevel(logging.CRITICAL)
 logger = logging.getLogger("windows_agent.indexer.extractors")
 
 DOCUMENT_EXTS = {".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".md", ".csv", ".rtf", ".srt", ".vtt"}
@@ -21,6 +22,9 @@ OPENXML_EXTS = {".docx", ".xlsx", ".pptx"}
 PLAIN_TEXT_EXTS = {".txt", ".md", ".csv", ".srt", ".vtt", ".log"} | CODE_EXTS
 _MAX_PLAIN_TEXT_CHARS = 220_000
 _MAX_LINKS = 60
+# Stand in for the text of a document whose pages have to be read as pictures.
+SCAN_NOTE = "[PDF: scanned_image_no_text — the pages are pictures]"
+OLD_FONT_NOTE = "[ENCODING: suspected_bijoy_ansi — non-Unicode Bengali font detected; skipped cloud embedding]"
 CONTENT_EXTRACTABLE_EXTS = {".pdf"} | OPENXML_EXTS | PLAIN_TEXT_EXTS
 
 
@@ -139,33 +143,6 @@ def detect_bijoy_ansi_garbled(text: str) -> bool:
     return False
 
 
-def _try_ocr_pdf(file_path: Path, max_pages: int = 8) -> Tuple[str, bool]:
-    """
-    Optional zero-bloat OCR fallback for scanned image-only PDFs.
-    Runs only if both `pytesseract` and `pdf2image` are already installed.
-    Returns (extracted_text, ocr_available).
-    """
-    if importlib.util.find_spec("pytesseract") is None or importlib.util.find_spec("pdf2image") is None:
-        return "", False
-    try:
-        import pytesseract
-        from pdf2image import convert_from_path
-
-        images = convert_from_path(str(file_path), first_page=1, last_page=max_pages, dpi=150)
-        pages_out: List[str] = []
-        for idx, img in enumerate(images, start=1):
-            try:
-                txt = (pytesseract.image_to_string(img, lang="ben+eng") or "").strip()
-            except Exception:
-                txt = (pytesseract.image_to_string(img) or "").strip()
-            if txt:
-                pages_out.append(f"[Page {idx} OCR] {txt}")
-        return "\n".join(pages_out), True
-    except Exception as e:
-        logger.debug("Optional PDF OCR skipped on '%s': %s", file_path.name, e)
-        return "", True
-
-
 def _extract_pdf_text_with_meta(file_path: Path, max_pages: int = 40) -> Tuple[str, Dict[str, str]]:
     meta: Dict[str, str] = {}
     try:
@@ -179,12 +156,7 @@ def _extract_pdf_text_with_meta(file_path: Path, max_pages: int = 40) -> Tuple[s
                 pages_out.append(f"[Page {i + 1}] {txt}")
         combined = "\n".join(pages_out).strip()
         if not combined and len(reader.pages) > 0:
-            ocr_text, ocr_available = _try_ocr_pdf(file_path)
-            if ocr_text:
-                meta["ocr"] = "applied"
-                combined = ocr_text
-            else:
-                meta["pdf_status"] = "scanned_image_no_text" if not ocr_available else "ocr_empty"
+            meta["pdf_status"] = "scanned_image_no_text"
         return combined, meta
     except Exception as e:
         logger.debug("PDF extraction skipped on '%s': %s", file_path.name, e)
@@ -276,6 +248,16 @@ def _openxml_links(file_path: Path) -> List[str]:
     return links
 
 
+def chunk_header(file_path: Path, mtime_utc: datetime) -> str:
+    date_label = mtime_utc.astimezone(timezone.utc).strftime("%Y-%m-%d")
+    return f"[File: {file_path.name} | Folder: {file_path.parent} | Date: {date_label}]"
+
+
+def needs_page_reading(chunks: List[str]) -> bool:
+    """True for a scan, or an old Bangla font that only a look at the page can read."""
+    return len(chunks) == 1 and (SCAN_NOTE in chunks[0] or OLD_FONT_NOTE in chunks[0])
+
+
 def extract_file_chunks(
     file_path: Path,
     *,
@@ -288,8 +270,7 @@ def extract_file_chunks(
     (chunks, needs_cloud_embedding). Media/binaries use metadata-only indexing (0 quota).
     """
     ext = file_path.suffix.lower()
-    date_label = mtime_utc.astimezone(timezone.utc).strftime("%Y-%m-%d")
-    header = f"[File: {file_path.name} | Folder: {file_path.parent} | Date: {date_label}]"
+    header = chunk_header(file_path, mtime_utc)
 
     if ext not in CONTENT_EXTRACTABLE_EXTS or size_bytes == 0 or size_bytes > 25 * 1024 * 1024:
         return [], False
@@ -313,20 +294,17 @@ def extract_file_chunks(
         raw_text = f"Links: {' '.join(links)}\n{raw_text}"
     if not raw_text:
         if pdf_meta.get("pdf_status") == "scanned_image_no_text":
-            return [f"{header}\n[PDF: scanned_image_no_text — metadata indexed; OCR not installed]"], False
+            return [f"{header}\n{SCAN_NOTE}"], False
         return [], False
 
     if detect_bijoy_ansi_garbled(raw_text):
         snippet = " ".join(raw_text.split())[:220]
         flagged = (
             f"{header}\n"
-            f"[ENCODING: suspected_bijoy_ansi — non-Unicode Bengali font detected; skipped cloud embedding]\n"
+            f"{OLD_FONT_NOTE}\n"
             f"{snippet}"
         )
         return [flagged], False
-
-    if pdf_meta.get("ocr") == "applied":
-        header = f"{header} [OCR]"
 
     chunks = chunk_text_words(raw_text, header_prefix=header, target_words=520, overlap_words=60)
     return chunks, bool(chunks)

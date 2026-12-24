@@ -5,7 +5,8 @@ import shutil
 import subprocess
 import sys
 from typing import Optional
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, status
+import httpx
 from pydantic import BaseModel, Field
 
 from contracts.files.models import (
@@ -16,6 +17,9 @@ from contracts.files.models import (
     RenameFileRequest,
 )
 
+from core_security.http_tls import shared_ssl_context
+from gateway.config import settings
+
 logger = logging.getLogger("gateway.api.files")
 router = APIRouter(prefix="/api/v1/files", tags=["files"])
 
@@ -25,6 +29,28 @@ DANGEROUS_SYSTEM_PATHS = [
     Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")).resolve(),
     Path(os.environ.get("ProgramData", r"C:\ProgramData")).resolve(),
 ]
+
+
+# Reading these as text gives rubbish. Their words come from the file index.
+_NOT_PLAIN_TEXT = {
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".pdf", ".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt",
+    ".mp4", ".mkv", ".mov", ".avi", ".webm", ".mp3", ".wav", ".m4a", ".flac",
+}
+
+
+def _file_index(method: str, path: str, **request) -> Optional[dict]:
+    try:
+        with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=4.0) as client:
+            answer = client.request(method, f"/api/v1/files/index/{path}", **request)
+            return answer.json() if answer.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def _note_visit(path: Path) -> None:
+    """The Windows agent reads and embeds a file that the user opened, so questions about it can be answered."""
+    if path.is_file():
+        _file_index("POST", "visited", json={"file_path": str(path)})
 
 
 def _validate_safe_path(path_str: str) -> Path:
@@ -61,8 +87,18 @@ def _validate_safe_path(path_str: str) -> Path:
     return target
 
 
+class FileVisitRequest(BaseModel):
+    file_path: str = Field(..., min_length=3, max_length=2000)
+
+
+@router.post("/visited", summary="The user opened this file; the Windows agent reads and embeds it")
+def file_visited(req: FileVisitRequest, background: BackgroundTasks):
+    background.add_task(_note_visit, _validate_safe_path(req.file_path))
+    return {"status": "success"}
+
+
 @router.post("/open", summary="Open or reveal a file/folder in Windows Explorer")
-def open_path(req: OpenFileRequest):
+def open_path(req: OpenFileRequest, background: BackgroundTasks):
     target = _validate_safe_path(req.path)
     if not target.exists():
         raise HTTPException(
@@ -79,6 +115,8 @@ def open_path(req: OpenFileRequest):
         else:
             subprocess.Popen(["xdg-open", str(target)])
 
+        if not req.reveal:
+            background.add_task(_note_visit, target)
         return {
             "status": "success",
             "path": str(target),
@@ -94,7 +132,7 @@ def open_path(req: OpenFileRequest):
 
 
 @router.post("/read", summary="Preview text content of a file")
-def read_file(req: ReadFileRequest):
+def read_file(req: ReadFileRequest, background: BackgroundTasks):
     target = _validate_safe_path(req.file_path)
     if not target.exists():
         raise HTTPException(
@@ -110,6 +148,19 @@ def read_file(req: ReadFileRequest):
     try:
         size = target.stat().st_size
         max_bytes = min(req.max_bytes, 100000)
+        background.add_task(_note_visit, target)
+        if target.suffix.lower() in _NOT_PLAIN_TEXT:
+            known = _file_index("GET", "content", params={"file_path": str(target)}) or {}
+            text = "\n\n".join(chunk.split("\n", 1)[-1] for chunk in known.get("chunks") or [])
+            return {
+                "status": "success",
+                "name": target.name,
+                "path": str(target),
+                "size_bytes": size,
+                "content": text[:max_bytes] or "This file is being read now. Open the preview again in a moment.",
+                "truncated": len(text) > max_bytes,
+                "metadata": (known.get("file") or {}).get("metadata") or {},
+            }
         with open(target, "r", encoding="utf-8", errors="replace") as f:
             content = f.read(max_bytes)
 
@@ -230,12 +281,8 @@ def delete_file(req: DeleteFileRequest):
                 import send2trash
                 send2trash.send2trash(str(target))
                 msg = f"Moved '{target_name}' to Recycle Bin."
-            except Exception:
-                if is_dir:
-                    shutil.rmtree(str(target))
-                else:
-                    target.unlink()
-                msg = f"Deleted '{target_name}'."
+            except Exception as e:  # never delete for good what was meant for the Recycle Bin
+                raise OSError(f"it could not be moved to the Recycle Bin, so nothing was deleted ({e})") from e
         else:
             if is_dir:
                 shutil.rmtree(str(target))

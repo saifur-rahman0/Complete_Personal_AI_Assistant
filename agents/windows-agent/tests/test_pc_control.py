@@ -146,3 +146,23 @@ def test_opening_a_program_file_waits_for_the_user(name):
     client.request_approval.assert_called_once()
     files.open_file.assert_not_called()
     assert last["status"] == TaskStatus.FAILED
+
+
+def test_a_site_that_is_open_already_gets_no_second_tab():
+    opened = []
+    system = SystemTools(open_address=opened.append, find_open_tab=lambda url: "(2) WhatsApp" if "whatsapp" in url else None)
+    assert "open already" in system.open_url("web.whatsapp.com").message and opened == []
+    system.open_url("https://example.com")
+    assert opened == ["https://example.com"]
+
+
+def test_which_tab_belongs_to_a_site(monkeypatch):
+    from windows_agent.tools import system_tools as module
+
+    tabs = ["How to use WhatsApp - Google Search", "(3) WhatsApp - Memory usage - 310 MB", "Inbox (4) - me@example.com - Gmail"]
+    monkeypatch.setattr(module.ui_elements, "show_tab", lambda matches: next((t for t in tabs if matches(t)), None))
+    assert module._open_tab_of("https://web.whatsapp.com/") == tabs[1]
+    assert module._open_tab_of("https://mail.google.com") == tabs[2]
+    assert module._open_tab_of("https://facebook.com") is None
+    assert module._open_tab_of("https://web.whatsapp.com/send?phone=1") is None  # a certain page is wanted, not the start page
+    assert module._open_tab_of("https://www.youtube.com") is None

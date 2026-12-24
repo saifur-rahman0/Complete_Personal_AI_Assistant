@@ -1,7 +1,11 @@
-"""MCP tools that change what is remembered about the user, one entry at a time. Nothing here deletes anything for good."""
+"""
+MCP tools that change what is remembered about the user, one entry at a time.
+Nothing here deletes anything for good: that needs the user's yes, which the decision-router asks for.
+"""
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -48,19 +52,29 @@ def _search(query: str, archived: bool, correlation_id: Optional[str]) -> List[D
     return service_call("POST", "/api/v1/memory/search", body, correlation_id=correlation_id)["results"]
 
 
-def _find(wanted: str, *, archived: bool, correlation_id: Optional[str]) -> Dict[str, Any]:
-    """The one memory that is meant. Raises with the candidates when that is not clear."""
+def _find(wanted: str, *, archived: Optional[bool], correlation_id: Optional[str]) -> Dict[str, Any]:
+    """The one memory that is meant; `archived` None looks everywhere. Raises with the candidates when that is not clear."""
     entries = service_call("GET", "/api/v1/memory", params={"include_archived": "true"}, correlation_id=correlation_id)
-    entries = [e for e in entries if e["archived"] == archived]
+    entries = [e for e in entries if archived is None or e["archived"] == archived]
     low = wanted.strip().lower()
-    for matches in ([e for e in entries if e["id"] == wanted.strip()], [e for e in entries if low in e["content"].lower()]):
+    words = re.findall(r"[\w\u0980-\u09FF]+", low)
+
+    def has_the_words(entry: Dict[str, Any]) -> bool:
+        present = re.findall(r"[\w\u0980-\u09FF]+", entry["content"].lower())
+        return bool(words) and all(any(p.startswith(w) for p in present) for w in words)  # "live" also finds "lives"
+
+    for matches in (
+        [e for e in entries if e["id"] == wanted.strip()],
+        [e for e in entries if low in e["content"].lower()],
+        [e for e in entries if has_the_words(e)],
+    ):
         if len(matches) == 1:
             return matches[0]
         if matches:
             break
     else:
         # The user may ask in Bangla for something that is stored in English, so compare the meaning.
-        matches = [e for e in _search(wanted, archived, correlation_id) if e["archived"] == archived]
+        matches = [e for e in _search(wanted, archived is not False, correlation_id) if archived is None or e["archived"] == archived]
         if matches and (len(matches) == 1 or matches[0]["similarity"] - matches[1]["similarity"] >= _CLEARLY_BETTER):
             return matches[0]
     if matches:
@@ -110,15 +124,19 @@ def _search_tool(a: SearchMemoriesArgs, correlation_id: Optional[str] = None) ->
     return _listing(_search(a.query, a.include_archived, correlation_id))
 
 
+def _find_one(a: MemoryItemArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+    entry = _find(a.item, archived=None, correlation_id=correlation_id)
+    return {"message": _line(entry), "id": entry["id"], "content": entry["content"], "archived": entry["archived"]}
+
+
 def _count_useless(_a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    """Only counts. Deleting for good is the user's own click on the Memory page."""
     found = service_call("POST", "/api/v1/memory/archive/clean", {"confirmed": False}, correlation_id=correlation_id)
     if not found["removable"]:
         return {"message": f"The archive has nothing useless in it. {found['kept']} entries are worth keeping."}
     return {
         "message": (
             f"Nothing is deleted yet. {found['removable']} archived entries are only old session notes or copies; {found['kept']} "
-            "facts, preferences and rules would stay. Deleting cannot be undone, so the user does it: Memory page, Archived Memory, **Shrink**."
+            "facts, preferences and rules would stay."
         )
     }
 
@@ -134,6 +152,7 @@ def register_memory_tools(server: MCPNamespaceServer) -> None:
     tool = server.register_tool
     tool("list_memories", "List what is remembered about the user, with ids.", _list, args_model=ListMemoriesArgs, read_only=True)
     tool("search_memories", "Find memories about something, with ids.", _search_tool, args_model=SearchMemoriesArgs, read_only=True)
+    tool("find_memory", "Find the one memory that is meant, active or archived.", _find_one, args_model=MemoryItemArgs, read_only=True)
     tool("change_memory", "Replace the wording of one memory. The former wording is archived.", _change, args_model=ChangeMemoryArgs)
     tool("forget_memory", "Stop using one memory. Can be undone with restore_memory.", _forget, args_model=MemoryItemArgs)
     tool("restore_memory", "Bring back one forgotten or archived memory.", _restore, args_model=MemoryItemArgs)

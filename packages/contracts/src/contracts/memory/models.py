@@ -95,11 +95,12 @@ class MemoryRecallResponse(BaseModel):
 
 class ArchiveCleanRequest(BaseModel):
     confirmed: bool = Field(default=False, description="False only counts; true deletes for good")
+    everything: bool = Field(default=False, description="Also archived facts, preferences and rules, which empties the archive")
 
 
 class ArchiveCleanResponse(BaseModel):
     removable: int = Field(default=0, description="Old session notes and copies that are in another entry")
-    kept: int = Field(default=0, description="Archived facts, preferences, rules and recent events, which are never removed here")
+    kept: int = Field(default=0, description="Archived facts, preferences, rules and recent events, which stay")
     removed: int = 0
 
 

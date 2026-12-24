@@ -12,10 +12,10 @@ from mcp_core import MCPClientHub
 MANAGE_PLANNER = "manage_planner"
 
 _REMINDER_TIME = {"time_iso": "trigger_at"}
-_REMINDER_FIELDS = {"title": "title", "notes": "description", **_REMINDER_TIME}
+_REMINDER_FIELDS = {"title": "title", "notes": "description", "note": "note", **_REMINDER_TIME}
 _TASK_FIELDS = {
     "title": "title", "notes": "notes", "priority": "priority", "list_name": "list_name", "due_iso": "due_at",
-    "all_day": "all_day", "remind_iso": "remind_at", "subtasks": "subtasks",
+    "all_day": "all_day", "remind_iso": "remind_at", "subtasks": "subtasks", "note": "note",
 }
 _ITEM = {"item": "item"}
 # operation -> (MCP tool, model argument -> tool argument)
@@ -36,6 +36,7 @@ _OPERATIONS: Dict[str, tuple[str, Dict[str, str]]] = {
     "restore_task": ("restore_todo", _ITEM),
     "finish_step": ("set_subtask_done", {**_ITEM, "subtask": "subtask"}),
 }
+_ADDING = {"add_reminder", "add_task"}
 _WITH_REPEAT = {"add_reminder", "change_reminder", "add_task", "change_task"}
 _CLEARABLE = {"due_iso", "remind_iso"}
 _TIME_ARGS = {"time_iso", "due_iso", "remind_iso"}
@@ -61,6 +62,8 @@ MANAGE_PLANNER_TOOL: Dict[str, Any] = {
             "item": {"type": "STRING", "description": "Which one: words from its present title, or its id. Needed for everything except list and add."},
             "title": {"type": "STRING", "description": "New or changed title, short, in the user's language."},
             "notes": {"type": "STRING", "description": "Free text kept with the reminder or task. Reminders have notes too."},
+            "note": {"type": "STRING", "description": "Required when the user says which note it is for or belongs to: words from that note's title, e.g. 'Trip plan' for "
+                "'Trip plan note er jonno reminder dao'. 'none' removes the link."},
             "time_iso": {"type": "STRING", "description": "When a reminder rings: local ISO-8601 with offset. Only a time the user gave; ask when none was given."},
             "due_iso": {"type": "STRING", "description": "When a task is due: local ISO-8601 with offset, or 'none' to remove it."},
             "all_day": {"type": "BOOLEAN", "description": "True when the user gave only a date for a task."},
@@ -134,6 +137,13 @@ def build_planner_call(args: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
     if operation not in _OPERATIONS:
         raise ValueError(f"Unknown operation '{operation}'. Use one of: {', '.join(_OPERATIONS)}")
     tool, fields = _OPERATIONS[operation]
+    if operation == "add_reminder":
+        # The model sometimes gives the time of a reminder like that of a task.
+        args = {**args, "time_iso": args.get("time_iso") or args.get("remind_iso") or args.get("due_iso")}
+        if not args["time_iso"]:
+            raise ValueError("The user gave no time. Ask when it should ring.")
+    if operation in _ADDING and not str(args.get("title") or "").strip():
+        raise ValueError("`title` is missing: what is it about?")
     out: Dict[str, Any] = {}
     for name, target in fields.items():
         value = args.get(name)
@@ -162,11 +172,25 @@ def build_planner_call(args: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
     return tool, out
 
 
-def run_planner(args: Dict[str, Any], call_tool: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
-    """Runs one operation and says exactly what came of it."""
+def _named_note(said: str, call: Callable[..., Any]) -> Optional[str]:
+    """The id of the note whose title is in the user's words, or None."""
+    from decision_router.notes_tool import is_note_request  # that module builds on this one
+
+    if not is_note_request(said):
+        return None
+    result = call("notes", "list_notes", {}, allowed_namespaces={"notes"})
+    notes = (result.data or {}).get("items", []) if result.ok else []
+    named = [n for n in notes if len(n.get("title") or "") > 2 and n["title"].lower() in said.lower()]
+    return max(named, key=lambda n: len(n["title"]))["id"] if named else None
+
+
+def run_planner(args: Dict[str, Any], call_tool: Optional[Callable[..., Any]] = None, *, said: str = "") -> Dict[str, Any]:
+    """Runs one operation and says exactly what came of it. `said` are the user's own words, where they are known."""
     try:
         tool, tool_args = build_planner_call(args)
         call = call_tool or MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=8.0).call_tool
+        if args.get("operation") in _ADDING and not tool_args.get("note") and (note := _named_note(said, call)):
+            tool_args["note"] = note  # the model often forgets it
         result = call("tasks", tool, tool_args, allowed_namespaces={"tasks"})
     except Exception as e:
         return {"ok": False, "message": f"Nothing was changed: {str(e)[:400]}"}
@@ -193,6 +217,8 @@ PLANNER_VOICE_RULES: List[str] = [
     "add `remind_iso` too. Read lists aloud briefly: how many, then the nearest few, without ids.\n",
     "- If the user gave no time for a reminder, ASK when it should ring and call nothing yet; never choose a time yourself. "
     "Reminders and tasks both have notes: pass them in `notes` of `manage_planner`.\n",
+    "- When a reminder or task comes from a note ('ei note er jonno reminder dao'), give that note's title in `note`, so both are "
+    "linked; `change_reminder` and `change_task` link an existing one. Reading a note also names what is linked to it.\n",
     "- A due reminder rings and pops up in the app by itself. NEVER invent a reason why one did not; look it up with "
     "`manage_planner` (`list_reminders`).\n",
 ]

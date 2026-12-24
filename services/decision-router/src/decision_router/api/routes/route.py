@@ -23,7 +23,10 @@ from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
 from decision_router.desktop_tool import build_desktop_payload
-from decision_router.memory_tool import MANAGE_MEMORY, run_memory
+from decision_router.memory_deletion import is_yes, memory_deletions
+from decision_router.memory_tool import CHAT, MANAGE_MEMORY, is_memory_deletion_request, run_memory
+from decision_router.notes_tool import MANAGE_NOTES, is_note_request, note_title, run_notes
+from decision_router.skill_tool import MANAGE_SKILL, run_skill, skill_title
 from decision_router.planner_tool import MANAGE_PLANNER, fix_bangla, is_planner_request, planner_title, repeat_label, repeat_rule, run_planner, without_ids
 from decision_router.screen_look import LOOK_AT_SCREEN, look_at_screen
 from decision_router.visuals import SHOW_VISUAL, is_drawing, is_visual_request, make_visual, publish_visual
@@ -108,8 +111,11 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
         )
 
     # Requests for a drawing go to the model, whatever the drawing is about ("a chart of my folders" is not a file search).
-    # So does everything about reminders and tasks beyond setting one simple reminder.
-    if is_visual_request(prompt_clean) or is_planner_request(prompt_clean):
+    # So does everything about notes, about deleting memories, and about reminders and tasks beyond setting one simple reminder.
+    if any(
+        is_for_model(prompt_clean)
+        for is_for_model in (is_visual_request, is_planner_request, is_note_request, is_memory_deletion_request)
+    ):
         return RouteDecision(
             intent=IntentType.GENERAL_QUERY,
             confidence=0.9,
@@ -436,6 +442,28 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
             structured_payload=dict(args),
         )
 
+    if name == MANAGE_SKILL:
+        return RouteDecision(
+            intent=IntentType.GENERAL_QUERY,
+            confidence=0.96,
+            target_service="decision-router",
+            agent_role=AgentRole.MEMORY_AGENT.value,
+            priority=prio,
+            structured_action=MANAGE_SKILL,
+            structured_payload=dict(args),
+        )
+
+    if name == MANAGE_NOTES:
+        return RouteDecision(
+            intent=IntentType.GENERAL_QUERY,
+            confidence=0.96,
+            target_service="mcp-hub",
+            agent_role=AgentRole.SCHEDULER_AGENT.value,
+            priority=prio,
+            structured_action=MANAGE_NOTES,
+            structured_payload=dict(args),
+        )
+
     if name == SHOW_VISUAL:
         return RouteDecision(
             intent=IntentType.GENERAL_QUERY,
@@ -581,6 +609,12 @@ def _draw_visual(args: Dict[str, Any]) -> str:
 
 
 def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True) -> DispatchResponse:
+    if memory_deletions.is_waiting(CHAT) and is_yes(req.prompt):
+        confirmed = RouteDecision(
+            intent=IntentType.GENERAL_QUERY, confidence=1.0, target_service="automation-service",
+            agent_role=AgentRole.MEMORY_AGENT.value, structured_action=MANAGE_MEMORY, structured_payload={"operation": "confirm_delete"},
+        )
+        return _execute_single_decision(req, confirmed)
     try:
         decision = classify_prompt(req)
     except Exception as e:
@@ -765,15 +799,30 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
 
     if decision.structured_action == MANAGE_MEMORY:
         memory_args = dict(decision.structured_payload or {})
-        if memory_args.get("operation") in ("forget", "restore") and not memory_args.get("content"):
+        if memory_args.get("operation") in ("forget", "restore", "delete") and not memory_args.get("content"):
             memory_args.setdefault("item", req.prompt)  # the user's own words say which memory is meant
-        outcome = run_memory(memory_args)
+        # One message of the user is one turn, so a yes has to come in another message.
+        outcome = run_memory(memory_args, turn=f"{len(req.history)}:{req.prompt}")
         return DispatchResponse(decision=decision, task=None, message=without_ids(outcome["message"]))
 
     if decision.structured_action == MANAGE_PLANNER:
         planner_args = decision.structured_payload or {}
         with agent_activity(AgentRole.SCHEDULER_AGENT.value, planner_title(planner_args)) as activity:
-            outcome = run_planner(planner_args)
+            outcome = run_planner(planner_args, said=req.prompt)
+            activity.summary, activity.failed = without_ids(outcome["message"]), not outcome["ok"]
+        return DispatchResponse(decision=decision, task=None, message=without_ids(outcome["message"]))
+
+    if decision.structured_action == MANAGE_SKILL:
+        skill_args = decision.structured_payload or {}
+        with agent_activity(AgentRole.MEMORY_AGENT.value, skill_title(skill_args)) as activity:
+            outcome = run_skill(skill_args)
+            activity.summary, activity.failed = outcome["message"][:200], not outcome["ok"]
+        return DispatchResponse(decision=decision, task=None, message=outcome["message"])
+
+    if decision.structured_action == MANAGE_NOTES:
+        note_args = decision.structured_payload or {}
+        with agent_activity(AgentRole.SCHEDULER_AGENT.value, note_title(note_args)) as activity:
+            outcome = run_notes(note_args)
             activity.summary, activity.failed = without_ids(outcome["message"]), not outcome["ok"]
         return DispatchResponse(decision=decision, task=None, message=without_ids(outcome["message"]))
 

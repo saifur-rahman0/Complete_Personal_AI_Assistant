@@ -25,6 +25,19 @@ class SkillActivation(BaseModel):
     bundled_references: List[str] = Field(default_factory=list)
 
 
+class SkillCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    description: str = Field(..., max_length=600, description="When the skill is used")
+    instructions_markdown: str = Field(..., max_length=20_000)
+
+
+class SkillUpdateRequest(BaseModel):
+    """Only the fields that are sent are changed."""
+
+    description: Optional[str] = Field(default=None, max_length=600)
+    instructions_markdown: Optional[str] = Field(default=None, max_length=20_000)
+
+
 class PluginManifest(BaseModel):
     """Metadata for a drop-in single-file crash-isolated plugin (Mark-LVIII pattern)."""
 

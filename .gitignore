@@ -87,3 +87,7 @@ rabbitmq_data/
 docs/
 AGENTS.md
 memory.md
+
+# Earlier versions and removed skills
+skills/.history/
+skills/.trash/

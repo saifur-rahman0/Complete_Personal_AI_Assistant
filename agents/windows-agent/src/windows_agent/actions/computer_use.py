@@ -24,6 +24,7 @@ from contracts.desktop.models import (
 from core_security.confirm_tokens import ConfirmTokenManager, confirm_token_manager
 from windows_agent.actions.gui_grounding import WindowBox, ground_target, list_visible_windows
 from windows_agent.actions import forms, ui_elements
+from windows_agent.actions.jarvis_cursor import JarvisCursor, jarvis_cursor
 from windows_agent.actions.panic_guard import (
     HardcodedSafetyGate,
     PanicKillSwitch,
@@ -82,7 +83,14 @@ _REST_MS = 600
 
 _CLICK_ACTIONS = {ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK}
 _POINTER_ACTIONS = _CLICK_ACTIONS | {ComputerUseActionType.MOVE}
+_LOOKING_ACTIONS = {ComputerUseActionType.WAIT_FOR, ComputerUseActionType.SCROLL_TO, ComputerUseActionType.SWITCH_TAB}
 _KEYBOARD_ACTIONS = {ComputerUseActionType.TYPE_TEXT, ComputerUseActionType.PRESS_KEYS}
+_HELD_WITH_A_CLICK = {"ctrl": 0x11, "control": 0x11, "shift": 0x10}
+_DRAG_STEPS = 18
+_LOOK_AGAIN_S = 0.4
+_SCROLL_NOTCHES = 4
+_MAX_SCROLLS = 30
+_AFTER_SCROLL_S = 0.35
 _COMMAND_TYPES = {"button", "splitbutton", "menuitem", "hyperlink"}
 
 
@@ -387,22 +395,42 @@ def _default_send_input_drive(action: ComputerUseAction) -> Tuple[bool, str]:
             if action.x is not None and action.y is not None:
                 user32.SetCursorPos(int(action.x), int(action.y))
                 time.sleep(_POINTER_SETTLE_S)  # apps such as Flutter need a hover event before the press
-            if action.action == ComputerUseActionType.RIGHT_CLICK or action.button == "right":
-                user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
-                user32.mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
-            else:
-                clicks = 2 if action.action == ComputerUseActionType.DOUBLE_CLICK else 1
-                for _ in range(clicks):
-                    user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-                    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            held = {_HELD_WITH_A_CLICK[k] for k in (key.strip().lower() for key in action.keys) if k in _HELD_WITH_A_CLICK}
+            for vk in held:
+                user32.keybd_event(vk, 0, 0, 0)
+            try:
+                if action.action == ComputerUseActionType.RIGHT_CLICK or action.button == "right":
+                    user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
+                    user32.mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
+                else:
+                    clicks = 2 if action.action == ComputerUseActionType.DOUBLE_CLICK else 1
+                    for _ in range(clicks):
+                        user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+                        user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            finally:
+                for vk in held:
+                    user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
             return True, f"Executed {action.action.value} at ({action.x}, {action.y})"
         if action.action == ComputerUseActionType.DRAG and None not in (action.x, action.y, action.x2, action.y2):
             user32.SetCursorPos(int(action.x), int(action.y))
+            time.sleep(_POINTER_SETTLE_S)
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-            user32.SetCursorPos(int(action.x2), int(action.y2))
-            user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            try:
+                # Programs start a drag only when they see the mouse move on the way.
+                for step in range(1, _DRAG_STEPS + 1):
+                    part = step / _DRAG_STEPS
+                    user32.SetCursorPos(
+                        round(action.x + (action.x2 - action.x) * part), round(action.y + (action.y2 - action.y) * part)
+                    )
+                    time.sleep(0.015)
+                time.sleep(_POINTER_SETTLE_S)
+            finally:
+                user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
             return True, f"Dragged ({action.x}, {action.y}) -> ({action.x2}, {action.y2})"
         if action.action == ComputerUseActionType.SCROLL:
+            if action.x is not None and action.y is not None:  # Windows scrolls what is under the mouse
+                user32.SetCursorPos(int(action.x), int(action.y))
+                time.sleep(_POINTER_SETTLE_S)
             user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(action.dy or 0) * 120, 0)
             return True, f"Scrolled dy={action.dy}"
         if action.action == ComputerUseActionType.PRESS_KEYS and action.keys:
@@ -453,6 +481,10 @@ class ComputerUseDriver:
         raise_window_fn: Optional[Callable[[int], bool]] = None,
         focus_field_fn: Optional[Callable[[str], Tuple[bool, List[str]]]] = None,
         front_window_fn: Optional[Callable[[], int]] = None,
+        find_visible_fn: Optional[Callable[[str], Optional[UIElementBox]]] = None,
+        survey_fn: Optional[Callable[[str], Tuple[Optional[UIElementBox], int]]] = None,
+        show_tab_fn: Optional[Callable[[Callable[[str], float]], Optional[str]]] = None,
+        pointer: Optional[JarvisCursor] = None,
     ) -> None:
         self.panic = panic
         self.gate = gate
@@ -472,6 +504,10 @@ class ComputerUseDriver:
         self._raise_window = raise_window_fn or (ui_elements.bring_to_front if self._is_live else (lambda _h: True))
         self._focus_field = focus_field_fn or (forms.focus_field if self._is_live else (lambda _q: (True, [])))
         self._front_window = front_window_fn or (ui_elements.foreground_window if self._is_live else (lambda: 0))
+        self._find_visible = find_visible_fn or (ui_elements.find_visible if self._is_live else (lambda _q: None))
+        self._survey = survey_fn or (ui_elements.survey if self._is_live else (lambda _q: (None, 0)))
+        self._show_tab = show_tab_fn or (ui_elements.show_tab if self._is_live else (lambda _m: None))
+        self._pointer = pointer or (jarvis_cursor if self._is_live else None)
         self._form_hwnd = 0  # a window in which a form was filled in: Enter may submit it there
         self._expected_cursor: Optional[Tuple[int, int]] = None
         self._expected_input_tick: Optional[int] = None
@@ -508,7 +544,9 @@ class ComputerUseDriver:
             return [FormValueResult(label=v.label, problem="Stopped by the user.") for v in values]
 
         def press(**fields: Any) -> None:
-            self._drive_exec(ComputerUseAction(mode=ComputerUseMode.DRIVE, **fields))
+            action = ComputerUseAction(mode=ComputerUseMode.DRIVE, **fields)
+            self._point_at(action)
+            self._drive_exec(action)
 
         self.panic.start_background_listener()
         filler = forms.FormFiller(
@@ -580,7 +618,99 @@ class ComputerUseDriver:
             return risky, reason
         return False, None
 
+    def _point_at(self, action: ComputerUseAction) -> None:
+        """Shows Jarvis's own pointer where this action happens. It only shows; the action itself comes afterwards."""
+        if self._pointer is None:
+            return
+        try:
+            if action.action in _KEYBOARD_ACTIONS:
+                place = ui_elements.focused_place() or self._cursor_pos_fn()
+                label = "Jarvis types…" if action.action == ComputerUseActionType.TYPE_TEXT else f"Jarvis: {' + '.join(action.keys)}"
+            else:
+                place = (action.x, action.y) if action.x is not None and action.y is not None else None
+                label = {ComputerUseActionType.SCROLL: "Jarvis scrolls", ComputerUseActionType.DRAG: "Jarvis drags"}.get(action.action, "Jarvis")
+            if place is None:
+                return
+            self._pointer.show(*place, label)
+            if action.action in _CLICK_ACTIONS:
+                self._pointer.click()
+            elif action.action == ComputerUseActionType.DRAG and action.x2 is not None and action.y2 is not None:
+                self._pointer.show(action.x2, action.y2, label, wait=False)
+        except Exception as e:  # a picture must never stop the work
+            logger.info("The pointer of Jarvis was not shown: %s", e)
+
+    def _look(self, action: ComputerUseAction) -> ComputerUseResult:
+        """The actions that find something: wait_for, scroll_to and switch_tab. They press and type nothing."""
+
+        def answer(status: str, message: str) -> ComputerUseResult:
+            ok = status == "executed"
+            return ComputerUseResult(ok=ok, mode=action.mode, action=action.action, status=status, message=message)
+
+        name = str(action.target_query or "").strip()
+        if not name:
+            return answer("failed", f"'{action.action.value}' needs target_query: the name to look for.")
+        if action.action == ComputerUseActionType.WAIT_FOR:
+            deadline = time.monotonic() + action.seconds
+            while not self.panic.is_aborted:
+                if found := self._find_visible(name):
+                    return answer("executed", f"'{found.label}' is on the screen now.")
+                if time.monotonic() >= deadline:
+                    return answer("not_found", f"'{name}' did not appear within {action.seconds:g} seconds.")
+                time.sleep(_LOOK_AGAIN_S)
+            return answer("aborted", "Stopped by the user.")
+        if action.mode not in (ComputerUseMode.DRIVE, ComputerUseMode.BACKGROUND):
+            return answer("preview", f"Would do {action.action.value} for '{name}', but screen control is off.")
+        if action.action == ComputerUseActionType.SWITCH_TAB:
+            tab = self._show_tab(lambda label: score if (score := ui_elements.match_score(name, label)) >= 0.7 else 0.0)
+            self.reset_drive_baseline()
+            return answer("executed", f"Switched to the tab '{tab}'.") if tab else answer("not_found", f"No open tab matches '{name}'.")
+        if action.mode != ComputerUseMode.DRIVE:
+            return answer("requires_drive_mode", "Scrolling to something needs full screen control.")
+        return answer(*self._scroll_until_visible(action, name))
+
+    def _scroll_until_visible(self, action: ComputerUseAction, name: str) -> Tuple[str, str]:
+        # `dy` says the direction; the step is about one page, so that nothing in between is missed.
+        page = ui_elements.notches_for_a_page() if self._is_live else abs(action.dy) or _SCROLL_NOTCHES
+        way, notches = ("up", page) if action.dy > 0 else ("down", -page)
+        step = self._with_scroll_place(
+            action.model_copy(update={"action": ComputerUseActionType.SCROLL, "dy": notches, "target_query": None})
+        )
+        self._point_at(step)
+        before: Optional[int] = None
+        for _ in range(_MAX_SCROLLS):
+            if self.panic.is_aborted:
+                return "aborted", "Stopped by the user."
+            found, view = self._survey(name)
+            if found:
+                return "executed", f"'{found.label}' is visible now."
+            if view and view == before:
+                break  # the end of the page
+            before = view
+            if interference := self._detect_user_interference():
+                self.reset_drive_baseline()
+                return "paused_user_input", f"Stopped scrolling because the user is active ({interference})."
+            if self._pointer is not None:
+                self._pointer.tell("Jarvis scrolls")  # keeps it on the screen
+            self._drive_exec(step)
+            time.sleep(_AFTER_SCROLL_S if self._is_live else 0)  # chats and feeds load more when they are scrolled
+            self.reset_drive_baseline()
+        return "not_found", f"'{name}' was not found while scrolling {way}. Try the other direction with dy, or another name."
+
+    def _with_scroll_place(self, action: ComputerUseAction) -> ComputerUseAction:
+        """Without a place, scrolling happens in the middle of the front window and not wherever the mouse was left."""
+        if action.x is not None and action.y is not None or not self._is_live:
+            return action
+        named = self._find_visible(action.target_query) if action.target_query else None
+        place = (named.center_x, named.center_y) if named else ui_elements.front_window_centre()
+        return action.model_copy(update={"x": place[0], "y": place[1]}) if place else action
+
     def execute(self, action: ComputerUseAction) -> ComputerUseResult:
+        if action.action in _LOOKING_ACTIONS and not self.panic.is_aborted:
+            if self._is_live:
+                self.panic.start_background_listener()
+            return self._look(action)
+        if action.action == ComputerUseActionType.SCROLL and action.mode == ComputerUseMode.DRIVE:
+            action = self._with_scroll_place(action)
         requested = action
         located_error: Optional[str] = None
         if not self.panic.is_aborted:
@@ -682,6 +812,7 @@ class ComputerUseDriver:
                 planned_events=planned,
                 safety_reason="command_prompt",
             )
+        self._point_at(action)
         is_risky, reason = self._evaluate_risk(action)
         if is_risky:
             tok = (action.confirm_token or "").strip()
@@ -759,7 +890,7 @@ class ComputerUseDriver:
         ok_drv, msg_drv = self._drive_exec(action)
         if self._drive_exec is _default_send_input_drive:
             time.sleep(_POINTER_SETTLE_S)  # let Windows count our own input before it becomes the baseline
-        if action.x is not None and action.y is not None:
+        if action.x is not None and action.y is not None and action.action != ComputerUseActionType.DRAG:
             self._expected_cursor = (int(action.x), int(action.y))
         else:
             self._expected_cursor = self._cursor_pos_fn()

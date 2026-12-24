@@ -59,7 +59,7 @@ class SkillRegistry:
             return None
         return self._parser.activate(summary)
 
-    def build_discovery_prompt_block(self, max_skills: int = 20) -> str:
+    def build_discovery_prompt_block(self, max_skills: int = 40) -> str:
         """Minimal prompt footprint: names + one-line descriptions ONLY."""
         skills = self.list_skills()[:max_skills]
         if not skills:

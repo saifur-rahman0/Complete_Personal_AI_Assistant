@@ -1,5 +1,5 @@
 from mcp_core.protocol import ToolCallResult
-from mcp_hub.document_lookup import find_info_in_files
+from mcp_hub.document_lookup import candidate_files, find_info_in_files
 from mcp_hub.web_tools import page_result, search_result
 
 
@@ -48,3 +48,11 @@ def test_web_results_carry_failure_and_page_content():
     assert not failed.ok and failed.status == "failed"
     page = page_result({"status": "success", "title": "T", "content_markdown": "real content"})
     assert page.ok and page.text == "real content"
+
+
+def test_a_picture_is_checked_when_its_text_fits_the_query():
+    hits = [
+        {"file": {"file_type": "jpg", "file_name": "IMG_1.jpg", "parent_dir": "D:\\Photos", "file_path": "D:\\Photos\\IMG_1.jpg"}, "matched_chunk": "Electricity bill May"},
+        {"file": {"file_type": "jpg", "file_name": "IMG_2.jpg", "parent_dir": "D:\\Photos", "file_path": "D:\\Photos\\IMG_2.jpg"}, "matched_chunk": "a river"},
+    ]
+    assert [f["file_name"] for f in candidate_files({"results": hits}, "electricity bill")] == ["IMG_1.jpg"]

@@ -41,7 +41,7 @@ class PlannerNotifier:
         return self._post(settings.GATEWAY_URL, "/api/v1/internal/events", body, _EVENT_TIMEOUT_S)
 
     def changed(self, kind: str, item_id: str) -> None:
-        """Lets open screens reload. `kind` is "reminder" or "todo"."""
+        """Lets open screens reload. `kind` is "reminder", "todo" or "note"."""
         if settings.GATEWAY_URL:
             self._pool.submit(self._event, GatewayEventType.PLANNER_UPDATED, {"kind": kind, "id": item_id})
 

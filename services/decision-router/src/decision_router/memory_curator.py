@@ -39,11 +39,17 @@ _KEPT_CATEGORIES = {"fact", "preference", "procedural", "episodic"}
 _USER_SOURCES = {"manual", "user", "explicit", "tier_document"}
 _USER_TAGS = {"explicit_user_memory", "standing_instruction", "pinned", "core"}
 _SECRET = re.compile(r"\b(?:password|passcode|pin\s*(?:code|number)|otp|api[ _-]?key|cvv)\b|পাসওয়ার্ড|পাসওয়ার্ড", re.IGNORECASE)
+# "User wants to link the task to the note": a command that was carried out, not something about the user.
+_CARRIED_OUT = re.compile(
+    r"^(?:the )?user (?:wants?|wanted|asked|asks|requested|needs?)\b.{0,40}\b(?:link|add|create|set|delete|remove|change|open|show|complete|make|save)\b"
+    r".{0,80}\b(?:notes?|tasks?|reminders?|to-?dos?|skills?|memor(?:y|ies)|tabs?)\b",
+    re.IGNORECASE,
+)
 
 _WHAT_TO_KEEP = """Keep ONLY what will still help in a later conversation:
 - long_term: who the user is (name, contact data, accounts, work, studies, skills, family), lasting preferences and tastes (also small ones, such as films or a favourite folder), standing rules the user set for Jarvis, and the projects they work on.
 - short_term: a plan, an event or an open matter of the next days.
-Never keep: requests that were simply carried out, questions, moods, thanks, small talk, tests, anything about what Jarvis or this software did, can do or cannot do, the state of the computer, reminders and to-do tasks (they have their own list), passwords, codes, card numbers, and claims by Jarvis that the user did not confirm.
+Never keep: requests that were simply carried out, questions, moods, thanks, small talk, tests, anything about what Jarvis or this software did, can do or cannot do, the state of the computer, reminders, to-do tasks, notes and skills and what the user wanted done with them (they have their own lists), passwords, codes, card numbers, and claims by Jarvis that the user did not confirm.
 Write each entry in English, as one self-contained sentence about the user of at most 25 words. Copy names, paths, numbers and links exactly. Turn words like "tomorrow" into a date. One fact per entry, but put facts that belong together (all contact data, all about one project) into one entry.
 category: fact | preference | procedural (a standing rule or routine) | episodic (an event).
 importance: 0.95 name, language and standing rules; 0.8 contact data, accounts, work, projects; 0.6 other preferences; 0.4 short_term.
@@ -107,7 +113,7 @@ def _addition(item: Any, by_number: Dict[str, MemoryEntryResponse], numbers_key:
         return None
     content = " ".join(str(item.get("content") or "").split())
     category = str(item.get("category") or "fact").strip().lower()
-    if len(content) < 6 or len(content) > 600 or category not in _KEPT_CATEGORIES or _SECRET.search(content):
+    if len(content) < 6 or len(content) > 600 or category not in _KEPT_CATEGORIES or _SECRET.search(content) or _CARRIED_OUT.search(content):
         return None
     tier = MemoryTier.SHORT_TERM if str(item.get("tier")).strip().lower() == "short_term" else MemoryTier.LONG_TERM
     numbers = [str(n).strip().upper() for n in item.get(numbers_key) or []]

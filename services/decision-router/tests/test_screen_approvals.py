@@ -166,12 +166,27 @@ class FormDriver:
         ]
 
 
+def test_the_same_message_is_asked_for_once_and_a_yes_sends_it():
+    from contracts.desktop.models import ComputerUseAction, ComputerUseActionType
+    from decision_router.voice.screen_approvals import ScreenApprovals
+
+    approvals = ScreenApprovals()
+    enter = ComputerUseAction(action=ComputerUseActionType.PRESS_KEYS, keys=["enter"])
+    send = ComputerUseAction(action=ComputerUseActionType.CLICK, target_query="Send")
+    first, asked = approvals.ask(enter, chat="Whatsapp", text="ki koro?")
+    again, asked_again = approvals.ask(send, chat="Whatsapp", text="ki koro?")
+    assert asked and not asked_again and again is first
+    assert approvals.waiting_message() is first
+    other, asked_other = approvals.ask(send, chat="Whatsapp", text="another message")
+    assert asked_other and other is not first and approvals.waiting_message() is None
+
+
 def test_forms_are_read_and_filled_only_with_control_on(monkeypatch):
     from windows_agent.actions import computer_use
 
     fake = FormDriver()
     monkeypatch.setattr(computer_use, "computer_use_driver", fake)
-    monkeypatch.setattr(form_tool, "_private_windows", lambda: set())
+    monkeypatch.setattr(form_tool, "private_windows", lambda: set())
     fields = form_tool.use_form("read_form", {}, "dry_run")["fields"]
     assert fields[0] == "[text] Full name = empty (required)"
     assert "private" in fields[1] and "options: India, Bangladesh" in fields[2]

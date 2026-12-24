@@ -50,6 +50,12 @@ _INSPECT_ALL_RE = re.compile(
 )
 
 
+_DELETING_NEEDS_A_YES = (
+    "Nothing was deleted, because a background job cannot ask you back. Say 'clean the archive' or 'delete the memory about …' in the "
+    "chat and confirm it there. A whole section is cleared on the **Memory & Knowledge** page with **Clear**."
+)
+
+
 def is_destructive_clear_request(text: str) -> bool:
     return bool(_CLEAR_OR_WIPE_RE.search(" ".join((text or "").split())))
 
@@ -73,8 +79,8 @@ class MemoryAgent(BaseSpecialistAgent):
         "NEVER store raw imperative instructions (like 'Read the CV and save it to memory') as facts—only "
         "store concrete extracted facts, preferences, or context supplied in the goal/context. "
         "NEVER pretend you cleared or deleted all memories (there is no destructive wipe tool here); "
-        "if the user asks to clear/wipe all memories, respond with action='final' explaining honestly "
-        "that they must confirm clearing inside Memory & Knowledge -> Clear. "
+        "if the user asks to delete memories, respond with action='final' saying that nothing was deleted and that they can "
+        "ask for it in the chat, where it is done after their yes. "
         "Always return concise human-readable text, never raw JSON."
     )
 
@@ -93,11 +99,7 @@ class MemoryAgent(BaseSpecialistAgent):
             return {
                 "thought": "Destructive clear/wipe requested — requires explicit user confirmation in UI",
                 "action": "final",
-                "answer": (
-                    "I cannot wipe all memories automatically from background chat without explicit confirmation. "
-                    "Please open **Memory & Knowledge** and click **Clear** on the section you want to erase "
-                    "(Long-Term, Short-Term, Working, or Archived)."
-                ),
+                "answer": _DELETING_NEEDS_A_YES,
             }
 
         # 2. Broad inspection / overview requests -> get_tier_documents
@@ -159,17 +161,13 @@ class MemoryAgent(BaseSpecialistAgent):
             from decision_router.agents.orchestrator import agent_orchestrator
 
             corr_id = correlation_id or f"ag_{uuid4().hex[:8]}"
-            msg = (
-                "I cannot wipe all memories automatically from background chat without explicit confirmation. "
-                "Please open **Memory & Knowledge** and click **Clear** on the section you want to erase "
-                "(Long-Term, Short-Term, Working, or Archived)."
-            )
+            msg = _DELETING_NEEDS_A_YES
             agent_orchestrator.mark_worker_started(self.role, task_id=corr_id, task_title=goal[:70])
             agent_orchestrator.log_trace(
                 self.role,
                 "thought",
                 "Confirmation gate",
-                "Blocked destructive clear-all request; asked user to confirm in Memory & Knowledge UI.",
+                "Blocked destructive clear-all request; it needs the user's yes in the chat.",
                 correlation_id=corr_id,
             )
             agent_orchestrator.log_trace(self.role, "reply", "Final report", msg, correlation_id=corr_id)

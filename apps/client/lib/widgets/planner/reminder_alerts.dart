@@ -12,8 +12,9 @@ import 'package:personal_ai_assistant_apps/widgets/planner/planner_dates.dart';
 class ReminderAlerts extends StatefulWidget {
   final PlannerController planner;
   final bool silent;
+  final ValueChanged<String>? onOpenNote;
 
-  const ReminderAlerts({super.key, required this.planner, this.silent = false});
+  const ReminderAlerts({super.key, required this.planner, this.silent = false, this.onOpenNote});
 
   @override
   State<ReminderAlerts> createState() => _ReminderAlertsState();
@@ -90,6 +91,7 @@ class _ReminderAlertsState extends State<ReminderAlerts> {
     final now = DateTime.now();
     final tomorrow = DateTime(now.year, now.month, now.day + 1, 9);
     final note = reminder.description;
+    final noteId = planner.noteOf(reminder);
     return HudPanel(
       accent: HudColors.amber,
       glow: 0.9,
@@ -129,6 +131,12 @@ class _ReminderAlertsState extends State<ReminderAlerts> {
                 onPressed: () => planner.snoozeReminder(reminder.id, tomorrow.difference(now)),
                 child: const Text('Tomorrow 9 AM'),
               ),
+              if (widget.onOpenNote != null && noteId != null)
+                TextButton.icon(
+                  icon: const Icon(Icons.sticky_note_2_outlined, size: 15),
+                  label: const Text('Open note'),
+                  onPressed: () => widget.onOpenNote!(noteId),
+                ),
             ],
           ),
         ],

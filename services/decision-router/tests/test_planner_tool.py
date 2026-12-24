@@ -94,3 +94,27 @@ def test_voice_model_gets_the_tool():
 )
 def test_standing_instructions_are_recognised(text, expected):
     assert is_standing_instruction(text) is expected
+
+
+def test_a_note_the_user_named_is_linked_when_the_model_forgets_it():
+    calls = []
+
+    def call(namespace, tool, args, **_):
+        calls.append((namespace, tool, args))
+        titles = [{"id": "n-1", "title": "Trip"}, {"id": "n-2", "title": "Trip plan"}]
+        return SimpleNamespace(ok=True, text="ok", error=None, data={"items": titles})
+
+    task = {"operation": "add_task", "title": "ticket"}
+    run_planner(task, call, said="amar trip plan note er sathe ekta task add koro: ticket")
+    assert calls[-1] == ("tasks", "create_todo", {"title": "ticket", "note": "n-2"})
+    run_planner(task, call, said="add a task: ticket")
+    assert calls[-1][2] == {"title": "ticket"} and len(calls) == 3  # no note was mentioned, so none was looked up
+    run_planner({**task, "note": "Trip"}, call, said="Trip plan note")
+    assert calls[-1][2]["note"] == "Trip"
+
+
+def test_a_reminder_takes_its_time_from_any_time_field_and_never_invents_one():
+    _, args = build_planner_call({"operation": "add_reminder", "title": "x", "due_iso": "2030-01-01T09:00:00+06:00"})
+    assert args["trigger_at"] == "2030-01-01T09:00:00+06:00"
+    with pytest.raises(ValueError, match="when it should ring"):
+        build_planner_call({"operation": "add_reminder", "title": "x"})

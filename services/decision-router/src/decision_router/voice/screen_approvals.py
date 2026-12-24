@@ -62,7 +62,9 @@ class ScreenApprovals:
         """Registers an action that needs a yes. The second value is False when exactly this is already waiting."""
         self._drop_expired()
         for waiting in self._pending.values():
-            if _same_request(waiting.action, action):
+            # Clicking Send while Enter is already waiting would be the same message twice.
+            same_message = bool(chat and text) and (waiting.chat, waiting.text) == (chat, text)
+            if same_message or _same_request(waiting.action, action):
                 waiting.expires = time.monotonic() + _CONFIRM_SECONDS
                 return waiting, False
         pending = PendingAction(f"confirm_{uuid4().hex[:10]}", action, time.monotonic() + _CONFIRM_SECONDS, chat, text)

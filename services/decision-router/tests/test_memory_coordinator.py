@@ -229,3 +229,15 @@ def test_dispatch_uses_recalled_memory_context():
     recall_mock.assert_called_once()
     assert "User's name is Saiful" in chat_mock.call_args.kwargs["memory_context"]
     learn_mock.assert_called_once()
+
+
+def test_a_command_that_was_carried_out_is_no_memory():
+    from decision_router.memory_curator import _addition
+
+    def is_kept(content: str) -> bool:
+        return _addition({"content": content, "category": "episodic"}, {}, "replaces") is not None
+
+    assert not is_kept("User wants to link the task to book a hotel with the trip plan note on December 24, 2026.")
+    assert not is_kept("User asked Jarvis to delete the memory about tea.")
+    assert is_kept("User wants to learn Flutter this winter.")
+    assert is_kept("User plans to travel to Sylhet on 28 December 2026.")

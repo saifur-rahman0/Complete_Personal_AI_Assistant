@@ -1,7 +1,8 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
 
 from contracts.files.index_models import (
     FileCommitEmbeddingsRequest,
+    FileContentResponse,
     FileFingerprintCheckRequest,
     FileFingerprintCheckResponse,
     FileHybridSearchRequest,
@@ -12,6 +13,8 @@ from contracts.files.index_models import (
     FileIndexStatsResponse,
     FilePendingEmbeddingsResponse,
     FilePruneMissingRequest,
+    FileUnreadResponse,
+    FileVisitRequest,
 )
 from automation_service.repository.sqlite_file_index import sqlite_file_index
 
@@ -45,6 +48,30 @@ def get_pending_embeddings(limit: int = 50) -> FilePendingEmbeddingsResponse:
 def commit_embeddings(req: FileCommitEmbeddingsRequest) -> dict:
     updated = sqlite_file_index.commit_cloud_embeddings(req.updates)
     return {"updated": updated}
+
+
+@router.get("/index/unread", response_model=FileUnreadResponse, summary="Files whose text and metadata were not read yet")
+def unread_files(device_id: str = "windows", limit: int = 20, visited_only: bool = False) -> FileUnreadResponse:
+    return sqlite_file_index.unread(device_id, limit=max(1, min(limit, 100)), visited_only=visited_only)
+
+
+@router.post("/index/visited", summary="Note that a file was used for the user; the agent then reads and embeds it")
+def mark_visited(req: FileVisitRequest) -> dict:
+    return {"noted": sqlite_file_index.mark_visited(req.device_id, req.file_path)}
+
+
+@router.post("/index/visit-done", summary="The agent has read and embedded a visited file")
+def visit_done(req: FileVisitRequest) -> dict:
+    sqlite_file_index.visit_done(req.device_id, req.file_path)
+    return {"ok": True}
+
+
+@router.get("/index/content", response_model=FileContentResponse, summary="Stored text and metadata of one file")
+def file_content(file_path: str, device_id: str = "") -> FileContentResponse:
+    found = sqlite_file_index.content(device_id, file_path)
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This file is not in the index yet.")
+    return found
 
 
 @router.post("/search", response_model=FileHybridSearchResponse, summary="Hybrid metadata, FTS5, semantic & fuzzy file search")

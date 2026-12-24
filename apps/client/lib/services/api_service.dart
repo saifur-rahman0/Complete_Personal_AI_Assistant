@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
@@ -102,7 +103,7 @@ class ApiService {
     throw HttpException('HTTP ${response.statusCode}: $responseBody', uri: uri);
   }
 
-  /// Tasks and reminders; see `PlannerController`.
+  /// Tasks, reminders and notes; see `PlannerController` and `NotesController`.
   Future<dynamic> plannerRequest(String method, String path, {Map<String, dynamic>? body}) =>
       _httpRequest(method, '$gatewayBaseUrl/api/v1/$path', body: body);
 
@@ -757,6 +758,7 @@ class ApiService {
           await Process.run('explorer.exe', ['/select,', path]);
         } else {
           await Process.run('explorer.exe', [path]);
+          unawaited(_noteVisit(path));
         }
         return true;
       } catch (_) {
@@ -774,6 +776,22 @@ class ApiService {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Tells the file agent to read and remember a file the user opened, so Jarvis can answer questions about it.
+  Future<void> _noteVisit(String path) async {
+    try {
+      await _httpPost('$gatewayBaseUrl/api/v1/files/visited', {'file_path': path});
+    } catch (_) {
+      // It is only read later then, when the disk is indexed.
+    }
+  }
+
+  /// Opens a web page in the user's browser.
+  Future<void> openLink(String url) async {
+    final uri = Uri.tryParse(url);
+    if (!Platform.isWindows || uri == null || !const {'http', 'https'}.contains(uri.scheme)) return;
+    await Process.run('rundll32.exe', ['url.dll,FileProtocolHandler', uri.toString()]);
   }
 
   /// Safely previews text content of a file on the workstation
@@ -1188,20 +1206,6 @@ class ApiService {
         return (data as List<dynamic>).cast<Map<String, dynamic>>();
       } catch (_) {
         return [];
-      }
-    }
-  }
-
-  Future<Map<String, dynamic>?> getSkillDetail(String name) async {
-    try {
-      final data = await _httpGet('$gatewayBaseUrl/api/v1/skills/$name');
-      return data as Map<String, dynamic>;
-    } catch (_) {
-      try {
-        final data = await _httpGet('$routerServiceBaseUrl/api/v1/router/skills/$name');
-        return data as Map<String, dynamic>;
-      } catch (_) {
-        return null;
       }
     }
   }

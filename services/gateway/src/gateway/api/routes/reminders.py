@@ -15,7 +15,7 @@ _READ_TIMEOUT_S = 6.0
 _WRITE_TIMEOUT_S = 5.0
 
 
-async def _forward(request: Request, path: str) -> Any:
+async def _forward(request: Request, path: str, base_url: Optional[str] = None) -> Any:
     """Passes the call on and keeps the service's own status code, so the app can show the real reason."""
     is_read = request.method == "GET"
     raw = b"" if is_read else await request.body()
@@ -25,7 +25,7 @@ async def _forward(request: Request, path: str) -> Any:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The request body is not valid JSON.")
     try:
         response = await proxy_request(
-            settings.AUTOMATION_SERVICE_URL,
+            base_url or settings.AUTOMATION_SERVICE_URL,
             request.method,
             f"/api/v1/{path}",
             params=dict(request.query_params),
@@ -34,7 +34,7 @@ async def _forward(request: Request, path: str) -> Any:
             retries=2 if is_read else 0,  # a repeated write could add the same item twice
         )
     except httpx.HTTPError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"automation-service did not answer: {e}")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"The service did not answer: {e}")
     if response.status_code == status.HTTP_204_NO_CONTENT:
         return {"ok": True}
     data = response.json()

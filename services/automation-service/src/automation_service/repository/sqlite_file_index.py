@@ -1,17 +1,22 @@
+from contextlib import closing
 from datetime import datetime, timezone
 import difflib
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
+import numpy as np
+
 from contracts.db import resolve_unified_db_path
 from contracts.files.index_models import (
+    CONTENT_VERSION,
     FileChunkEmbeddingPatch,
+    FileContentResponse,
     FileFingerprintEntry,
     FileHybridMatch,
     FileHybridSearchRequest,
@@ -22,6 +27,8 @@ from contracts.files.index_models import (
     FileIndexStatsResponse,
     FilePendingChunkItem,
     FilePendingEmbeddingsResponse,
+    FileUnreadItem,
+    FileUnreadResponse,
     IndexedFileRecord,
 )
 from automation_service.config import settings
@@ -89,6 +96,19 @@ def normalize_media_query_tokens(text: str) -> Tuple[str, List[str]]:
 _SYSTEM_FILES = ("desktop.ini", "thumbs.db", ".ds_store")
 _SNIPPET_CHARS = 450
 
+# Files in which there is more to read than their name. The others have nothing for the agent to do.
+_READABLE_KINDS = ("document", "image", "video", "audio")
+_ADDED_COLUMNS = {
+    "metadata_json": "TEXT NOT NULL DEFAULT '{}'",
+    "content_version": "INTEGER NOT NULL DEFAULT 0",
+    "visited_at": "TEXT",
+    "visit_count": "INTEGER NOT NULL DEFAULT 0",
+    "visit_pending": "INTEGER NOT NULL DEFAULT 0",  # visited, and not yet read well and embedded for it
+}
+# Similar meaning alone brings a file into the results from this similarity on.
+_CLOSE_IN_MEANING = 0.62
+_MOST_BY_MEANING = 20
+
 
 def _relevance_from_bm25(rank: float, best_rank: float) -> float:
     """Maps an FTS5 bm25 rank (more negative is better) onto 0.25..1.0 relative to the best match."""
@@ -130,6 +150,7 @@ class SqliteFileIndexRepository:
         )
         self.db_path = db_path or default_path
         self._lock = threading.RLock()
+        self._vectors: Optional[Tuple[List[str], np.ndarray]] = None
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -168,6 +189,12 @@ class SqliteFileIndexRepository:
                     )
                     """
                 )
+                present = {row["name"] for row in conn.execute("PRAGMA table_info(files)")}
+                for column, definition in _ADDED_COLUMNS.items():
+                    if column not in present:
+                        conn.execute(f"ALTER TABLE files ADD COLUMN {column} {definition}")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_files_visit ON files (visit_pending) WHERE visit_pending = 1")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_files_unread ON files (content_version, media_kind)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_files_parent ON files (parent_dir)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_files_mtime ON files (mtime_utc DESC)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_files_kind_type ON files (media_kind, file_type)")
@@ -252,16 +279,19 @@ class SqliteFileIndexRepository:
                     f = item.file
                     dev = f.device_id or req.device_id or "windows"
                     existing = conn.execute(
-                        "SELECT id, size_bytes, mtime_ns, file_hash FROM files WHERE device_id = ? AND file_path = ?",
+                        "SELECT id, size_bytes, mtime_ns, file_hash, content_version FROM files WHERE device_id = ? AND file_path = ?",
                         (dev, f.file_path),
                     ).fetchone()
 
-                    if (
+                    unchanged = (
                         existing is not None
                         and int(existing["size_bytes"] or 0) == f.size_bytes
                         and int(existing["mtime_ns"] or 0) == f.mtime_ns
-                        and str(existing["file_hash"] or "") == f.file_hash
-                        and not item.chunks
+                    )
+                    # A quick look at the name must not replace what was read out of the file before.
+                    if unchanged and (
+                        int(existing["content_version"] or 0) > f.content_version
+                        or (str(existing["file_hash"] or "") == f.file_hash and not item.chunks)
                     ):
                         skipped += 1
                         continue
@@ -269,6 +299,7 @@ class SqliteFileIndexRepository:
                     file_id = existing["id"] if existing is not None else (f.id or f"f_{uuid.uuid4().hex[:12]}")
                     ctime_s = f.ctime_utc.isoformat() if f.ctime_utc else None
                     mtime_s = f.mtime_utc.isoformat() if f.mtime_utc else None
+                    metadata_s = json.dumps(f.metadata, ensure_ascii=False)
                     indexed_s = (f.last_indexed_at.isoformat() if f.last_indexed_at else now_iso)
 
                     if existing is None:
@@ -277,13 +308,13 @@ class SqliteFileIndexRepository:
                             INSERT INTO files (
                                 id, device_id, file_name, file_path, parent_dir, drive_letter,
                                 file_type, media_kind, size_bytes, ctime_utc, mtime_utc, mtime_ns,
-                                file_hash, normalized_tokens, index_status, last_indexed_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                file_hash, normalized_tokens, index_status, last_indexed_at, metadata_json, content_version
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 file_id, dev, f.file_name, f.file_path, f.parent_dir, f.drive_letter.upper(),
                                 f.file_type.lower(), f.media_kind, f.size_bytes, ctime_s, mtime_s, f.mtime_ns,
-                                f.file_hash, f.normalized_tokens, f.index_status, indexed_s,
+                                f.file_hash, f.normalized_tokens, f.index_status, indexed_s, metadata_s, f.content_version,
                             ),
                         )
                     else:
@@ -293,16 +324,25 @@ class SqliteFileIndexRepository:
                                 file_name = ?, parent_dir = ?, drive_letter = ?, file_type = ?,
                                 media_kind = ?, size_bytes = ?, ctime_utc = ?, mtime_utc = ?,
                                 mtime_ns = ?, file_hash = ?, normalized_tokens = ?, index_status = ?,
-                                last_indexed_at = ?
+                                last_indexed_at = ?, metadata_json = ?, content_version = ?
                             WHERE id = ?
                             """,
                             (
                                 f.file_name, f.parent_dir, f.drive_letter.upper(), f.file_type.lower(),
                                 f.media_kind, f.size_bytes, ctime_s, mtime_s, f.mtime_ns,
-                                f.file_hash, f.normalized_tokens, f.index_status, indexed_s, file_id,
+                                f.file_hash, f.normalized_tokens, f.index_status, indexed_s, metadata_s, f.content_version, file_id,
                             ),
                         )
 
+                    # A text that did not change keeps the vector it already has: each one costs quota.
+                    known_vectors = {
+                        row["chunk_text"]: row
+                        for row in conn.execute(
+                            "SELECT chunk_text, embedding_json, embedding_provider FROM file_chunks "
+                            "WHERE file_id = ? AND embedding_status = 'ready'",
+                            (file_id,),
+                        )
+                    }
                     # Replace chunks & FTS rows cleanly
                     conn.execute("DELETE FROM file_chunks WHERE file_id = ?", (file_id,))
                     conn.execute("DELETE FROM files_fts WHERE file_id = ?", (file_id,))
@@ -326,6 +366,12 @@ class SqliteFileIndexRepository:
                         upserted_chunks += 1
                     else:
                         for ch in chunks_to_write:
+                            known = None if ch.embedding else known_vectors.get(ch.chunk_text)
+                            if known is not None:
+                                ch = ch.model_copy(update={
+                                    "embedding": json.loads(known["embedding_json"]),
+                                    "embedding_provider": known["embedding_provider"], "embedding_status": "ready",
+                                })
                             vec = ch.embedding if ch.embedding else local_semantic_embedding(ch.chunk_text, dim=256)
                             conn.execute(
                                 """
@@ -350,6 +396,7 @@ class SqliteFileIndexRepository:
                             upserted_chunks += 1
                     upserted_files += 1
                 conn.commit()
+            self._vectors = None
         return FileIndexBatchResponse(
             upserted_files=upserted_files,
             upserted_chunks=upserted_chunks,
@@ -372,7 +419,100 @@ class SqliteFileIndexRepository:
                         conn.execute("DELETE FROM files WHERE id = ?", (row["id"],))
                         removed += 1
                 conn.commit()
+            self._vectors = None
         return removed
+
+    def unread(self, device_id: str, limit: int = 20, *, visited_only: bool = False) -> FileUnreadResponse:
+        """What the agent should read next: visited files, then documents and screenshots, camera photos last."""
+        if visited_only:
+            where, params = "device_id = ? AND visit_pending = 1", [device_id]
+        else:
+            kinds = ",".join("?" for _ in _READABLE_KINDS)
+            where = f"device_id = ? AND content_version < ? AND media_kind IN ({kinds})"
+            params = [device_id, CONTENT_VERSION, *_READABLE_KINDS]
+        with self._lock, closing(self._connect()) as conn:
+            config = conn.execute("SELECT exclude_paths_json FROM indexer_config WHERE id = 1").fetchone()
+            for folder in json.loads(config["exclude_paths_json"]) if config else []:
+                where += " AND substr(lower(file_path), 1, ?) != ?"
+                params += [len(folder), folder.lower()]
+            total = conn.execute(f"SELECT COUNT(*) FROM files WHERE {where}", params).fetchone()[0]
+            rows = conn.execute(
+                f"""
+                SELECT file_path, media_kind, visit_pending AS visited FROM files WHERE {where}
+                ORDER BY (media_kind = 'document') DESC, (file_type IN ('png', 'webp')) DESC, (media_kind = 'image') DESC, mtime_utc DESC
+                LIMIT ?
+                """,
+                (*params, limit),
+            ).fetchall()
+        return FileUnreadResponse(items=[FileUnreadItem(**dict(r)) for r in rows], total=int(total))
+
+    def mark_visited(self, device_id: str, file_path: str) -> bool:
+        """Remembers the use of a file. One that is not indexed yet gets an entry that the agent fills in or removes."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock, closing(self._connect()) as conn, conn:
+            if not device_id:
+                row = conn.execute("SELECT device_id FROM files GROUP BY device_id ORDER BY COUNT(*) DESC LIMIT 1").fetchone()
+                device_id = row["device_id"] if row else "windows"
+            path = PureWindowsPath(file_path)
+            conn.execute(
+                """
+                INSERT INTO files (id, device_id, file_name, file_path, parent_dir, drive_letter, file_type, media_kind,
+                                   last_indexed_at, visited_at, visit_count, visit_pending)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'other', ?, ?, 1, 1)
+                ON CONFLICT (device_id, file_path) DO UPDATE SET
+                    visited_at = excluded.visited_at, visit_count = visit_count + 1, visit_pending = 1
+                """,
+                (
+                    f"f_{uuid.uuid4().hex[:12]}", device_id, path.name, str(path), str(path.parent), path.drive.rstrip(":").upper(),
+                    path.suffix.lstrip(".").lower(), now, now,
+                ),
+            )
+        return True
+
+    def visit_done(self, device_id: str, file_path: str) -> None:
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("UPDATE files SET visit_pending = 0 WHERE device_id = ? AND file_path = ?", (device_id, file_path))
+
+    def content(self, device_id: str, file_path: str) -> Optional[FileContentResponse]:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM files WHERE file_path = ? AND device_id = COALESCE(NULLIF(?, ''), device_id)", (file_path, device_id)
+            ).fetchone()
+            if row is None:
+                return None
+            chunks = conn.execute(
+                "SELECT chunk_text, embedding_status FROM file_chunks WHERE file_id = ? ORDER BY chunk_index", (row["id"],)
+            ).fetchall()
+        return FileContentResponse(
+            file=self._row_to_file(row),
+            chunks=[c["chunk_text"] for c in chunks],
+            embedded=bool(chunks) and all(c["embedding_status"] == "ready" for c in chunks),
+        )
+
+    def _closest_in_meaning(self, query: List[float]) -> Dict[str, float]:
+        """The files with the most similar text, whatever words they use. Compares with every stored model vector."""
+        with self._lock:
+            if self._vectors is None or self._vectors[1].shape[1:] != (len(query),):
+                with closing(self._connect()) as conn:
+                    rows = conn.execute(
+                        "SELECT file_id, embedding_json FROM file_chunks WHERE embedding_status = 'ready' AND embedding_dim = ?",
+                        (len(query),),
+                    ).fetchall()
+                matrix = np.array([json.loads(r["embedding_json"]) for r in rows], dtype=np.float32).reshape(len(rows), len(query))
+                lengths = np.linalg.norm(matrix, axis=1, keepdims=True)
+                self._vectors = [r["file_id"] for r in rows], matrix / np.where(lengths == 0, 1, lengths)
+            file_ids, matrix = self._vectors
+        wanted = np.array(query, dtype=np.float32)
+        length = float(np.linalg.norm(wanted))
+        if not file_ids or not length:
+            return {}
+        similarity = matrix @ (wanted / length)
+        best: Dict[str, float] = {}
+        for i in np.argsort(-similarity):
+            if similarity[i] < _CLOSE_IN_MEANING or len(best) >= _MOST_BY_MEANING:
+                break
+            best.setdefault(file_ids[i], float(similarity[i]))
+        return best
 
     def get_pending_cloud_chunks(self, limit: int = 50) -> FilePendingEmbeddingsResponse:
         with self._lock:
@@ -386,7 +526,7 @@ class SqliteFileIndexRepository:
                     FROM file_chunks fc
                     JOIN files f ON f.id = fc.file_id
                     WHERE fc.embedding_status = 'pending_cloud'
-                    ORDER BY (f.media_kind = 'document') DESC, f.mtime_utc DESC, fc.chunk_index ASC
+                    ORDER BY (f.visited_at IS NOT NULL) DESC, (f.media_kind = 'document') DESC, f.mtime_utc DESC, fc.chunk_index ASC
                     LIMIT ?
                     """,
                     (limit,),
@@ -420,6 +560,7 @@ class SqliteFileIndexRepository:
                     )
                     count += cur.rowcount
                 conn.commit()
+            self._vectors = None
         return count
 
     @staticmethod
@@ -441,12 +582,17 @@ class SqliteFileIndexRepository:
             normalized_tokens=r["normalized_tokens"],
             index_status=r["index_status"],
             last_indexed_at=_parse_iso(r["last_indexed_at"]),
+            metadata=json.loads(r["metadata_json"] or "{}"),
+            content_version=int(r["content_version"] or 0),
+            visited_at=_parse_iso(r["visited_at"]),
+            visit_count=int(r["visit_count"] or 0),
         )
 
     def hybrid_search(self, req: FileHybridSearchRequest) -> FileHybridSearchResponse:
         norm_q, episode_codes = normalize_media_query_tokens(req.query)
         q_tokens = tokenize_text(f"{req.query} {norm_q} {' '.join(episode_codes)}")
         folder_tokens = tokenize_text(req.folder_hint or "")
+        by_meaning = self._closest_in_meaning(req.query_embedding) if req.query_embedding else {}
         q_local_vec = local_semantic_embedding(f"{req.query} {norm_q} {' '.join(episode_codes)}", dim=256)
 
         with self._lock:
@@ -478,10 +624,10 @@ class SqliteFileIndexRepository:
 
                 # Stage A: FTS5 fast candidate lookup (OR prefix across tokens)
                 fts_ids: Dict[str, float] = {}
-                clean_fts_tokens = [re.sub(r"[^\w]", "", t) for t in q_tokens]
+                clean_fts_tokens = [t.replace('"', "") for t in q_tokens]
                 clean_fts_tokens = [t for t in clean_fts_tokens if len(t) >= 2]
                 if clean_fts_tokens:
-                    fts_expr = " OR ".join(f"{t}*" for t in clean_fts_tokens[:10])
+                    fts_expr = " OR ".join(f'"{t}"*' for t in clean_fts_tokens[:10])
                     try:
                         fts_rows = conn.execute(
                             f"""
@@ -508,6 +654,13 @@ class SqliteFileIndexRepository:
                 if fts_ids:
                     ph = ",".join("?" for _ in fts_ids)
                     for r in conn.execute(f"SELECT * FROM files f WHERE f.id IN ({ph})", list(fts_ids.keys())).fetchall():
+                        cand_rows.append(r)
+                        seen_fids.add(r["id"])
+
+                close_ids = [fid for fid in by_meaning if fid not in seen_fids]
+                if close_ids:
+                    ph = ",".join("?" for _ in close_ids)
+                    for r in conn.execute(f"SELECT * FROM files f WHERE f.id IN ({ph}){where_sql}", [*close_ids, *params]).fetchall():
                         cand_rows.append(r)
                         seen_fids.add(r["id"])
 
@@ -600,14 +753,19 @@ class SqliteFileIndexRepository:
             if best_vec_sim >= 0.35:
                 reasons.append("semantic_vector")
 
+            meaning = by_meaning.get(f_rec.id, 0.0)
+            if meaning:
+                reasons.append("meaning")
+
             total_score = (
                 0.35 * lex_meta
                 + 0.25 * max(fts_sig, best_chunk_lex)
                 + 0.22 * best_vec_sim
                 + 0.18 * fuzzy_sig
                 + ep_bonus
+                + (0.2 + (meaning - _CLOSE_IN_MEANING) if meaning else 0.0)
             )
-            if total_score >= 0.18 or fts_sig > 0 or fuzzy_sig >= 0.75:
+            if total_score >= 0.18 or fts_sig > 0 or fuzzy_sig >= 0.75 or meaning:
                 scored.append(
                     FileHybridMatch(
                         file=f_rec,
@@ -637,6 +795,13 @@ class SqliteFileIndexRepository:
                 )
                 drv_rows = conn.execute("SELECT DISTINCT drive_letter FROM files WHERE drive_letter != '' ORDER BY drive_letter").fetchall()
                 kind_rows = conn.execute("SELECT media_kind, COUNT(*) AS c FROM files GROUP BY media_kind").fetchall()
+                kinds = ",".join("?" for _ in _READABLE_KINDS)
+                unread = conn.execute(
+                    f"SELECT COUNT(*) FROM files WHERE content_version < ? AND media_kind IN ({kinds})", (CONTENT_VERSION, *_READABLE_KINDS)
+                ).fetchone()[0]
+                with_text = conn.execute(
+                    "SELECT COUNT(*) FROM files WHERE media_kind = 'image' AND json_extract(metadata_json, '$.read_by') IS NOT NULL"
+                ).fetchone()[0]
                 last_row = conn.execute("SELECT MAX(last_indexed_at) AS ts FROM files").fetchone()
                 cfg = conn.execute("SELECT * FROM indexer_config WHERE id = 1").fetchone()
 
@@ -646,6 +811,8 @@ class SqliteFileIndexRepository:
             total_chunks=tot_chunks,
             cloud_embedded_chunks=cloud_done,
             pending_cloud_chunks=pending,
+            unread_files=int(unread),
+            image_text_files=int(with_text),
             drives=[r["drive_letter"] for r in drv_rows],
             media_counts={r["media_kind"]: int(r["c"]) for r in kind_rows},
             last_indexed_at=_parse_iso(last_row["ts"]) if last_row and last_row["ts"] else None,
@@ -699,8 +866,11 @@ class SqliteFileIndexRepository:
             params.append(media_kind.strip().lower())
         if query and query.strip():
             like_q = f"%{query.strip().lower()}%"
-            clauses.append("(LOWER(file_name) LIKE ? OR LOWER(parent_dir) LIKE ? OR LOWER(normalized_tokens) LIKE ?)")
-            params.extend([like_q, like_q, like_q])
+            clauses.append(
+                "(LOWER(file_name) LIKE ? OR LOWER(parent_dir) LIKE ? OR LOWER(normalized_tokens) LIKE ? "
+                "OR id IN (SELECT file_id FROM file_chunks WHERE LOWER(chunk_text) LIKE ?))"
+            )
+            params.extend([like_q, like_q, like_q, like_q])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         lim = max(1, min(limit, 200))
@@ -734,6 +904,10 @@ class SqliteFileIndexRepository:
                 "size_bytes": int(r["size_bytes"] or 0),
                 "mtime_utc": r["mtime_utc"],
                 "index_status": r["index_status"],
+                "metadata": json.loads(r["metadata_json"] or "{}"),
+                "content_version": int(r["content_version"] or 0),
+                "visited_at": r["visited_at"],
+                "visit_count": int(r["visit_count"] or 0),
                 "chunk_count": int(r["chunk_count"] or 0),
                 "vector_count": int(r["vector_count"] or 0),
             }

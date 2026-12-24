@@ -73,7 +73,7 @@ def _describe(field: FormField) -> str:
     return " ".join(parts)
 
 
-def _private_windows() -> set[int]:
+def private_windows() -> set[int]:
     from windows_agent.actions.screen_stream import screen_stream_service
 
     return set(screen_stream_service.private_window_handles())
@@ -83,7 +83,7 @@ def _read() -> Dict[str, Any]:
     from windows_agent.actions.computer_use import computer_use_driver
 
     with agent_activity(AgentRole.SCREEN_AGENT.value, "Read the form on the screen") as activity:
-        form = computer_use_driver.read_form(_private_windows())
+        form = computer_use_driver.read_form(private_windows())
         if form is None or not form.fields:
             activity.summary, activity.failed = "No form was found on the screen", True
             return {"ok": False, "message": _NO_FORM if form is None else "The window in front has no fields to fill in."}
@@ -114,7 +114,7 @@ def _fill(args: Dict[str, Any], mode: str) -> Dict[str, Any]:
             "message": "Nothing was filled in: screen control is off. Ask the user to set the switch in the top bar to **Control**.",
         }
     with agent_activity(AgentRole.SCREEN_AGENT.value, f"Fill in {len(values)} form fields") as activity:
-        results = computer_use_driver.fill_form(values, _private_windows())
+        results = computer_use_driver.fill_form(values, private_windows())
         if results is None:
             activity.summary, activity.failed = "No form was found on the screen", True
             return {"ok": False, "message": _NO_FORM}

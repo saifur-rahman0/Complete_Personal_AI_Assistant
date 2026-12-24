@@ -16,6 +16,8 @@ class AutomationSettings(BaseSettings):
     EMBEDDING_PROVIDER: str = "gemini"
     GEMINI_API_KEY: str | None = None
     MEMORY_DB_PATH: str | None = None
+    # Session notes and copies are deleted for good this many days after they were archived. 0 keeps them all.
+    ARCHIVE_KEEP_DAYS: int = 3
 
     model_config = SettingsConfigDict(
         env_file=(".env", str(_ROOT_ENV)),

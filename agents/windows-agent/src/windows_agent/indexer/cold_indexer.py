@@ -1,3 +1,4 @@
+from collections import OrderedDict, deque
 from datetime import datetime, timezone
 import logging
 import os
@@ -11,13 +12,17 @@ import httpx
 from core_security.http_tls import shared_ssl_context
 
 from contracts.files.index_models import (
+    CONTENT_VERSION,
     FileChunkEmbeddingPatch,
     FileChunkRecord,
     FileCommitEmbeddingsRequest,
+    FileContentResponse,
     FileFingerprintCheckRequest,
     FileIndexBatchRequest,
     FilePendingChunkItem,
     FilePruneMissingRequest,
+    FileUnreadItem,
+    FileVisitRequest,
     IndexedFileRecord,
     IndexedFileUpsertItem,
 )
@@ -25,13 +30,35 @@ from windows_agent.config import settings
 from windows_agent.indexer.extractors import (
     CONTENT_EXTRACTABLE_EXTS,
     build_normalized_tokens,
+    chunk_header,
+    chunk_text_words,
     classify_media_kind,
     compute_fast_fingerprint,
     extract_file_chunks,
+    needs_page_reading,
 )
+from windows_agent.indexer.image_text import (
+    BY_MODEL,
+    BY_WINDOWS,
+    READABLE_PICTURES,
+    ImageReading,
+    image_reader,
+    open_pdf_pages,
+    open_picture,
+)
+from windows_agent.indexer.media_info import describe_info, read_info
 from windows_agent.tools.telemetry_tools import telemetry_tools
 
 logger = logging.getLogger("windows_agent.indexer")
+
+# Reading in the background leaves the PC free: after each file the thread rests this long.
+_REST_BETWEEN_FILES_S = 0.25
+_REST_WHEN_ALONE_S = 0.03  # nobody has touched the computer for a while
+_ALONE_AFTER_S = 90.0
+_VISIT_CHECK_S = 6.0
+_READINGS_KEPT = 32
+# Files that are only in the cloud (OneDrive) would be downloaded by reading them.
+_ONLY_ONLINE = 0x0040_0000 | 0x1000
 
 _SKIP_DIR_NAMES = {
     ".git", ".svn", ".hg", "node_modules", ".venv", "venv", "env",
@@ -315,6 +342,10 @@ class ColdFileIndexer:
         self._embed_thread: Optional[threading.Thread] = None
         self._cloud_embedder = QuotaSafeCloudEmbedder()
         self._last_report_mono: float = 0.0
+        self._visits: deque[Path] = deque(maxlen=300)
+        self._wake_reader = threading.Event()
+        self._readings: "OrderedDict[tuple, ImageReading]" = OrderedDict()
+        self._not_readable: set[str] = set()
 
     def get_embedder_status(self) -> Dict[str, Any]:
         return self._cloud_embedder.get_status()
@@ -454,7 +485,45 @@ class ColdFileIndexer:
                 continue
         return False
 
-    def _build_upsert_item(self, file_path: Path, st: os.stat_result) -> IndexedFileUpsertItem:
+    def _read_pictures(self, path: Path, st: os.stat_result, *, use_model: bool) -> ImageReading:
+        """Reads a picture or the pages of a PDF. Kept for a while, since a file is often asked for and then indexed."""
+        key = (str(path), st.st_size, st.st_mtime_ns, use_model)
+        if key in self._readings:
+            return self._readings[key]
+        try:
+            images = open_pdf_pages(path) if path.suffix.lower() == ".pdf" else [open_picture(path)]
+        except Exception as e:  # damaged files fail in many ways
+            logger.debug("Cannot open '%s' as a picture: %s", path.name, e)
+            images = []
+        found = image_reader.read(images, use_model=use_model)
+        self._readings[key] = found
+        while len(self._readings) > _READINGS_KEPT:
+            self._readings.popitem(last=False)
+        return found
+
+    @staticmethod
+    def _picture_body(info: Dict[str, Any], text: str) -> str:
+        parts = [describe_info(info), str(info.get("description") or ""), f"Text in it:\n{text}" if text else ""]
+        return "\n".join(part for part in parts if part)
+
+    def _picture_content(self, path: Path, st: os.stat_result, media_kind: str, *, use_model: bool) -> Tuple[Dict[str, Any], str]:
+        """Metadata and all words of a picture, scan, video or song."""
+        info = read_info(path, media_kind)
+        text = ""
+        if path.suffix.lower() in READABLE_PICTURES or path.suffix.lower() == ".pdf":
+            reading = self._read_pictures(path, st, use_model=use_model)
+            text = reading.text
+            found = {"read_by": reading.read_by, "description": reading.description, "kind": reading.kind, "tags": reading.tags}
+            info.update({name: value for name, value in found.items() if value})
+        return info, self._picture_body(info, text)
+
+    def _build_upsert_item(
+        self, file_path: Path, st: os.stat_result, *, read_inside: bool = False, use_model: bool = False, visited: bool = False
+    ) -> IndexedFileUpsertItem:
+        """
+        The quick walk over the drives only takes names and the text of documents. With `read_inside` pictures, scans
+        and media are opened too; `use_model` lets Gemini look at them, which is only done for visited files.
+        """
         ext = file_path.suffix.lower()
         size_bytes = int(st.st_size)
         mtime_ns = int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)))
@@ -471,6 +540,20 @@ class ColdFileIndexer:
             mtime_utc=mtime_dt,
             normalized_tokens=norm_tokens,
         )
+        as_pages = needs_page_reading(chunk_texts)
+        open_it = read_inside and not (getattr(st, "st_file_attributes", 0) & _ONLY_ONLINE)
+        info: Dict[str, Any] = {}
+        if open_it and (as_pages or media_kind in ("image", "video", "audio")):
+            info, body = self._picture_content(file_path, st, media_kind, use_model=use_model)
+            if not as_pages or info.get("read_by"):
+                chunk_texts = chunk_text_words(body, header_prefix=chunk_header(file_path, mtime_dt), target_words=520)
+            # What Windows read in the background stays on this PC. Only visited files get a vector from the model.
+            needs_cloud = visited
+        elif open_it or (media_kind == "document" and not as_pages):
+            info = read_info(file_path, media_kind)
+        if visited and not chunk_texts:
+            chunk_texts, needs_cloud = [f"{chunk_header(file_path, mtime_dt)}\n{describe_info(info) or norm_tokens}"], True
+        known = read_inside or not (as_pages or media_kind in ("image", "video", "audio"))
         chunks = [
             FileChunkRecord(
                 chunk_index=i,
@@ -498,20 +581,24 @@ class ColdFileIndexer:
             file_hash=file_hash,
             normalized_tokens=norm_tokens,
             index_status="indexed" if chunks else "metadata_only",
+            metadata=info,
+            content_version=CONTENT_VERSION if known else 0,
         )
         return IndexedFileUpsertItem(file=rec, chunks=chunks)
 
-    def _upload_batch(self, items: List[IndexedFileUpsertItem]) -> None:
+    def _upload_batch(self, items: List[IndexedFileUpsertItem]) -> bool:
         if not items:
-            return
+            return True
         try:
             with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=15.0) as client:
-                client.post(
+                answer = client.post(
                     "/api/v1/files/index/batch",
                     json=FileIndexBatchRequest(device_id=settings.DEVICE_ID, items=items).model_dump(mode="json"),
                 )
+                return answer.status_code == 200
         except Exception as e:
             logger.debug("Cold indexer batch upload skipped: %s", e)
+            return False
 
     def _check_existing_fingerprints(self, paths: List[str]) -> Dict[str, Tuple[int, int]]:
         try:
@@ -526,6 +613,136 @@ class ColdFileIndexer:
         except Exception:
             pass
         return {}
+
+    def _ask_index(self, method: str, path: str, **request: Any) -> Any:
+        """One call to the index. None when it does not know the file or cannot be reached."""
+        try:
+            with httpx.Client(verify=shared_ssl_context(), base_url=settings.AUTOMATION_SERVICE_URL, timeout=8.0) as client:
+                answer = client.request(method, f"/api/v1/files/index/{path}", **request)
+                return answer.json() if answer.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None
+
+    def _stored(self, path: Path, st: os.stat_result) -> Optional[FileContentResponse]:
+        """What the index holds of a file, if the file did not change since."""
+        data = self._ask_index("GET", "content", params={"device_id": settings.DEVICE_ID, "file_path": str(path)})
+        if not data:
+            return None
+        found = FileContentResponse(**data)
+        same = (found.file.size_bytes, found.file.mtime_ns) == (st.st_size, st.st_mtime_ns)
+        return found if same and found.file.content_version >= CONTENT_VERSION else None
+
+    def text_in_pictures(self, path: Path, *, use_model: bool = True) -> str:
+        """For a picture or scan the user asks about: what it shows and says. From the index when it was read well before."""
+        st = path.stat()
+        stored = self._stored(path, st)
+        if stored and (stored.file.metadata.get("read_by") == BY_MODEL or not use_model):
+            return "\n".join(chunk.split("\n", 1)[-1] for chunk in stored.chunks)
+        online = use_model and bool(self._fetch_remote_config().get("online_embedding_enabled", True))
+        info, body = self._picture_content(path, st, classify_media_kind(path.suffix), use_model=online)
+        return body if info.get("read_by") else ""
+
+    def note_visit(self, *paths: str | Path) -> None:
+        """Files or folders an agent just used for the user. They are read and embedded by the reader thread."""
+        if self.running:
+            self._visits.extend(Path(p) for p in paths)
+            self._wake_reader.set()
+
+    def _hand_in_visits(self) -> None:
+        while self._visits:
+            path = self._visits.popleft()
+            if path.is_dir():
+                self.index_directory_now(path)
+            else:
+                self._ask_index("POST", "visited", json=FileVisitRequest(device_id=settings.DEVICE_ID, file_path=str(path)).model_dump())
+
+    def _forget(self, path: Path) -> None:
+        body = FilePruneMissingRequest(device_id=settings.DEVICE_ID, missing_paths=[str(path)]).model_dump(mode="json")
+        self._ask_index("POST", "prune-missing", json=body)
+
+    def _embed_at_once(self, item: IndexedFileUpsertItem) -> None:
+        """Without quota the chunks stay marked as pending, and the other thread embeds them later."""
+        waiting = [
+            FilePendingChunkItem(chunk_id=str(i), file_id="", file_path=item.file.file_path, chunk_index=i, chunk_text=chunk.chunk_text)
+            for i, chunk in enumerate(item.chunks) if chunk.embedding_status == "pending_cloud"
+        ]
+        for patch in self._cloud_embedder.embed_batch(waiting[:40]):
+            chunk = item.chunks[int(patch.chunk_id)]
+            chunk.embedding, chunk.embedding_provider, chunk.embedding_status = patch.embedding, patch.embedding_provider, "ready"
+
+    def read_visited(self, path: Path, *, online: bool) -> bool:
+        """Reads one visited file as well as possible and embeds it, unless that was done before."""
+        try:
+            st = path.stat()
+        except OSError:
+            self._forget(path)
+            return True
+        stored = self._stored(path, st)
+        read_by = stored.file.metadata.get("read_by") if stored else None
+        by_eye = read_by == BY_WINDOWS or (path.suffix.lower() in READABLE_PICTURES and read_by != BY_MODEL)
+        if not stored or (online and (by_eye or not stored.embedded)):
+            item = self._build_upsert_item(path, st, read_inside=True, use_model=online, visited=True)
+            if online:
+                self._embed_at_once(item)
+            if not self._upload_batch([item]):
+                return False
+        self._ask_index("POST", "visit-done", json=FileVisitRequest(device_id=settings.DEVICE_ID, file_path=str(path)).model_dump())
+        return True
+
+    def _unread(self, *, visited_only: bool, limit: int) -> List[FileUnreadItem]:
+        params = {"device_id": settings.DEVICE_ID, "visited_only": visited_only, "limit": limit}
+        data = self._ask_index("GET", "unread", params=params) or {}
+        return [item for item in map(lambda raw: FileUnreadItem(**raw), data.get("items", [])) if item.file_path not in self._not_readable]
+
+    def _read_loop(self) -> None:
+        """Visited files at once; in between, slowly, every picture, scan and video whose content is not known yet."""
+        self._lower_thread_priority()
+        time.sleep(10.0)
+        read = 0
+        while self.running:
+            self._wake_reader.clear()
+            try:
+                self._hand_in_visits()
+                cfg = self._fetch_remote_config()
+                online = bool(cfg.get("online_embedding_enabled", True))
+                visited = [] if cfg.get("paused") else self._unread(visited_only=True, limit=10)
+                for item in visited:
+                    if not self.read_visited(Path(item.file_path), online=online):
+                        self._not_readable.add(item.file_path)
+                batch = [] if cfg.get("paused") or self._is_resource_constrained() else self._unread(visited_only=False, limit=12)
+                for item in batch:
+                    if not self.running or self._wake_reader.is_set():
+                        break
+                    self._read_quietly(Path(item.file_path))
+                    read += 1
+                    if read % 500 == 0:
+                        logger.info("Read %d pictures and media files in the background.", read)
+                    time.sleep(_REST_WHEN_ALONE_S if self._idle_seconds() > _ALONE_AFTER_S else _REST_BETWEEN_FILES_S)
+                busy = bool(batch)
+            except Exception as e:
+                logger.warning("Reading files paused after an error: %s", e)
+                busy = False
+            if not busy:
+                self._wake_reader.wait(_VISIT_CHECK_S)
+
+    @staticmethod
+    def _idle_seconds() -> float:
+        from windows_agent.activity_monitor import activity_monitor  # it is started together with the indexer
+
+        return activity_monitor.get_idle_seconds()
+
+    def _read_quietly(self, path: Path) -> None:
+        try:
+            item = self._build_upsert_item(path, path.stat(), read_inside=True)
+        except FileNotFoundError:
+            self._forget(path)
+            return
+        except Exception as e:
+            logger.info("'%s' cannot be read: %s", path.name, e)
+            self._not_readable.add(str(path))
+            return
+        if not self._upload_batch([item]):
+            self._not_readable.add(str(path))  # not again before a restart, or it would block the ones after it
 
     def index_directory_now(self, directory_path: str | Path, *, max_files: int = 250) -> int:
         """Fast synchronous/on-demand indexing of a freshly visited folder."""
@@ -837,6 +1054,7 @@ class ColdFileIndexer:
             target=self._embed_drain_loop, daemon=True, name="cold-file-embedder"
         )
         self._embed_thread.start()
+        threading.Thread(target=self._read_loop, daemon=True, name="cold-file-reader").start()
         logger.info("Background Cold File Indexer + independent 768d embedder started.")
 
     def stop(self) -> None:

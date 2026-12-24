@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/todo.dart';
+import 'package:personal_ai_assistant_apps/services/notes_controller.dart';
 import 'package:personal_ai_assistant_apps/services/planner_controller.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/hud_nav_button.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/planner_dates.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/planner_editor.dart';
@@ -37,7 +39,11 @@ class _Entry {
 class PlannerView extends StatefulWidget {
   final PlannerController planner;
 
-  const PlannerView({super.key, required this.planner});
+  /// The notes that tasks and reminders can belong to.
+  final NotesController? notes;
+  final ValueChanged<String>? onOpenNote;
+
+  const PlannerView({super.key, required this.planner, this.notes, this.onOpenNote});
 
   @override
   State<PlannerView> createState() => _PlannerViewState();
@@ -194,18 +200,22 @@ class _PlannerViewState extends State<PlannerView> {
 
   void _edit(_Entry entry) {
     if (entry.todo != null) {
-      showTodoEditor(context, _planner, todo: entry.todo);
+      showTodoEditor(context, _planner, todo: entry.todo, notes: widget.notes);
     } else {
-      showReminderEditor(context, _planner, reminder: entry.reminder);
+      showReminderEditor(context, _planner, reminder: entry.reminder, notes: widget.notes);
     }
   }
+
+  String? _noteId(_Entry entry) => entry.todo?.noteId ?? (entry.reminder == null ? null : _planner.noteOf(entry.reminder!));
+
+  String? _noteName(_Entry entry) => widget.onOpenNote == null || _noteId(entry) == null ? null : widget.notes?.names[_noteId(entry)];
 
   // ---------------------------------------------------------------- layout
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_planner, _search]),
+      listenable: Listenable.merge([_planner, _search, widget.notes]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, box) {
           final page = _buildPage(narrow: box.maxWidth < 620);
@@ -234,7 +244,7 @@ class _PlannerViewState extends State<PlannerView> {
     final lists = _planner.listNames..sort();
     return [
       for (final s in PlannerSection.values)
-        _NavButton(
+        HudNavButton(
           key: Key('planner-${s.name}'),
           icon: s.icon,
           label: s.label,
@@ -252,7 +262,7 @@ class _PlannerViewState extends State<PlannerView> {
           child: Text('LISTS', style: HudText.label(color: HudColors.textDim, size: 10)),
         ),
       for (final name in lists)
-        _NavButton(
+        HudNavButton(
           icon: Icons.label_outline_rounded,
           label: name,
           count: _planner.openTodos.where((t) => t.listName == name).length,
@@ -295,25 +305,25 @@ class _PlannerViewState extends State<PlannerView> {
                   icon: Icons.alarm_add_rounded,
                   tooltip: 'New reminder',
                   color: HudColors.amber,
-                  onTap: () => showReminderEditor(context, _planner),
+                  onTap: () => showReminderEditor(context, _planner, notes: widget.notes),
                 ),
                 HudIconButton(
                   icon: Icons.add_task_rounded,
                   tooltip: 'New task',
                   color: HudColors.teal,
-                  onTap: () => showTodoEditor(context, _planner, listName: _listName),
+                  onTap: () => showTodoEditor(context, _planner, listName: _listName, notes: widget.notes),
                 ),
               ] else ...[
                 OutlinedButton.icon(
                   icon: const Icon(Icons.alarm_add_rounded, size: 16),
                   label: const Text('New reminder'),
-                  onPressed: () => showReminderEditor(context, _planner),
+                  onPressed: () => showReminderEditor(context, _planner, notes: widget.notes),
                 ),
                 const SizedBox(width: 8),
                 FilledButton.icon(
                   icon: const Icon(Icons.add_task_rounded, size: 16),
                   label: const Text('New task'),
-                  onPressed: () => showTodoEditor(context, _planner, listName: _listName),
+                  onPressed: () => showTodoEditor(context, _planner, listName: _listName, notes: widget.notes),
                 ),
               ],
             ],
@@ -387,6 +397,8 @@ class _PlannerViewState extends State<PlannerView> {
             isTrash: entry.todo?.status == 'deleted' || (entry.reminder?.isDeleted ?? false),
             showDay: key == 'Overdue' || key == 'Tasks' || key == 'Reminders',
             showList: _listName == null,
+            noteName: _noteName(entry),
+            onOpenNote: () => widget.onOpenNote?.call(_noteId(entry)!),
             onTick: () => _tick(entry),
             onEdit: () => _edit(entry),
             onDelete: () => _delete(entry),
@@ -400,58 +412,6 @@ class _PlannerViewState extends State<PlannerView> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       itemCount: rows.length,
       itemBuilder: (_, i) => rows[i],
-    );
-  }
-}
-
-class _NavButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final int count;
-  final bool selected;
-  final bool compact;
-  final VoidCallback onTap;
-
-  const _NavButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.compact,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final color = selected ? HudColors.tealSoft : HudColors.text;
-    final name = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: 13));
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(5),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          decoration: BoxDecoration(
-            color: selected ? HudColors.teal.withValues(alpha: 0.14) : null,
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Row(
-            mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
-            children: [
-              Icon(icon, size: 16, color: selected ? HudColors.teal : HudColors.textDim),
-              const SizedBox(width: 9),
-              if (compact) name else Expanded(child: name),
-              if (count > 0) ...[
-                const SizedBox(width: 6),
-                Text('$count', style: const TextStyle(color: HudColors.textDim, fontSize: 12)),
-              ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -478,6 +438,10 @@ class _EntryRow extends StatelessWidget {
   final bool isTrash;
   final bool showDay;
   final bool showList;
+
+  /// The note this entry belongs to, when it can be opened.
+  final String? noteName;
+  final VoidCallback onOpenNote;
   final VoidCallback onTick;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -491,6 +455,8 @@ class _EntryRow extends StatelessWidget {
     required this.isTrash,
     required this.showDay,
     required this.showList,
+    required this.noteName,
+    required this.onOpenNote,
     required this.onTick,
     required this.onEdit,
     required this.onDelete,
@@ -603,7 +569,7 @@ class _EntryRow extends StatelessWidget {
       if (todo != null && todo.subtasks.isNotEmpty) (Icons.checklist_rounded, '$doneSteps of ${todo.subtasks.length}', HudColors.textDim),
       if (entry.reminder?.todoId != null) (Icons.link_rounded, 'From a task', HudColors.textDim),
     ];
-    if (parts.isEmpty) return const SizedBox(height: 4);
+    if (parts.isEmpty && noteName == null) return const SizedBox(height: 4);
     return Padding(
       padding: const EdgeInsets.only(top: 3, bottom: 3),
       child: Wrap(
@@ -617,6 +583,21 @@ class _EntryRow extends StatelessWidget {
                 if (icon != null) ...[Icon(icon, size: 13, color: color), const SizedBox(width: 4)],
                 Flexible(child: Text(text, style: TextStyle(color: color, fontSize: 12))),
               ],
+            ),
+          if (noteName != null)
+            Tooltip(
+              message: 'Open the note',
+              child: InkWell(
+                onTap: onOpenNote,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.sticky_note_2_outlined, size: 13, color: HudColors.sky),
+                    const SizedBox(width: 4),
+                    Flexible(child: Text(noteName!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.sky, fontSize: 12))),
+                  ],
+                ),
+              ),
             ),
         ],
       ),

@@ -74,6 +74,17 @@ def _extract_target_folder(text: str) -> Tuple[Optional[str], str]:
     return None, text
 
 
+_DAY = r"(?:today|tonight|tomorrow)"
+_CLOCK_WORDS = re.compile(
+    rf"\b(?:{_DAY}\s*,?\s*)?(?:(?:at|around|by|for)\s+)?\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm)\b(?:\s*,?\s*{_DAY}\b)?|\b{_DAY}\b", re.IGNORECASE
+)
+_OTHER_DAY = re.compile(
+    r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|day after|next|(?:in|after) \d+ (?:days?|weeks?)|\d{1,2}(?:st|nd|rd|th)"
+    r"|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d|\d{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december))\b",
+    re.IGNORECASE,
+)
+
+
 class SystemOneClassifier(BaseClassifier):
     """
     Minimal zero-token fast-path for instant UI quick-tools, greetings, local clock,
@@ -205,17 +216,15 @@ class SystemOneClassifier(BaseClassifier):
     def _extract_reminder_payload(self, text: str) -> Dict[str, Any]:
         now_local = datetime.now().astimezone()
         clean_text = re.sub(
-            r"^(?:remind me to|remind me|schedule a reminder to|schedule reminder to|schedule a reminder|schedule reminder|set a reminder to|set reminder to|set a reminder|create a reminder to|create reminder to)\s*",
+            r"^(?:remind me to|remind me|schedule a reminder to|schedule reminder to|schedule a reminder|schedule reminder|set a reminder to|set reminder to|set a reminder|create a reminder to|create reminder to)\b\s*",
             "",
             text,
             flags=re.IGNORECASE,
         ).strip()
-        clean_text = re.sub(
-            r"^(?:for|at|around)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*(?:to\s+)?",
-            "",
-            clean_text,
-            flags=re.IGNORECASE,
-        ).strip()
+        # What is said about the time is no part of the title, wherever it stands.
+        clean_text = _CLOCK_WORDS.sub(" ", clean_text)
+        clean_text = re.sub(r"^(?:for|at|around)\s+\d{1,2}(?::\d{2})?\s*(?=to\b)", "", clean_text.strip(), flags=re.IGNORECASE)
+        clean_text = " ".join(re.sub(r"^(?:to|that)\s+", "", clean_text.strip(), flags=re.IGNORECASE).split()).strip(" ,.")
 
         trigger_local: Optional[datetime] = None
         parsed_explicit = False
@@ -227,6 +236,7 @@ class SystemOneClassifier(BaseClassifier):
             trigger_local = now_local + timedelta(seconds=secs)
             parsed_explicit = True
             clean_text = re.sub(r"\bin\s+\d+\s*\w+\b", "", clean_text, flags=re.IGNORECASE).strip()
+            clean_text = re.sub(r"^(?:to|that)\s+", "", clean_text, flags=re.IGNORECASE)
         else:
             clk = re.search(r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", text, re.IGNORECASE)
             if clk:
@@ -236,10 +246,11 @@ class SystemOneClassifier(BaseClassifier):
                 if 1 <= hr <= 12 and 0 <= mn <= 59:
                     h24 = 0 if (mer == "am" and hr == 12) else (hr + 12 if (mer == "pm" and hr != 12) else hr)
                     cand = now_local.replace(hour=h24, minute=mn, second=0, microsecond=0)
-                    if cand <= now_local - timedelta(seconds=30):
+                    is_tomorrow = re.search(r"\btomorrow\b", text, re.IGNORECASE) is not None
+                    if is_tomorrow or cand <= now_local - timedelta(seconds=30):
                         cand += timedelta(days=1)
                     trigger_local = cand
-                    parsed_explicit = True
+                    parsed_explicit = _OTHER_DAY.search(text) is None  # "on Friday at 6 pm" is left to the model
 
         if trigger_local is None:
             trigger_local = now_local + timedelta(hours=1)

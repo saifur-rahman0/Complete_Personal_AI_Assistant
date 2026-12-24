@@ -26,7 +26,8 @@ _STOPWORDS: Set[str] = {
 
 def tokenize_text(text: str) -> List[str]:
     """Extracts Unicode-aware lowercase tokens across English, Banglish, and Bangla."""
-    tokens = re.findall(r"[^\s\W_]+", (text or "").lower(), flags=re.UNICODE)
+    # \w leaves out the Bangla vowel signs, which would cut a word such as "টাকা" into single letters.
+    tokens = re.findall(r"(?:[^\s\W_]|[\u0981-\u0983\u09bc-\u09d7])+", (text or "").lower(), flags=re.UNICODE)
     filtered = [t for t in tokens if len(t) > 1 and t not in _STOPWORDS]
     return filtered or tokens
 

@@ -10,8 +10,10 @@ import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/models/today_item.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:personal_ai_assistant_apps/services/notes_controller.dart';
 import 'package:personal_ai_assistant_apps/services/planner_controller.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
+import 'package:personal_ai_assistant_apps/views/notes_view.dart';
 import 'package:personal_ai_assistant_apps/views/planner_view.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/planner_editor.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/reminder_alerts.dart';
@@ -46,6 +48,7 @@ class _HomeViewState extends State<HomeView> {
   List<TaskItem> _tasks = [];
   List<ApprovalItem> _pendingApprovals = [];
   late final PlannerController _planner = PlannerController(apiService.plannerRequest)..addListener(_onPlannerChanged);
+  late final NotesController _notes = NotesController(apiService.plannerRequest);
   List<MemoryEntryItem> _memories = [];
   List<Map<String, dynamic>> _pairedDevices = [];
   List<Map<String, dynamic>> _auditLogs = [];
@@ -98,6 +101,7 @@ class _HomeViewState extends State<HomeView> {
   int? _guideTargetY;
 
   static const _plannerTab = 9;
+  static const _notesTab = 10;
 
   int _selectedTab = 0;
 
@@ -127,7 +131,7 @@ class _HomeViewState extends State<HomeView> {
     voiceController.onScreenEvent = (ev) {
       if (!mounted) return;
       final evType = (ev['event'] ?? ev['type'] ?? '').toString();
-      final lbl = (ev['label'] ?? ev['reason'] ?? evType).toString();
+      final lbl = (ev['label'] ?? ev['reason'] ?? (evType == 'panic_stopped' ? 'Stopped' : '')).toString().trim();
       setState(() {
         if (evType == 'panic_stopped') {
           _screenOverlayStatus = 'Stopped';
@@ -163,6 +167,7 @@ class _HomeViewState extends State<HomeView> {
         // Answered by voice: the Allow button for it must go away.
         final resolved = ev['resolved_confirm_id'];
         if (resolved != null) _screenSteps.removeWhere((s) => s.confirmId == resolved);
+        if (lbl.isEmpty) return; // nothing the user could read
         _screenSteps.add(
           ScreenCompanionStep(
             id: 'srv_${DateTime.now().microsecondsSinceEpoch}',
@@ -304,6 +309,11 @@ class _HomeViewState extends State<HomeView> {
       return;
     }
 
+    if (type == 'planner.updated' && payload['kind'] == 'note') {
+      unawaited(_notes.refresh());
+      return;
+    }
+
     if (type == 'planner.updated' || type == 'reminder.due') {
       unawaited(_planner.refresh());
       return;
@@ -419,6 +429,7 @@ class _HomeViewState extends State<HomeView> {
     voiceController.onStreamCompleted = null;
     _clockTimer?.cancel();
     _planner.dispose();
+    _notes.dispose();
     _pendingTaskPollTimer?.cancel();
     _chatScrollController.dispose();
     _historySearchController.dispose();
@@ -565,6 +576,7 @@ class _HomeViewState extends State<HomeView> {
                 apiService.getAuditLogs(limit: 15),
                 apiService.getAgentsStatus(),
                 apiService.getVisuals(),
+                _notes.refresh(),
               ])
             : await Future.wait([
                 apiService.getTasks(),
@@ -803,7 +815,12 @@ class _HomeViewState extends State<HomeView> {
     if (reminder != null) await _planner.finishReminder(reminder);
   }
 
-  void _openNewReminderDialog() => unawaited(showReminderEditor(context, _planner));
+  void _openNewReminderDialog() => unawaited(showReminderEditor(context, _planner, notes: _notes));
+
+  void _openNote(String id) {
+    _selectTab(_notesTab);
+    unawaited(_notes.openNote(id));
+  }
 
   void _openResearchDialog() {
     final queryController = TextEditingController();
@@ -872,6 +889,8 @@ class _HomeViewState extends State<HomeView> {
         return 'Skills, Plugins & Undo Stack';
       case _plannerTab:
         return 'Tasks & Reminders';
+      case _notesTab:
+        return 'Notes';
       default:
         return 'Jarvis AI';
     }
@@ -885,7 +904,7 @@ class _HomeViewState extends State<HomeView> {
         Positioned(
           top: 58,
           right: 16,
-          child: ReminderAlerts(planner: _planner, silent: _isQuietMode),
+          child: ReminderAlerts(planner: _planner, silent: _isQuietMode, onOpenNote: _openNote),
         ),
       ],
     );
@@ -996,8 +1015,8 @@ class _HomeViewState extends State<HomeView> {
               ? null
               : NavigationBar(
                   backgroundColor: HudColors.bar,
-                  selectedIndex: _selectedTab == _plannerTab ? 4 : (_selectedTab < 4 ? _selectedTab : 0),
-                  onDestinationSelected: (i) => _selectTab(i == 4 ? _plannerTab : i),
+                  selectedIndex: switch (_selectedTab) { _plannerTab => 4, _notesTab => 5, < 4 => _selectedTab, _ => 0 },
+                  onDestinationSelected: (i) => _selectTab(switch (i) { 4 => _plannerTab, 5 => _notesTab, _ => i }),
                   destinations: [
                     const NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
                     const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
@@ -1011,6 +1030,7 @@ class _HomeViewState extends State<HomeView> {
                     ),
                     const NavigationDestination(icon: Icon(Icons.psychology_outlined), label: 'Memory'),
                     const NavigationDestination(icon: Icon(Icons.checklist_rounded), label: 'Tasks'),
+                    const NavigationDestination(icon: Icon(Icons.sticky_note_2_outlined), label: 'Notes'),
                   ],
                 ),
         );
@@ -1047,6 +1067,7 @@ class _HomeViewState extends State<HomeView> {
         const HudDestination(0, 'HOME'),
         const HudDestination(1, 'CHAT'),
         HudDestination(_plannerTab, 'TASKS', badge: _planner.openReminders.where((r) => r.isDue).length),
+        const HudDestination(_notesTab, 'NOTES'),
         HudDestination(2, 'AGENTS', badge: openWork),
         const HudDestination(7, 'FILES'),
         const HudDestination(4, 'SYSTEM'),
@@ -1337,7 +1358,13 @@ class _HomeViewState extends State<HomeView> {
           onRefreshAll: () => _refreshData(forceMemories: true),
         );
       case _plannerTab:
-        return PlannerView(planner: _planner);
+        return PlannerView(planner: _planner, notes: _notes, onOpenNote: _openNote);
+      case _notesTab:
+        return NotesView(
+          notes: _notes,
+          planner: _planner,
+          onOpenLink: apiService.openLink,
+        );
       default:
         return const SizedBox.shrink();
     }

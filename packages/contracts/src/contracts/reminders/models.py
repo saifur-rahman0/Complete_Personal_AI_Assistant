@@ -50,16 +50,18 @@ class ReminderCreateRequest(BaseModel):
     cron_expression: Optional[str] = Field(default=None, description="Standard cron expression for recurring reminders")
     repeat: Optional[RepeatRule] = Field(default=None, description="Set when the reminder should come back")
     target_device: ReminderTargetDevice = Field(default=ReminderTargetDevice.ANY, description="Destination device")
+    note_id: Optional[str] = Field(default=None, max_length=64, description="The note this belongs to")
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Custom metadata or payload")
 
 
 class ReminderUpdateRequest(BaseModel):
-    """Only the fields that are sent are changed; sending null for `description` or `repeat` clears it."""
+    """Only the fields that are sent are changed; sending null for `description`, `repeat` or `note_id` clears it."""
 
     title: Optional[str] = Field(default=None, min_length=1, max_length=200)
     description: Optional[str] = None
     trigger_at: Optional[datetime] = None
     repeat: Optional[RepeatRule] = None
+    note_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class ReminderSnoozeRequest(BaseModel):
@@ -83,6 +85,7 @@ class ReminderResponse(BaseModel):
     repeat_anchor: Optional[datetime] = Field(default=None, description="First time of a repeating reminder")
     status: ReminderStatus = ReminderStatus.PENDING
     target_device: ReminderTargetDevice = ReminderTargetDevice.ANY
+    note_id: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

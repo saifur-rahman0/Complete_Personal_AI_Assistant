@@ -3,16 +3,16 @@ import logging
 import re
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, TypeVar
 from uuid import uuid4
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 import httpx
 from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 
 from contracts.companion import CharacterMood, CharacterProfile, DeviceActivitySnapshot, ProactiveCheckInEvent
 from contracts.engine import EngineTelemetryRecord, EngineTelemetrySummary
-from contracts.skills import SkillActivation, SkillSummary
+from contracts.skills import SkillActivation, SkillCreateRequest, SkillSummary, SkillUpdateRequest
 from contracts.gateway.models import GatewayEventType
 from contracts.router.models import RouteRequest
 from contracts.tasks.models import TaskCreateRequest, TaskPriority, TaskTargetDevice
@@ -25,11 +25,13 @@ from decision_router.config import settings
 from decision_router.engines import engine_telemetry
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.memory_tool import tidy_memory
-from decision_router.skills import skill_registry
+from decision_router.skills import skill_registry, skill_store
 from decision_router.voice.live_sessions import live_sessions
 
 logger = logging.getLogger("decision_router.api.agents")
 router = APIRouter(prefix="/api/v1/router", tags=["agents"])
+
+T = TypeVar("T")
 
 _PROACTIVE_LOCK = threading.Lock()
 _LAST_REASON_CHECKIN_AT: Dict[str, float] = {}
@@ -157,21 +159,41 @@ def list_skills() -> List[SkillSummary]:
     return skill_registry.list_skills()
 
 
-@router.get(
-    "/skills/{skill_name}",
-    response_model=SkillActivation,
-    summary="Activate and load full SKILL.md instructions for a skill on demand",
-)
+@router.get("/skills/{skill_name}", response_model=SkillActivation, summary="One skill with its full instructions")
 def activate_skill_endpoint(skill_name: str) -> SkillActivation:
-    from fastapi import HTTPException, status
-
     activated = skill_registry.activate(skill_name)
     if activated is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Skill '{skill_name}' not found.",
-        )
+        raise HTTPException(status_code=404, detail=f"Skill '{skill_name}' not found.")
     return activated
+
+
+def _changed(work: Callable[[], T]) -> T:
+    try:
+        return work()
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.post("/skills", response_model=SkillActivation, status_code=201, summary="Add a skill")
+def create_skill(req: SkillCreateRequest) -> SkillActivation:
+    return _changed(lambda: skill_store.create(req.name, req.description, req.instructions_markdown, "user"))
+
+
+@router.patch("/skills/{skill_name}", response_model=SkillActivation, summary="Change a skill; the former version is kept")
+def update_skill(skill_name: str, req: SkillUpdateRequest) -> SkillActivation:
+    return _changed(
+        lambda: skill_store.change(skill_name, "user", description=req.description, instructions=req.instructions_markdown)
+    )
+
+
+@router.delete("/skills/{skill_name}", summary="Remove a skill; undo brings it back")
+def remove_skill(skill_name: str) -> Dict[str, str]:
+    return {"removed": _changed(lambda: skill_store.remove(skill_name))}
+
+
+@router.post("/skills/{skill_name}/undo", response_model=SkillActivation, summary="Take the last change or removal back")
+def undo_skill(skill_name: str) -> SkillActivation:
+    return _changed(lambda: skill_store.undo(skill_name))
 
 
 @router.get("/character", response_model=CharacterProfile, summary="Get the in-PC companion character profile")

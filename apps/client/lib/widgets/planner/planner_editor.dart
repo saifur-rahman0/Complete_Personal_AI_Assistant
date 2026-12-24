@@ -3,22 +3,39 @@ import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/models/reminder.dart';
 import 'package:personal_ai_assistant_apps/models/repeat_rule.dart';
 import 'package:personal_ai_assistant_apps/models/todo.dart';
+import 'package:personal_ai_assistant_apps/services/notes_controller.dart';
 import 'package:personal_ai_assistant_apps/services/planner_controller.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
+import 'package:personal_ai_assistant_apps/widgets/notes/note_dialogs.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/planner_dates.dart';
 
 /// Opens the form for a new or an existing task.
-Future<void> showTodoEditor(BuildContext context, PlannerController planner, {TodoItem? todo, String? listName}) =>
+Future<void> showTodoEditor(
+  BuildContext context,
+  PlannerController planner, {
+  TodoItem? todo,
+  String? listName,
+  String? title,
+  String? noteId,
+  NotesController? notes,
+}) =>
     showDialog<void>(
       context: context,
-      builder: (_) => PlannerEditor(planner: planner, todo: todo, listName: listName, isReminder: false),
+      builder: (_) => PlannerEditor(planner: planner, todo: todo, listName: listName, title: title, noteId: noteId, notes: notes, isReminder: false),
     );
 
 /// Opens the form for a new or an existing reminder.
-Future<void> showReminderEditor(BuildContext context, PlannerController planner, {ReminderItem? reminder}) =>
+Future<void> showReminderEditor(
+  BuildContext context,
+  PlannerController planner, {
+  ReminderItem? reminder,
+  String? title,
+  String? noteId,
+  NotesController? notes,
+}) =>
     showDialog<void>(
       context: context,
-      builder: (_) => PlannerEditor(planner: planner, reminder: reminder, isReminder: true),
+      builder: (_) => PlannerEditor(planner: planner, reminder: reminder, title: title, noteId: noteId, notes: notes, isReminder: true),
     );
 
 class PlannerEditor extends StatefulWidget {
@@ -26,6 +43,13 @@ class PlannerEditor extends StatefulWidget {
   final TodoItem? todo;
   final ReminderItem? reminder;
   final String? listName;
+
+  /// Filled in for a new item.
+  final String? title;
+  final String? noteId;
+
+  /// The notes an item can belong to. Without them the form does not offer it.
+  final NotesController? notes;
   final bool isReminder;
 
   const PlannerEditor({
@@ -35,6 +59,9 @@ class PlannerEditor extends StatefulWidget {
     this.todo,
     this.reminder,
     this.listName,
+    this.title,
+    this.noteId,
+    this.notes,
   });
 
   @override
@@ -56,6 +83,7 @@ class _PlannerEditorState extends State<PlannerEditor> {
   RepeatRule? _repeat;
   TodoPriority _priority = TodoPriority.normal;
   List<Subtask> _steps = [];
+  String? _noteId;
   bool _saving = false;
   String? _problem;
 
@@ -66,7 +94,7 @@ class _PlannerEditorState extends State<PlannerEditor> {
     super.initState();
     final todo = widget.todo;
     final reminder = widget.reminder;
-    _title = TextEditingController(text: todo?.title ?? reminder?.title);
+    _title = TextEditingController(text: todo?.title ?? reminder?.title ?? widget.title);
     _notes = TextEditingController(text: todo?.notes ?? _reminderNotes(reminder));
     _list = TextEditingController(text: todo?.listName ?? widget.listName ?? 'Inbox');
     _time = (todo?.dueAt ?? reminder?.triggerAt)?.toLocal();
@@ -76,6 +104,7 @@ class _PlannerEditorState extends State<PlannerEditor> {
     _repeat = todo?.repeat ?? reminder?.repeat;
     _priority = todo?.priority ?? TodoPriority.normal;
     _steps = [...?todo?.subtasks];
+    _noteId = todo?.noteId ?? reminder?.noteId ?? widget.noteId;
     _before = _values();
     // A finished reminder is opened to set it again, which needs a new time.
     if (reminder != null && !reminder.isOpen && !_time!.isAfter(DateTime.now())) _time = _inMinutes(10);
@@ -107,6 +136,7 @@ class _PlannerEditorState extends State<PlannerEditor> {
         'description': notes.isEmpty ? null : notes,
         'trigger_at': iso(_time),
         'repeat': _repeat?.toJson(),
+        'note_id': _noteId,
       };
     }
     return {
@@ -119,6 +149,7 @@ class _PlannerEditorState extends State<PlannerEditor> {
       'remind_at': iso(_remindAt),
       'repeat': _time == null ? null : _repeat?.toJson(),
       'subtasks': [for (final s in _steps) s.toJson()],
+      'note_id': _noteId,
     };
   }
 
@@ -247,8 +278,9 @@ class _PlannerEditorState extends State<PlannerEditor> {
                 controller: _notes,
                 minLines: 1,
                 maxLines: 4,
-                decoration: const InputDecoration(labelText: 'Notes'),
+                decoration: const InputDecoration(labelText: 'Details'),
               ),
+              if (widget.notes != null) ...[const SizedBox(height: 14), _noteSection(widget.notes!)],
               if (_problem != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -407,6 +439,29 @@ class _PlannerEditorState extends State<PlannerEditor> {
       ],
     );
   }
+
+  Widget _noteSection(NotesController notes) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _heading('Belongs to a note'),
+          InputChip(
+            key: const Key('planner-note'),
+            avatar: const Icon(Icons.sticky_note_2_outlined, size: 16, color: HudColors.teal),
+            label: Text(_noteId == null ? 'Choose a note' : notes.names[_noteId] ?? 'A note that is not in the list', overflow: TextOverflow.ellipsis),
+            deleteButtonTooltipMessage: 'Remove the link',
+            onDeleted: _noteId == null ? null : () => setState(() => _noteId = null),
+            onPressed: () async {
+              final chosen = await chooseOne(
+                context,
+                title: 'Choose a note',
+                emptyText: 'There are no notes yet.',
+                choices: {for (final MapEntry(:key, :value) in notes.names.entries) key: (Icons.sticky_note_2_outlined, value)},
+              );
+              if (chosen != null && mounted) setState(() => _noteId = chosen);
+            },
+          ),
+        ],
+      );
 
   Widget _prioritySection() => Column(
         crossAxisAlignment: CrossAxisAlignment.start,

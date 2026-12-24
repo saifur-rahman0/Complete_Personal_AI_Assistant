@@ -48,6 +48,7 @@ class ReminderScheduler:
             repeat=req.repeat,
             repeat_anchor=trigger if req.repeat else None,
             target_device=req.target_device,
+            note_id=req.note_id,
             metadata=req.metadata,
         )
         logger.info("Created reminder %s for %s", reminder.id, reminder.trigger_at)
@@ -66,6 +67,8 @@ class ReminderScheduler:
                 reminder.description = req.description
             if "repeat" in sent:
                 reminder.repeat = req.repeat
+            if "note_id" in sent:
+                reminder.note_id = req.note_id
             if req.trigger_at:
                 reminder.trigger_at = as_utc(req.trigger_at)
                 reminder.status = ReminderStatus.PENDING

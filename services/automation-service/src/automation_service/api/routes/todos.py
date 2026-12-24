@@ -2,6 +2,7 @@ from typing import Callable, Optional
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from automation_service.domain.note_links import check_note
 from automation_service.domain.todos import todo_service
 from contracts.todos.models import (
     TodoCreateRequest,
@@ -26,7 +27,11 @@ def _run(todo_id: str, work: Callable[[], Optional[TodoResponse]]) -> TodoRespon
 
 @router.post("", response_model=TodoResponse, status_code=status.HTTP_201_CREATED, summary="Add a task")
 def create_todo(req: TodoCreateRequest) -> TodoResponse:
-    return _run("new", lambda: todo_service.create(req))
+    def create() -> TodoResponse:
+        check_note(req.note_id)
+        return todo_service.create(req)
+
+    return _run("new", create)
 
 
 @router.get("", response_model=TodoListResponse, summary="List tasks; deleted ones only with status=deleted")
@@ -34,8 +39,9 @@ def list_todos(
     status: Optional[TodoStatus] = Query(default=None),
     list_name: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None, max_length=200),
+    note_id: Optional[str] = Query(default=None, max_length=64),
 ) -> TodoListResponse:
-    items = todo_service.list(status, list_name, q)
+    items = todo_service.list(status, list_name, q, note_id)
     return TodoListResponse(items=items, total=len(items))
 
 
@@ -46,7 +52,11 @@ def get_todo(todo_id: str) -> TodoResponse:
 
 @router.patch("/{todo_id}", response_model=TodoResponse, summary="Change the fields that are sent")
 def update_todo(todo_id: str, req: TodoUpdateRequest) -> TodoResponse:
-    return _run(todo_id, lambda: todo_service.update(todo_id, req))
+    def update() -> Optional[TodoResponse]:
+        check_note(req.note_id)
+        return todo_service.update(todo_id, req)
+
+    return _run(todo_id, update)
 
 
 @router.post("/{todo_id}/complete", response_model=TodoResponse, summary="Tick a task off")

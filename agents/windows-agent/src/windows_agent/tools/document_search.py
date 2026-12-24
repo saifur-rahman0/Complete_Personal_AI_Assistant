@@ -6,10 +6,13 @@ from pathlib import Path
 import re
 from typing import Any, Callable, Dict, List
 
-from windows_agent.indexer.extractors import extract_document_links, extract_document_text
+from windows_agent.indexer.extractors import detect_bijoy_ansi_garbled, extract_document_links, extract_document_text
+from windows_agent.indexer.image_text import READABLE_PICTURES
 
 _MAX_BYTES = 25 * 1024 * 1024
 _MAX_MATCHES_PER_FILE = 4
+# Looking at a picture with the model takes some seconds, so only the best matches get that.
+_MAX_LOOKED_AT = 4
 _CONTEXT_CHARS = 70
 _GENERIC_WORDS = {
     "a", "address", "an", "and", "any", "find", "for", "in", "info", "is", "link", "links", "my", "number", "of", "or",
@@ -46,14 +49,20 @@ def match_document(text: str, links: List[str], looking_for: str) -> List[str]:
     return list(dict.fromkeys(found))[:_MAX_MATCHES_PER_FILE]
 
 
+def is_picture_like(path: Path) -> bool:
+    return path.suffix.lower() in READABLE_PICTURES or path.suffix.lower() == ".pdf"
+
+
 def find_in_documents(
     paths: List[str],
     looking_for: str,
     *,
     resolve: Callable[[str], Path],
+    text_in_pictures: Callable[[Path, bool], str] = lambda _path, _use_model: "",
 ) -> List[Dict[str, Any]]:
     """Checks each document. Files that cannot be read are reported as such, never as 'not found'."""
     results: List[Dict[str, Any]] = []
+    looked_at = 0
     for raw_path in paths:
         entry: Dict[str, Any] = {"path": raw_path, "name": Path(raw_path).name, "readable": False, "matches": []}
         results.append(entry)
@@ -62,6 +71,9 @@ def find_in_documents(
             if not path.is_file() or path.stat().st_size > _MAX_BYTES:
                 continue
             text, links = extract_document_text(path), extract_document_links(path)
+            if is_picture_like(path) and (not text or detect_bijoy_ansi_garbled(text)):
+                text = text_in_pictures(path, looked_at < _MAX_LOOKED_AT)
+                looked_at += 1
         except (OSError, ValueError):
             continue
         entry["readable"] = bool(text or links)

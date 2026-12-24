@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, ValidationError
 from contracts.companion import DeviceActivitySnapshot
 from contracts.gateway.models import GatewayEventType
 from contracts.visuals import Visual
+from gateway.api.routes.reminders import _forward, _safe_id
 from gateway.chat_store import chat_store
 from gateway.config import settings
 from gateway.proxy import proxy_request
@@ -212,9 +213,19 @@ async def list_skills_proxy():
     return await _proxy_router_get("/api/v1/router/skills")
 
 
-@router.get("/skills/{skill_name}", summary="Load full SKILL.md instructions for a skill on demand")
-async def get_skill_detail_proxy(skill_name: str):
-    return await _proxy_router_get(f"/api/v1/router/skills/{skill_name}")
+@router.post("/skills", summary="Add a skill", status_code=status.HTTP_201_CREATED)
+async def create_skill_proxy(request: Request):
+    return await _forward(request, "router/skills", settings.ROUTER_SERVICE_URL)
+
+
+@router.api_route("/skills/{skill_name}", methods=["GET", "PATCH", "DELETE"], summary="Read, change or remove one skill")
+async def one_skill_proxy(skill_name: str, request: Request):
+    return await _forward(request, f"router/skills/{_safe_id(skill_name)}", settings.ROUTER_SERVICE_URL)
+
+
+@router.post("/skills/{skill_name}/undo", summary="Take the last change or removal of a skill back")
+async def undo_skill_proxy(skill_name: str, request: Request):
+    return await _forward(request, f"router/skills/{_safe_id(skill_name)}/undo", settings.ROUTER_SERVICE_URL)
 
 
 @router.get("/engines/status", summary="HybridModelRouter health & telemetry summary")

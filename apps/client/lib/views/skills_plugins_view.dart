@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:personal_ai_assistant_apps/widgets/skills/skills_panel.dart';
 
 class SkillsPluginsView extends StatefulWidget {
   final VoidCallback? onRefreshAll;
@@ -50,33 +51,9 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
     });
   }
 
-  Future<void> _inspectSkill(String name) async {
-    final detail = await apiService.getSkillDetail(name);
-    if (!mounted || detail == null) return;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: HudColors.field,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Skill: ${detail['name'] ?? name}',
-          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        content: SizedBox(
-          width: 620,
-          height: 380,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              (detail['instructions_markdown'] ?? detail['instructions'] ?? detail['description'] ?? '').toString(),
-              style: TextStyle(color: Colors.grey.shade200, fontSize: 12.5, height: 1.45),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
-        ],
-      ),
-    );
+  Future<void> _loadSkills() async {
+    final skills = await apiService.listSkills();
+    if (mounted) setState(() => _skills = skills);
   }
 
   Future<void> _handleUndoLast() async {
@@ -222,7 +199,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
   Widget _buildSectionBody() {
     switch (_section) {
       case 0:
-        return _buildSkillsList();
+        return SkillsPanel(request: apiService.plannerRequest, skills: _skills, onChanged: _loadSkills);
       case 1:
         return _buildPluginsList();
       case 2:
@@ -230,74 +207,6 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
       default:
         return _buildEnginesAndCron();
     }
-  }
-
-  Widget _buildSkillsList() {
-    if (_skills.isEmpty) {
-      return Center(
-        child: Text(
-          'No agentskills.io skills discovered yet. Place SKILL.md folders under skills/.',
-          style: TextStyle(color: Colors.grey.shade400, fontSize: 13),
-        ),
-      );
-    }
-    return GridView.builder(
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 320,
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-        childAspectRatio: 1.55,
-      ),
-      itemCount: _skills.length,
-      itemBuilder: (context, idx) {
-        final s = _skills[idx];
-        final name = (s['name'] ?? 'skill').toString();
-        final desc = (s['description'] ?? '').toString();
-        return InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => _inspectSkill(name),
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: HudColors.panel,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.auto_awesome_rounded, color: HudColors.tealSoft, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        name,
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: Text(
-                    desc,
-                    style: TextStyle(color: Colors.grey.shade300, fontSize: 12, height: 1.35),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Text(
-                  'Tap to inspect SKILL.md →',
-                  style: TextStyle(color: HudColors.teal.withValues(alpha: 0.9), fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
   }
 
   Widget _buildPluginsList() {

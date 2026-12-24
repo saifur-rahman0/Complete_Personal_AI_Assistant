@@ -9,7 +9,8 @@ from typing import Any, Callable, Dict, List
 from mcp_core.protocol import ToolCallResult
 
 _MAX_FILES = 15
-_READABLE_TYPES = {"pdf", "docx", "xlsx", "pptx", "txt", "md", "csv"}
+_PICTURE_TYPES = {"png", "jpg", "jpeg", "webp", "gif", "bmp"}
+_READABLE_TYPES = {"pdf", "docx", "xlsx", "pptx", "txt", "md", "csv"} | _PICTURE_TYPES
 _LISTED_NAMES = 8
 
 
@@ -25,7 +26,9 @@ def candidate_files(search_response: Dict[str, Any], file_query: str) -> List[Di
         name = str(file.get("file_name") or "").lower()
         folder = str(file.get("parent_dir") or "").lower()
         name_hits = sum(w in name for w in words)
-        if not name_hits and not any(w in folder for w in words):
+        # The name of a picture says little (IMG_2024.jpg), so what was read in it counts too.
+        inside = str(hit.get("matched_chunk") or "").lower() if file["file_type"].lower().lstrip(".") in _PICTURE_TYPES else ""
+        if not name_hits and not any(w in folder or w in inside for w in words):
             continue
         key = str(file.get("file_hash") or file.get("file_path"))
         if key in seen:

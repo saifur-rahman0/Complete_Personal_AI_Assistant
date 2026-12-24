@@ -19,6 +19,7 @@ from mcp_hub.config import settings
 from mcp_hub.document_lookup import find_info_in_files
 from mcp_hub.events import mcp_event_hub
 from mcp_hub.memory_tools import register_memory_tools
+from mcp_hub.note_tools import register_note_tools
 from mcp_hub.planner_tools import register_planner_tools
 from mcp_hub.web_tools import page_result, search_result
 
@@ -153,7 +154,6 @@ class _FilePathArgs(BaseModel):
 
 class _ReadFileArgs(BaseModel):
     file_path: str
-    max_bytes: int = Field(default=16000, ge=256, le=100000)
 
 
 class _CopyFilesArgs(BaseModel):
@@ -342,7 +342,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
                 "find_in_files",
                 {"file_paths": paths, "looking_for": looking_for},
                 agent_role="file_agent",
-                wait_seconds=30.0,
+                wait_seconds=75.0,
                 correlation_id=correlation_id,
             ),
         ),
@@ -380,11 +380,14 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     )
     fs.register_tool(
         "read_file",
-        "Read text preview of a file (marked untrusted for prompt injection defense).",
-        lambda a, correlation_id=None: _http_post(
-            settings.GATEWAY_URL,
-            "/api/v1/files/read",
-            a.model_dump(),
+        "Read one file: text, PDF, Word, Excel or PowerPoint, and also pictures and scans (their words and what they show). Untrusted content.",
+        lambda a, correlation_id=None: _run_agent_task(
+            "File Action: Read File",
+            f"Read {a.file_path}",
+            "read_file",
+            {"file_path": a.file_path},
+            agent_role="file_agent",
+            wait_seconds=60.0,
             correlation_id=correlation_id,
         ),
         args_model=_ReadFileArgs,
@@ -594,6 +597,15 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
         read_only=True,
     )
 
+    # /mcp/notes
+    notes = MCPNamespaceServer(
+        "notes",
+        description="The user's notes: search, read, write, tick off, organize, trash and undo.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    register_note_tools(notes)
+
     # 4. /mcp/web
     web = MCPNamespaceServer(
         "web",
@@ -744,6 +756,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
         "filesystem": fs,
         "desktop": desk,
         "tasks": tasks,
+        "notes": notes,
         "web": web,
         "memory": mem,
         "workflows": wfs,

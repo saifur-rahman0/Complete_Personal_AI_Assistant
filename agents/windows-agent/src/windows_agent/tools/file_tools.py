@@ -14,7 +14,8 @@ from contracts.files.models import (
     FileInfo,
 )
 from windows_agent.config import settings
-from windows_agent.indexer.extractors import OPENXML_EXTS, extract_document_text
+from windows_agent.indexer.extractors import OPENXML_EXTS, detect_bijoy_ansi_garbled, extract_document_text
+from windows_agent.indexer.image_text import READABLE_PICTURES
 from windows_agent.safety import validate_path
 from windows_agent.tools import document_search
 
@@ -51,6 +52,12 @@ CATEGORY_EXTENSIONS: Dict[str, List[str]] = {
     "sheets": [".xlsx", ".xls", ".csv"],
     "presentation": [".pptx", ".ppt"],
 }
+
+
+def _text_in_pictures(path: Path, use_model: bool) -> str:
+    from windows_agent.indexer import cold_indexer  # it uses the telemetry of this package
+
+    return cold_indexer.text_in_pictures(path, use_model=use_model)
 
 
 class FileTools:
@@ -320,6 +327,7 @@ class FileTools:
             file_paths,
             looking_for,
             resolve=lambda p: validate_path(p, self.allowed_roots, access_mode="read"),
+            text_in_pictures=_text_in_pictures,
         )
 
     def read_file_content(
@@ -335,10 +343,13 @@ class FileTools:
         try:
             stat = target_file.stat()
             size = stat.st_size
-            if target_file.suffix.lower() in {".pdf"} | OPENXML_EXTS:
+            suffix = target_file.suffix.lower()
+            if suffix in READABLE_PICTURES | {".pdf"} | OPENXML_EXTS:
                 text = extract_document_text(target_file)
+                if document_search.is_picture_like(target_file) and (not text or detect_bijoy_ansi_garbled(text)):
+                    text = _text_in_pictures(target_file, True) or text
                 if not text:
-                    raise OSError("this document has no readable text (it may be a scan)")
+                    raise OSError("nothing could be read in it")
                 content, truncated = text[:max_bytes], len(text) > max_bytes
             else:
                 with open(target_file, "r", encoding="utf-8", errors="replace") as f:
@@ -650,12 +661,8 @@ class FileTools:
                 import send2trash
                 send2trash.send2trash(str(target))
                 msg = f"Moved '{target_name}' to Recycle Bin."
-            except Exception:
-                if is_dir:
-                    shutil.rmtree(str(target))
-                else:
-                    target.unlink()
-                msg = f"Deleted '{target_name}'."
+            except Exception as e:  # never delete for good what was meant for the Recycle Bin
+                raise OSError(f"'{target_name}' could not be moved to the Recycle Bin, so nothing was deleted ({e}).") from e
         else:
             if is_dir:
                 shutil.rmtree(str(target))

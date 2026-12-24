@@ -24,6 +24,7 @@ from contracts.todos.models import (
 _PRIORITY_ORDER = {TodoPriority.URGENT: 0, TodoPriority.HIGH: 1, TodoPriority.NORMAL: 2, TodoPriority.LOW: 3}
 _FAR_AWAY = datetime.max.replace(tzinfo=timezone.utc)
 _DATE_FIELDS = ("due_at", "remind_at")
+_CLEARABLE = {"repeat", "note_id"}
 
 
 class TodoService:
@@ -39,12 +40,18 @@ class TodoService:
         self._lock = threading.RLock()
 
     def list(
-        self, status: Optional[TodoStatus] = None, list_name: Optional[str] = None, text: Optional[str] = None
+        self,
+        status: Optional[TodoStatus] = None,
+        list_name: Optional[str] = None,
+        text: Optional[str] = None,
+        note_id: Optional[str] = None,
     ) -> List[TodoResponse]:
         """Open tasks by due time and priority, then finished ones, newest first. Deleted ones only on request."""
         found = [t for t in self._repo.list(status) if status or t.status != TodoStatus.DELETED]
         if list_name:
             found = [t for t in found if t.list_name.lower() == list_name.lower()]
+        if note_id:
+            found = [t for t in found if t.note_id == note_id]
         if text:
             found = [t for t in found if text.lower() in f"{t.title}\n{t.notes}".lower()]
         still_open = [t for t in found if t.status == TodoStatus.OPEN]
@@ -75,7 +82,7 @@ class TodoService:
             for name, value in changes.items():
                 if name in _DATE_FIELDS:
                     value = as_utc(value) if value else None
-                elif value is None and name != "repeat":
+                elif value is None and name not in _CLEARABLE:
                     continue  # the other fields cannot be empty
                 setattr(todo, name, value)
             if changes.keys() & {"due_at", "repeat"}:

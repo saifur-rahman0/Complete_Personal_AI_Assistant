@@ -23,6 +23,10 @@ class FakeService:
         self.writes: list[tuple] = []
 
     def __call__(self, method, path, body=None, **kwargs):
+        if path == "/api/v1/notes" and (kwargs.get("params") or {}).get("q"):
+            return {"items": []}  # no note contains it
+        if path == "/api/v1/notes":
+            return {"items": [{"id": "n-1", "title": "Trip plan", "content": "", "preview": "", "updated_at": WATER["trigger_at"], "status": ""}]}
         if method == "GET":
             return {"items": [WATER, CALL] if path.endswith("reminders") else [BILL]}
         self.writes.append((method, path, body))
@@ -93,3 +97,18 @@ def test_web_pages_cannot_use_the_hub():
     assert client.post("/mcp/tasks", json=body, headers={"Origin": "https://evil.example"}).status_code == 403
     assert client.post("/mcp/tasks", json=body, headers={"Origin": "http://localhost.evil.example"}).status_code == 403
     assert client.post("/mcp/tasks", json=body, headers={"Origin": "http://localhost:3000"}).status_code == 200
+
+
+def test_an_item_can_be_linked_to_a_note_and_taken_off_again(service):
+    assert call("create_reminder", title="Pack", trigger_at="2026-12-25T10:00:00+06:00", note="trip")["result"]["ok"]
+    assert call("update_todo", item="gas", note="Trip plan")["result"]["ok"]
+    assert call("update_todo", item="gas", note="none")["result"]["ok"]
+    assert [body["note_id"] for _, _, body in service.writes] == ["n-1", "n-1", None]
+    assert "error" in call("update_todo", item="gas", note="no such note") and len(service.writes) == 3
+
+
+def test_a_list_names_the_note(service, monkeypatch):
+    monkeypatch.setitem(BILL, "note_id", "n-1")
+    assert "note: Trip plan" in call("list_todos")["result"]["text"]
+    monkeypatch.setitem(BILL, "note_id", "hidden")
+    assert "private" in call("list_todos")["result"]["text"]

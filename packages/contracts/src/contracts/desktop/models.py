@@ -61,6 +61,9 @@ class ComputerUseActionType(str, Enum):
     TYPE_TEXT = "type_text"
     PRESS_KEYS = "press_keys"
     FOCUS_WINDOW = "focus_window"
+    SWITCH_TAB = "switch_tab"  # brings an open browser tab to the front
+    WAIT_FOR = "wait_for"  # until something with this name is on the screen
+    SCROLL_TO = "scroll_to"  # until something with this name is visible
 
 
 class UIElementBox(BaseModel):
@@ -160,7 +163,8 @@ class ComputerUseAction(BaseModel):
     dx: int = 0
     dy: int = 0
     text: Optional[str] = None
-    keys: List[str] = Field(default_factory=list)
+    keys: List[str] = Field(default_factory=list, description="Pressed together; with a click, Ctrl or Shift held meanwhile")
+    seconds: float = Field(default=8.0, ge=0.5, le=20.0, description="Only for wait_for: how long at most")
     target_query: Optional[str] = None
     target_hwnd: Optional[int] = None
     target_label: Optional[str] = None

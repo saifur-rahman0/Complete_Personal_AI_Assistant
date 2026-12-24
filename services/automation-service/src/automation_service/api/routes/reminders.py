@@ -8,10 +8,18 @@ from contracts.reminders.models import (
     ReminderStatus,
     ReminderUpdateRequest,
 )
+from automation_service.domain.note_links import check_note
 from automation_service.domain.scheduler import reminder_scheduler
 from automation_service.repository.in_memory import reminder_repo
 
 router = APIRouter(prefix="/api/v1/reminders", tags=["reminders"])
+
+
+def _check_note(note_id: Optional[str]) -> None:
+    try:
+        check_note(note_id)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 @router.post(
@@ -21,6 +29,7 @@ router = APIRouter(prefix="/api/v1/reminders", tags=["reminders"])
     summary="Schedule a new reminder",
 )
 def create_reminder(req: ReminderCreateRequest) -> ReminderResponse:
+    _check_note(req.note_id)
     return reminder_scheduler.create_reminder(req)
 
 
@@ -31,8 +40,9 @@ def create_reminder(req: ReminderCreateRequest) -> ReminderResponse:
 )
 def list_reminders(
     status: Optional[ReminderStatus] = Query(default=None, description="Filter by status"),
+    note_id: Optional[str] = Query(default=None, max_length=64, description="Only those that belong to this note"),
 ) -> ReminderListResponse:
-    items = reminder_repo.list(status=status)
+    items = [r for r in reminder_repo.list(status=status) if not note_id or r.note_id == note_id]
     return ReminderListResponse(items=items, total=len(items))
 
 
@@ -59,6 +69,7 @@ def get_reminder(reminder_id: str) -> ReminderResponse:
 
 @router.patch("/{reminder_id}", response_model=ReminderResponse, summary="Change the fields that are sent")
 def update_reminder(reminder_id: str, req: ReminderUpdateRequest) -> ReminderResponse:
+    _check_note(req.note_id)
     item = reminder_scheduler.update_reminder(reminder_id, req)
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Reminder '{reminder_id}' not found")

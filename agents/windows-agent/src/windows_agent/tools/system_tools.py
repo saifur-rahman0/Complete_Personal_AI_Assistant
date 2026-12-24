@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 from typing import Callable, List, Optional
 from urllib.parse import urlsplit
 
 from contracts.desktop.models import DesktopActionResult, DesktopActionType, MediaCommand, PowerCommand
+from windows_agent.actions import ui_elements
 
 _MAX_URL_LENGTH = 2000
 _VOLUME_STEPS = 50  # Windows changes the volume by 2% for each key press.
@@ -28,6 +30,28 @@ _SHUTDOWN_COMMANDS = {
 }
 # These end the user's session or work, so the user confirms them first.
 POWER_NEEDS_APPROVAL = {PowerCommand.SLEEP, PowerCommand.SIGN_OUT, PowerCommand.RESTART, PowerCommand.SHUTDOWN}
+
+
+# Sites that stay open all day. A second tab of them is never wanted, and WhatsApp even refuses to work in two.
+_SINGLE_TAB_SITES = {
+    "web.whatsapp.com": r"(?:\(\d+\) )?WhatsApp(?: Business| Web)?",
+    "www.messenger.com": r"(?:\(\d+\) )?Messenger(?: \| .*)?",
+    "web.telegram.org": r"(?:\(\d+\) )?Telegram(?: Web)?",
+    "www.facebook.com": r"(?:\(\d+\) )?Facebook",
+    "mail.google.com": r".* - Gmail",
+}
+_TAB_STATE = r"(?: - .*(?:memory|muted|audio).*)?"  # what Chrome adds to the name of a tab
+
+
+def _open_tab_of(url: str) -> Optional[str]:
+    """Shows the open tab of a site when its start page is wanted, and returns the name of the tab."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    title = _SINGLE_TAB_SITES.get(host) or _SINGLE_TAB_SITES.get(f"www.{host}")
+    if not title or parts.path.strip("/") or parts.query:
+        return None
+    pattern = re.compile(title + _TAB_STATE, re.IGNORECASE)
+    return ui_elements.show_tab(lambda name: 1.0 if pattern.fullmatch(name.strip()) else 0.0)
 
 
 def normalize_web_url(raw: str) -> str:
@@ -61,13 +85,18 @@ class SystemTools:
         open_address: Optional[Callable[[str], None]] = None,
         press_key: Callable[[int, int], None] = _press,
         run: Callable[[List[str]], None] = _run,
+        find_open_tab: Optional[Callable[[str], Optional[str]]] = None,
     ) -> None:
+        # With an injected opener nothing on the real desktop is looked at.
+        self._find_open_tab = find_open_tab or (_open_tab_of if open_address is None else (lambda _url: None))
         self._open_address = open_address or (lambda url: os.startfile(url))
         self._press = press_key
         self._run = run
 
     def open_url(self, raw_url: str) -> DesktopActionResult:
         url = normalize_web_url(raw_url)
+        if tab := self._find_open_tab(url):
+            return self._done(DesktopActionType.OPEN_URL, f"'{tab}' was open already, so I switched to that tab.")
         self._open_address(url)
         return self._done(DesktopActionType.OPEN_URL, f"Opened {url} in the browser.")
 

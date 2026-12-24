@@ -16,7 +16,9 @@ from decision_router.engines import (
 )
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
 from decision_router.memory_tool import MANAGE_MEMORY_TOOL
+from decision_router.notes_tool import MANAGE_NOTES_TOOL
 from decision_router.planner_tool import MANAGE_PLANNER_TOOL, REPEAT_PROPERTIES
+from decision_router.skill_tool import MANAGE_SKILL_TOOL
 from decision_router.visuals import SHOW_VISUAL_TOOL
 
 logger = logging.getLogger("decision_router.llm")
@@ -79,7 +81,8 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
                 "description": (
                     "Schedule a real reminder or alarm in the user's local timezone (English or Bangla, e.g. 'আটটা ছয় মিনিটে ডাক দিও'). "
                     "Convert relative/clock times using Current Local Date & Time. Never claim a reminder is set without calling this. "
-                    "If the user gave no time at all, do not call this: ask when it should ring."
+                    "If the user gave no time at all, do not call this: ask when it should ring. "
+                    "If it is for one of the user's notes, call `manage_planner` `add_reminder` with `note` instead, so that it is linked."
                 ),
                 "parameters": {
                     "type": "OBJECT",
@@ -185,6 +188,8 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
             },
             DESKTOP_ACTION_TOOL,
             MANAGE_PLANNER_TOOL,
+            MANAGE_NOTES_TOOL,
+            MANAGE_SKILL_TOOL,
             {
                 "name": "web_research",
                 "description": "Search the web and summarize live online articles/facts.",

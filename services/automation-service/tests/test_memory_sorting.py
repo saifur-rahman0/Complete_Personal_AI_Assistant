@@ -48,3 +48,23 @@ def test_shrinking_the_archive_counts_first_and_keeps_what_matters(store):  # no
     assert store.clean_archive(confirmed=True).removed == 3
     left = {e.id for e in store.repo.list(include_archived=True)}
     assert left == {fact.id, recent.id, active.id} and note.id not in left and copy.id not in left
+
+
+def test_the_archive_can_be_emptied_and_the_upkeep_leaves_fresh_entries(store):  # noqa: F811
+    def archived(content, category, days):
+        entry = _add(store, content, tier=MemoryTier.ARCHIVAL, category=category, source="manual")
+        store.repo.save(entry.model_copy(update={"updated_at": datetime.now(timezone.utc) - timedelta(days=days)}))
+        return entry.id
+
+    fresh, stale = archived("Notes of today", Kind.CONTEXT, 0), archived("Notes of last week", Kind.CONTEXT, 7)
+    fact = archived("User lived in Khulna", Kind.FACT, 90)
+    active = _add(store, "User likes tea", tier=MemoryTier.LONG_TERM, category=Kind.PREFERENCE).id
+
+    def left():
+        return {e.id for e in store.repo.list(include_archived=True)}
+
+    assert store.clean_archive(confirmed=True, older_than_days=3, by="The upkeep").removed == 1
+    assert left() == {fresh, fact, active} and stale not in left()
+    assert store.clean_archive(confirmed=False, everything=True).removable == 2
+    assert store.clean_archive(confirmed=True, everything=True).removed == 2
+    assert left() == {active}

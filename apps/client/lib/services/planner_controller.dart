@@ -37,6 +37,9 @@ class PlannerController extends ChangeNotifier {
 
   List<String> get listNames => {'Inbox', for (final t in openTodos) t.listName}.toList();
 
+  /// The note a reminder belongs to, by itself or through its task.
+  String? noteOf(ReminderItem reminder) => reminder.noteId ?? todos.where((t) => t.id == reminder.todoId).firstOrNull?.noteId;
+
   Future<void> refresh() async {
     try {
       final answers = await Future.wait([
@@ -75,25 +78,11 @@ class PlannerController extends ChangeNotifier {
     try {
       await _request(method, path, body: body);
     } catch (e) {
-      error = _reason(e);
+      error = serviceReason(e);
       worked = false;
     }
     await refresh();
     return worked;
-  }
-
-  static String _reason(Object e) {
-    if (e is HttpException) {
-      try {
-        final start = e.message.indexOf('{');
-        final detail = (jsonDecode(e.message.substring(start)) as Map<String, dynamic>)['detail'];
-        if (detail is String) return detail;
-        if (detail is List && detail.isNotEmpty) return '${detail.first['msg']}';
-      } catch (_) {
-        // not JSON: use the general text
-      }
-    }
-    return 'The change could not be saved. Check that the services are running.';
   }
 
   Future<bool> addTodo(Map<String, dynamic> body) => _change('POST', 'todos', body: body);
@@ -136,4 +125,19 @@ class PlannerController extends ChangeNotifier {
     _nextRing?.cancel();
     super.dispose();
   }
+}
+
+/// What the service said about a failed request, in words for the user.
+String serviceReason(Object e) {
+  if (e is HttpException) {
+    try {
+      final start = e.message.indexOf('{');
+      final detail = (jsonDecode(e.message.substring(start)) as Map<String, dynamic>)['detail'];
+      if (detail is String) return detail;
+      if (detail is List && detail.isNotEmpty) return '${detail.first['msg']}';
+    } catch (_) {
+      // not JSON: use the general text
+    }
+  }
+  return 'The change could not be saved. Check that the services are running.';
 }

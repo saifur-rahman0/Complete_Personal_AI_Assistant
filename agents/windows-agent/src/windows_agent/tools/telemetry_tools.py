@@ -1,12 +1,15 @@
 from datetime import datetime, timezone
 import logging
 import platform
+import threading
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from contracts.desktop.models import SystemTelemetry, WindowInfo
 
 logger = logging.getLogger("windows_agent.tools.telemetry")
+
+_SHORTEST_LOOK_S, _LONGEST_LOOK_S = 0.4, 30.0
 
 
 class TelemetryTools:
@@ -17,62 +20,45 @@ class TelemetryTools:
 
     def __init__(self) -> None:
         self.is_windows = platform.system() == "Windows"
-        self._last_idle_time = 0
-        self._last_kernel_time = 0
-        self._last_user_time = 0
-        self._init_cpu_times()
+        self._cpu_lock = threading.Lock()
+        self._cpu_times = (0, 0)
+        self._cpu_read_at = -_LONGEST_LOOK_S  # never yet
+        self._cpu_percent = 0.0
 
-    def _init_cpu_times(self) -> None:
-        if not self.is_windows:
-            return
-        try:
-            import ctypes
-            from ctypes import wintypes
+    @staticmethod
+    def _read_cpu_times() -> Tuple[int, int]:
+        """Time all processors were idle, and all their time, since the computer started. The kernel's time includes the idle time."""
+        import ctypes
+        from ctypes import wintypes
 
-            class FILETIME(ctypes.Structure):
-                _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
-
-            idle = FILETIME()
-            kernel = FILETIME()
-            user = FILETIME()
-            if ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
-                self._last_idle_time = (idle.dwHighDateTime << 32) + idle.dwLowDateTime
-                self._last_kernel_time = (kernel.dwHighDateTime << 32) + kernel.dwLowDateTime
-                self._last_user_time = (user.dwHighDateTime << 32) + user.dwLowDateTime
-        except Exception as e:
-            logger.debug(f"Failed to initialize CPU counters: {e}")
+        idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            raise OSError("GetSystemTimes failed")
+        idle_time, kernel_time, user_time = ((t.dwHighDateTime << 32) + t.dwLowDateTime for t in (idle, kernel, user))
+        return idle_time, kernel_time + user_time
 
     def get_cpu_utilization(self) -> float:
-        """Returns instantaneous CPU utilization percentage."""
+        """
+        How busy the processors were since the last call. Windows updates these counters only every 16 ms, so a very short
+        look says 0% or 100% by chance. Without a recent call it therefore watches for a moment.
+        """
         if not self.is_windows:
             return 15.0  # Synthetic fallback for mock/non-Windows environments
-
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            class FILETIME(ctypes.Structure):
-                _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
-
-            idle1, kernel1, user1 = FILETIME(), FILETIME(), FILETIME()
-            ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle1), ctypes.byref(kernel1), ctypes.byref(user1))
-
-            time.sleep(0.05)  # brief sample window
-
-            idle2, kernel2, user2 = FILETIME(), FILETIME(), FILETIME()
-            ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle2), ctypes.byref(kernel2), ctypes.byref(user2))
-
-            to_int = lambda ft: (ft.dwHighDateTime << 32) + ft.dwLowDateTime
-            d_idle = to_int(idle2) - to_int(idle1)
-            d_kernel = to_int(kernel2) - to_int(kernel1)
-            d_user = to_int(user2) - to_int(user1)
-            total = d_kernel + d_user
-
-            if total <= 0:
-                return 0.0
-
-            cpu = ((total - d_idle) / total) * 100.0
-            return max(0.0, min(100.0, round(cpu, 1)))
+            with self._cpu_lock:
+                now = time.monotonic()
+                if not _SHORTEST_LOOK_S <= now - self._cpu_read_at <= _LONGEST_LOOK_S:
+                    if now - self._cpu_read_at < _SHORTEST_LOOK_S:
+                        return self._cpu_percent  # somebody asked a moment ago
+                    self._cpu_times = self._read_cpu_times()
+                    time.sleep(_SHORTEST_LOOK_S)
+                idle, total = self._read_cpu_times()
+                spent = total - self._cpu_times[1]
+                if spent > 0:
+                    busy = 100.0 * (1 - (idle - self._cpu_times[0]) / spent)
+                    self._cpu_percent = max(0.0, min(100.0, round(busy, 1)))
+                self._cpu_times, self._cpu_read_at = (idle, total), time.monotonic()
+                return self._cpu_percent
         except Exception as e:
             logger.warning(f"Error reading CPU usage: {e}")
             return 0.0

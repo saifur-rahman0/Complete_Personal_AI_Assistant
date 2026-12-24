@@ -39,10 +39,11 @@ class TodoCreateRequest(BaseModel):
     remind_at: Optional[datetime] = Field(default=None, description="Creates a reminder that belongs to this task")
     repeat: Optional[RepeatRule] = Field(default=None, description="Needs due_at; completing it opens the next one")
     subtasks: List[Subtask] = Field(default_factory=list, max_length=50)
+    note_id: Optional[str] = Field(default=None, max_length=64, description="The note this belongs to")
 
 
 class TodoUpdateRequest(BaseModel):
-    """Only the fields that are sent are changed; sending null for due_at, remind_at or repeat clears it."""
+    """Only the fields that are sent are changed; sending null for due_at, remind_at, repeat or note_id clears it."""
 
     title: Optional[str] = Field(default=None, min_length=1, max_length=200)
     notes: Optional[str] = Field(default=None, max_length=4000)
@@ -53,6 +54,7 @@ class TodoUpdateRequest(BaseModel):
     remind_at: Optional[datetime] = None
     repeat: Optional[RepeatRule] = None
     subtasks: Optional[List[Subtask]] = Field(default=None, max_length=50)
+    note_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class TodoResponse(BaseModel):
@@ -69,6 +71,7 @@ class TodoResponse(BaseModel):
     repeat: Optional[RepeatRule] = None
     repeat_anchor: Optional[datetime] = None
     subtasks: List[Subtask] = Field(default_factory=list)
+    note_id: Optional[str] = None
     completed_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

@@ -1,6 +1,10 @@
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+
+
+# Raised when more is read out of a file than before. Files read with a lower number are read again.
+CONTENT_VERSION = 1
 
 
 class IndexedFileRecord(BaseModel):
@@ -20,6 +24,12 @@ class IndexedFileRecord(BaseModel):
     normalized_tokens: str = ""
     index_status: str = "indexed"  # indexed, metadata_only, skipped_too_large
     last_indexed_at: Optional[datetime] = None
+    metadata: Dict[str, Any] = Field(
+        default_factory=dict, description="What the file says about itself: size of a picture, when and where it was taken, length, author, pages"
+    )
+    content_version: int = Field(default=0, description="CONTENT_VERSION once text and metadata were read; 0 = only the name is known")
+    visited_at: Optional[datetime] = Field(default=None, description="When an agent last opened or used this file for the user")
+    visit_count: int = 0
 
 
 class FileChunkRecord(BaseModel):
@@ -64,6 +74,30 @@ class FileFingerprintCheckResponse(BaseModel):
 class FilePruneMissingRequest(BaseModel):
     device_id: str = "windows"
     missing_paths: List[str] = Field(default_factory=list)
+
+
+class FileUnreadItem(BaseModel):
+    file_path: str
+    media_kind: str
+    visited: bool = Field(default=False, description="Used for the user, so read it well and embed it at once")
+
+
+class FileUnreadResponse(BaseModel):
+    """Files whose name is known, but whose text and metadata were not read yet."""
+
+    items: List[FileUnreadItem] = Field(default_factory=list)
+    total: int = 0
+
+
+class FileVisitRequest(BaseModel):
+    device_id: str = Field(default="", description="Empty means the device whose files are indexed")
+    file_path: str = Field(..., min_length=3, max_length=2000)
+
+
+class FileContentResponse(BaseModel):
+    file: IndexedFileRecord
+    chunks: List[str] = Field(default_factory=list)
+    embedded: bool = Field(default=False, description="Every chunk has its vector from the embedding model")
 
 
 class FilePendingChunkItem(BaseModel):
@@ -120,6 +154,8 @@ class FileIndexStatsResponse(BaseModel):
     total_chunks: int = 0
     cloud_embedded_chunks: int = 0
     pending_cloud_chunks: int = 0
+    unread_files: int = Field(default=0, description="Pictures, videos and documents that wait to be read")
+    image_text_files: int = Field(default=0, description="Pictures in which text or a description was found")
     drives: List[str] = Field(default_factory=list)
     media_counts: Dict[str, int] = Field(default_factory=dict)
     last_indexed_at: Optional[datetime] = None

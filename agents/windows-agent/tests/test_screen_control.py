@@ -164,3 +164,94 @@ def test_searching_above_the_allowed_folders_covers_only_those(tmp_path):
     assert [f.path for f in found] == [str((allowed / "report_note.txt").resolve())]
     with pytest.raises(SecurityValidationError):
         tools.search_files(private, "*report_note*")
+
+
+def _box(label: str) -> UIElementBox:
+    return UIElementBox(label=label, control_type="text", left=10, top=10, right=60, bottom=30)
+
+
+def test_scrolling_goes_on_until_the_thing_is_visible():
+    desktop = Desktop(survey_fn=lambda name: (_box(name) if len(desktop.done) >= 3 else None, len(desktop.done) + 1))
+    result = desktop.run(ComputerUseActionType.SCROLL_TO, target_query="Budget link", dy=5)
+    assert result.status == "executed" and [a.dy for a in desktop.done] == [5, 5, 5]
+
+
+def test_scrolling_stops_at_the_end():
+    desktop = Desktop(survey_fn=lambda _name: (None, min(len(desktop.done), 2) + 1))
+    result = desktop.run(ComputerUseActionType.SCROLL_TO, target_query="Budget link")
+    assert result.status == "not_found" and "down" in result.message and len(desktop.done) == 3
+
+
+def test_what_is_loaded_but_out_of_sight_is_jumped_to(monkeypatch):
+    seen, hidden = _box("Inbox"), _box("Budget link").model_copy(update={"offscreen": True})
+    monkeypatch.setattr(ui_elements, "with_automation", lambda work, _default: work(None))
+    monkeypatch.setattr(ui_elements, "_front_boxes", lambda _auto: ([seen, hidden], [seen]))
+    monkeypatch.setattr(ui_elements, "_scrolled_into_view", lambda _auto, box: box.model_copy(update={"offscreen": False}))
+    assert ui_elements.survey("inbox")[0] == seen
+    found, view = ui_elements.survey("budget link")
+    assert found.label == "Budget link" and not found.offscreen and view
+    assert ui_elements.survey("something else")[0] is None
+
+
+def test_looking_needs_no_control_but_scrolling_does():
+    desktop = Desktop(find_visible_fn=_box, show_tab_fn=lambda matches: "WhatsApp" if matches("WhatsApp") else None)
+
+    def run(kind, mode, **fields):
+        return desktop.driver.execute(ComputerUseAction(action=kind, mode=mode, **fields)).status
+
+    assert run(ComputerUseActionType.WAIT_FOR, ComputerUseMode.DRY_RUN, target_query="Inbox") == "executed"
+    assert run(ComputerUseActionType.SCROLL_TO, ComputerUseMode.DRY_RUN, target_query="Inbox") == "preview"
+    assert run(ComputerUseActionType.SCROLL_TO, ComputerUseMode.BACKGROUND, target_query="Inbox") == "requires_drive_mode"
+    assert run(ComputerUseActionType.SWITCH_TAB, ComputerUseMode.DRIVE, target_query="whatsapp") == "executed"
+    assert run(ComputerUseActionType.SWITCH_TAB, ComputerUseMode.DRIVE, target_query="gmail") == "not_found"
+    assert run(ComputerUseActionType.WAIT_FOR, ComputerUseMode.DRIVE) == "failed"
+    assert desktop.done == []
+
+
+def test_waiting_ends(monkeypatch):
+    desktop = Desktop()
+    result = desktop.run(ComputerUseActionType.WAIT_FOR, target_query="Inbox", seconds=0.5)
+    assert result.status == "not_found" and "0.5 seconds" in result.message
+    desktop.driver.panic.trigger_abort("test")
+    assert desktop.run(ComputerUseActionType.WAIT_FOR, target_query="Inbox").status == "aborted"
+
+
+def test_the_pointer_of_jarvis_is_at_the_target_before_the_click():
+    shown = []
+
+    class Pointer:
+        def show(self, x, y, label, wait=True):
+            shown.append((x, y, label, len(desktop.done)))
+
+        def click(self):
+            shown.append("ring")
+
+    desktop = Desktop(pointer=Pointer(), element_finder=lambda q: CLAUDE)
+    desktop.run(ComputerUseActionType.CLICK, target_query="Claude")
+    assert shown == [(1079, 1060, "Jarvis", 0), "ring"] and len(desktop.done) == 1
+
+
+def test_a_broken_pointer_does_not_stop_the_work():
+    desktop = Desktop(pointer=SimpleNamespace(), element_finder=lambda q: CLAUDE)
+    assert desktop.run(ComputerUseActionType.CLICK, target_query="Claude").status == "executed"
+
+
+def test_the_way_of_the_pointer():
+    from windows_agent.actions.jarvis_cursor import between, draw_pointer, glide_seconds
+
+    assert between((0, 0), (100, 50), 0) == (0, 0) and between((0, 0), (100, 50), 2) == (100, 50)
+    assert 0.1 < glide_seconds((0, 0), (1, 1)) < glide_seconds((0, 0), (900, 0)) < glide_seconds((0, 0), (9000, 0)) < 0.5
+    picture = draw_pointer("Jarvis", 1.0, ripple=0.5, opacity=0.5)
+    assert picture.getpixel((36, 42))[3] > 100 and picture.getpixel((250, 90))[3] == 0
+
+
+def test_a_long_page_keeps_its_beginning_and_its_end():
+    page = ui_elements.pick_lines([f"line {i}" for i in range(4000)], {}, "")
+    assert page["text"].startswith("line 0") and page["text"].endswith("line 3999") and len(page["text"]) < 9100
+
+
+def test_looking_for_one_thing_on_a_page():
+    lines = ["Rahim", "here is the budget", "10:42", "something else", "bye"]
+    links = {"https://docs.test/budget": "open", "https://example.test": "Example"}
+    page = ui_elements.pick_lines(lines, links, "Budget")
+    assert page == {"text": "Rahim\nhere is the budget\n10:42", "links": [{"text": "open", "url": "https://docs.test/budget"}]}

@@ -32,6 +32,9 @@ class TodoItem {
   final List<Subtask> subtasks;
   final DateTime? completedAt;
 
+  /// The note this task belongs to.
+  final String? noteId;
+
   const TodoItem({
     required this.id,
     required this.title,
@@ -45,6 +48,7 @@ class TodoItem {
     this.repeat,
     this.subtasks = const [],
     this.completedAt,
+    this.noteId,
   });
 
   bool get isOpen => status == 'open';
@@ -74,6 +78,7 @@ class TodoItem {
           .map((s) => Subtask.fromJson(s as Map<String, dynamic>))
           .toList(),
       completedAt: time('completed_at'),
+      noteId: json['note_id'] as String?,
     );
   }
 }

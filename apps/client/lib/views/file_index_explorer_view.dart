@@ -156,6 +156,14 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                 filePath,
                 style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
               ),
+              for (final (name, value) in _describeMetadata(file['metadata']))
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: SelectableText.rich(TextSpan(
+                    style: const TextStyle(color: HudColors.text, fontSize: 12.5),
+                    children: [TextSpan(text: '$name  ', style: const TextStyle(color: HudColors.textDim)), TextSpan(text: value)],
+                  )),
+                ),
               const SizedBox(height: 12),
               if (loadErr != null)
                 Text('Error loading chunks: $loadErr', style: const TextStyle(color: Colors.redAccent))
@@ -240,6 +248,24 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
     );
   }
 
+  /// What the file says about itself, in words.
+  static List<(String, String)> _describeMetadata(Object? raw) {
+    if (raw is! Map<String, dynamic>) return const [];
+    const names = {
+      'description': 'Shows', 'kind': 'Kind', 'tags': 'Tags', 'taken_at': 'Taken', 'camera': 'Camera', 'pages': 'Pages', 'title': 'Title',
+      'author': 'Author', 'artist': 'Artist', 'album': 'Album', 'created': 'Created', 'last_changed_by': 'Last changed by',
+    };
+    final seconds = (raw['seconds'] as num?)?.toInt();
+    return [
+      for (final MapEntry(:key, value: name) in names.entries)
+        if (raw[key] != null) (name, raw[key] is List ? (raw[key] as List).join(', ') : '${raw[key]}'.replaceFirst('T', ' ')),
+      if (raw['width'] != null && raw['height'] != null) ('Size', '${raw['width']} × ${raw['height']}'),
+      if (seconds != null) ('Length', '${seconds ~/ 60} min ${seconds % 60} s'),
+      if (raw['latitude'] != null && raw['longitude'] != null) ('Place', '${raw['latitude']}, ${raw['longitude']}'),
+      if (raw['read_by'] != null) ('Text read by', raw['read_by'] == 'gemini' ? 'Gemini' : 'Windows, on this PC'),
+    ];
+  }
+
   String _formatSize(int bytes) {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
@@ -293,6 +319,8 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
                 _StatChip(label: 'Chunks', value: '${s?.totalChunks ?? 0}', color: HudColors.tealSoft),
                 _StatChip(label: 'Vectors', value: '${s?.cloudEmbeddedChunks ?? 0}', color: HudColors.green),
                 _StatChip(label: 'Pending', value: '${s?.pendingCloudChunks ?? 0}', color: Colors.amberAccent),
+                _StatChip(label: 'Pictures with text', value: '${s?.imageTextFiles ?? 0}', color: HudColors.green),
+                _StatChip(label: 'Still to read', value: '${s?.unreadFiles ?? 0}', color: Colors.amberAccent),
                 _StatChip(
                   label: 'Drives',
                   value: drives.isEmpty ? '—' : drives.join(', '),

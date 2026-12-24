@@ -136,7 +136,7 @@ def apply_memory_operations(req: MemoryApplyRequest) -> MemoryApplyResponse:
     summary="Count, or after confirmation delete, archived session notes and copies",
 )
 def clean_archive(req: ArchiveCleanRequest) -> ArchiveCleanResponse:
-    return contextual_memory_store.clean_archive(confirmed=req.confirmed)
+    return contextual_memory_store.clean_archive(confirmed=req.confirmed, everything=req.everything)
 
 
 @router.get(

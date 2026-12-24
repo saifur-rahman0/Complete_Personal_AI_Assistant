@@ -15,7 +15,7 @@ from mcp_hub.events import mcp_event_hub
 from mcp_hub.main import NAMESPACES, app
 
 
-def test_mcp_hub_lists_all_six_namespaces_and_tools():
+def test_mcp_hub_lists_all_namespaces_and_tools():
     client = TestClient(app)
     r_health = client.get("/health")
     assert r_health.status_code == 200
@@ -23,6 +23,7 @@ def test_mcp_hub_lists_all_six_namespaces_and_tools():
         "filesystem",
         "desktop",
         "tasks",
+        "notes",
         "web",
         "memory",
         "workflows",

@@ -15,6 +15,7 @@ from mcp_hub.config import settings
 
 _ITEM_HELP = "Its id, or words from its title"
 _TIME_HELP = "ISO-8601 with offset, e.g. 2026-12-24T20:51:00+06:00"
+_NOTE_HELP = "The note it belongs to: words from the note's title, or its id. 'none' removes the link"
 _TIMEOUT_S = 6.0
 _MAX_LISTED = 25
 
@@ -35,6 +36,7 @@ class CreateReminderArgs(BaseModel):
     trigger_at: LocalTime = Field(..., description=_TIME_HELP)
     description: Optional[str] = None
     repeat: Optional[RepeatArgs] = None
+    note: Optional[str] = Field(default=None, max_length=200, description=_NOTE_HELP)
     target_device: Literal["windows", "android", "any"] = "any"
 
 
@@ -47,6 +49,7 @@ class UpdateReminderArgs(ItemArgs):
     description: Optional[str] = None
     trigger_at: Optional[LocalTime] = Field(default=None, description=_TIME_HELP)
     repeat: Optional[RepeatArgs] = Field(default=None, description="null stops the repetition")
+    note: Optional[str] = Field(default=None, max_length=200, description=_NOTE_HELP)
 
 
 class SnoozeArgs(ItemArgs):
@@ -76,6 +79,7 @@ class _TodoFields(BaseModel):
     remind_at: Optional[LocalTime] = Field(default=None, description=f"Also ring at this time. {_TIME_HELP}")
     repeat: Optional[RepeatArgs] = Field(default=None, description="Needs due_at")
     subtasks: Optional[List[str]] = Field(default=None, description="Titles of the steps; replaces the present steps")
+    note: Optional[str] = Field(default=None, max_length=200, description=_NOTE_HELP)
 
 
 class CreateTodoArgs(_TodoFields):
@@ -168,10 +172,21 @@ def _line(item: Dict[str, Any]) -> str:
         parts.append(f"list {item['list_name']}")
     if item.get("subtasks"):
         parts.append(f"steps {sum(s['done'] for s in item['subtasks'])}/{len(item['subtasks'])}")
+    if item.get("note_id"):
+        parts.append(f"note: {item.get('note_title') or 'linked'}")
     return " | ".join(parts)
 
 
-def _listing(name: str, items: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _with_note_titles(items: List[Dict[str, Any]], correlation_id: Optional[str]) -> List[Dict[str, Any]]:
+    if not any(i.get("note_id") for i in items):
+        return items
+    notes = service_call("GET", "/api/v1/notes", params={"by": "assistant"}, correlation_id=correlation_id)["items"]
+    titles = {n["id"]: n["title"] or "Untitled" for n in notes}
+    return [{**i, "note_title": titles.get(i["note_id"], "a note that is private or put away")} if i.get("note_id") else i for i in items]
+
+
+def _listing(name: str, items: List[Dict[str, Any]], correlation_id: Optional[str] = None) -> Dict[str, Any]:
+    items = _with_note_titles(items, correlation_id)
     lines = [f"- {_line(i)} (id {i['id']})" for i in items[:_MAX_LISTED]]
     more = f"\n…and {len(items) - _MAX_LISTED} more" if len(items) > _MAX_LISTED else ""
     text = f"{len(items)} {name}\n" + "\n".join(lines) + more
@@ -191,52 +206,57 @@ def _todos(correlation_id: Optional[str], **params: Any) -> List[Dict[str, Any]]
     return service_call("GET", "/api/v1/todos", params={k: v for k, v in params.items() if v}, correlation_id=correlation_id)["items"]
 
 
-def _sent(args: BaseModel, *leave_out: str) -> Dict[str, Any]:
+def _sent(args: BaseModel, *leave_out: str, correlation_id: Optional[str] = None) -> Dict[str, Any]:
     body = args.model_dump(mode="json", exclude_unset=True, exclude=set(leave_out))
+    wanted = str(body.pop("note", None) or "").strip()
+    if wanted:
+        from mcp_hub.note_tools import find_note  # it builds on this module
+
+        body["note_id"] = None if wanted.lower() == "none" else find_note(wanted, "active", correlation_id)["id"]
     if body.get("subtasks") is not None:
         body["subtasks"] = [{"title": title} for title in body["subtasks"]]
     return body
 
 
 def _on_reminder(
-    verb: str, method: str, suffix: str = "", *, statuses: tuple = ("pending", "due"), body: Callable[[Any], Any] = lambda _a: None
+    verb: str, method: str, suffix: str = "", *, statuses: tuple = ("pending", "due"), body: Callable[[Any, Optional[str]], Any] = lambda _a, _c: None
 ) -> Callable[..., Dict[str, Any]]:
     def run(a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
         wanted = a.reminder_id if isinstance(a, DismissReminderArgs) else a.item
         found = find_item(_reminders(correlation_id, *statuses), wanted)
         path = f"/api/v1/reminders/{found['id']}"
-        result = service_call(method, path + suffix, body(a), correlation_id=correlation_id)
+        result = service_call(method, path + suffix, body(a, correlation_id), correlation_id=correlation_id)
         return _done(verb, result or {**found, "status": "cancelled"})
 
     return run
 
 
 def _on_todo(
-    verb: str, method: str, suffix: str = "", *, status: str = "open", body: Callable[[Any], Any] = lambda _a: None
+    verb: str, method: str, suffix: str = "", *, status: str = "open", body: Callable[[Any, Optional[str]], Any] = lambda _a, _c: None
 ) -> Callable[..., Dict[str, Any]]:
     def run(a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
         found = find_item(_todos(correlation_id, status=status), a.item)
-        return _done(verb, service_call(method, f"/api/v1/todos/{found['id']}{suffix}", body(a), correlation_id=correlation_id))
+        return _done(verb, service_call(method, f"/api/v1/todos/{found['id']}{suffix}", body(a, correlation_id), correlation_id=correlation_id))
 
     return run
 
 
 def _create_reminder(a: CreateReminderArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    return _done("Reminder set", service_call("POST", "/api/v1/reminders", _sent(a), correlation_id=correlation_id))
+    return _done("Reminder set", service_call("POST", "/api/v1/reminders", _sent(a, correlation_id=correlation_id), correlation_id=correlation_id))
 
 
 def _list_reminders(a: ListRemindersArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
     statuses = ("pending", "due", "delivered", "dismissed") if a.include_finished else ("pending", "due")
-    return _listing("reminder(s)", _reminders(correlation_id, *statuses))
+    return _listing("reminder(s)", _reminders(correlation_id, *statuses), correlation_id)
 
 
 def _create_todo(a: CreateTodoArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    body = {k: v for k, v in _sent(a).items() if v is not None}
+    body = {k: v for k, v in _sent(a, correlation_id=correlation_id).items() if v is not None}
     return _done("Task added", service_call("POST", "/api/v1/todos", body, correlation_id=correlation_id))
 
 
 def _list_todos(a: ListTodosArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    return _listing(f"{a.status} task(s)", _todos(correlation_id, status=a.status, list_name=a.list_name, q=a.text))
+    return _listing(f"{a.status} task(s)", _todos(correlation_id, status=a.status, list_name=a.list_name, q=a.text), correlation_id)
 
 
 def _set_subtask(a: SubtaskArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
@@ -264,11 +284,11 @@ def register_planner_tools(server: MCPNamespaceServer) -> None:
     tool("list_reminders", "List the user's reminders with ids.", _list_reminders, args_model=ListRemindersArgs, read_only=True)
     tool(
         "update_reminder", "Change a reminder's title, time, description or repetition.",
-        _on_reminder("Reminder changed", "PATCH", body=lambda a: _sent(a, "item")), args_model=UpdateReminderArgs,
+        _on_reminder("Reminder changed", "PATCH", body=lambda a, c: _sent(a, "item", correlation_id=c)), args_model=UpdateReminderArgs,
     )
     tool(
         "snooze_reminder", "Let a reminder ring again in some minutes.",
-        _on_reminder("Reminder moved", "POST", "/snooze", body=lambda a: {"minutes": a.minutes}), args_model=SnoozeArgs,
+        _on_reminder("Reminder moved", "POST", "/snooze", body=lambda a, _c: {"minutes": a.minutes}), args_model=SnoozeArgs,
     )
     tool(
         "dismiss_reminder", "Finish a reminder. A repeating one waits for its next time.",
@@ -285,7 +305,7 @@ def register_planner_tools(server: MCPNamespaceServer) -> None:
 
     tool("create_todo", "Add a task to the user's own to-do list, optionally with a due date and a reminder.", _create_todo, args_model=CreateTodoArgs)
     tool("list_todos", "List tasks of the user's own to-do list with ids.", _list_todos, args_model=ListTodosArgs, read_only=True)
-    tool("update_todo", "Change a to-do task.", _on_todo("Task changed", "PATCH", body=lambda a: _sent(a, "item")), args_model=UpdateTodoArgs)
+    tool("update_todo", "Change a to-do task.", _on_todo("Task changed", "PATCH", body=lambda a, c: _sent(a, "item", correlation_id=c)), args_model=UpdateTodoArgs)
     tool("complete_todo", "Tick a to-do task off.", _on_todo("Task done", "POST", "/complete"), args_model=ItemArgs)
     tool("reopen_todo", "Open a finished to-do task again.", _on_todo("Task open again", "POST", "/reopen", status="done"), args_model=ItemArgs)
     tool(

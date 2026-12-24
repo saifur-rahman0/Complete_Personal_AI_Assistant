@@ -33,6 +33,12 @@ _DIALOG_CLASS = "#32770"
 _SCROLL_S = 0.3
 _SELECT_S = 0.5
 _MAX_DEPTH = 28
+_CLEAR_MATCH = 0.85
+_MAX_PAGE_CHARS = 9000
+_MAX_LINKS = 60
+_FEW_LINES = 4
+_PIXELS_PER_NOTCH = 100
+_MAX_DOCUMENT_CHARS = 60_000
 _MAX_NODES = 6000
 
 
@@ -388,6 +394,147 @@ def find_element(query: str) -> Optional[UIElementBox]:
         return _scrolled_into_view(auto, best[1]) if best[1].offscreen else best[1]
 
     return with_automation(work, None)
+
+
+def _best_match(query: str, boxes: List[UIElementBox]) -> Optional[UIElementBox]:
+    scored = [(match_score(query, box.label), box) for box in boxes]
+    best = max(scored, key=lambda pair: (pair[0], pair[1].control_type in _CLICKABLE_TYPES), default=(0.0, None))
+    return best[1] if best[0] >= _CLEAR_MATCH else None
+
+
+def survey(query: str) -> Tuple[Optional[UIElementBox], int]:
+    """
+    The control or text with this name in the front window, and a number that changes when the window shows something else.
+    What is loaded but scrolled out of sight is scrolled into view first. The window is read only once.
+    """
+
+    def work(auto: Any) -> Tuple[Optional[UIElementBox], int]:
+        boxes, visible = _front_boxes(auto)
+        signature = hash(tuple((b.label, b.top) for b in visible))
+        found = _best_match(query, visible)
+        if found is None and (hidden := _best_match(query, [b for b in boxes if b.offscreen])):
+            found = _scrolled_into_view(auto, hidden)
+        return found, signature
+
+    return with_automation(work, (None, 0))
+
+
+def _front_boxes(auto: Any) -> Tuple[List[UIElementBox], List[UIElementBox]]:
+    """Everything the window in front has loaded, and what of it can be seen."""
+    windows = user_windows()
+    if not windows:
+        return [], []
+    front = windows[0]
+    boxes = _walk(auto, auto.ControlFromHandle(front.hwnd), front.hwnd, time.monotonic() + _FIND_BUDGET_S)
+    visible = [
+        b for b in boxes
+        if not b.offscreen and front.left <= b.center_x <= front.right and front.top <= b.center_y <= front.bottom
+    ]
+    return boxes, visible
+
+
+def find_visible(query: str) -> Optional[UIElementBox]:
+    """The control or text with this name that can be seen in the front window right now, without scrolling."""
+    return with_automation(lambda auto: _best_match(query, _front_boxes(auto)[1]), None)
+
+
+def front_window_centre() -> Optional[Tuple[int, int]]:
+    windows = user_windows()
+    return ((windows[0].left + windows[0].right) // 2, (windows[0].top + windows[0].bottom) // 2) if windows else None
+
+
+def notches_for_a_page() -> int:
+    """How far the wheel turns to show the next part of the front window; a little of the last part stays."""
+    windows = user_windows()
+    return max(3, min(9, int((windows[0].bottom - windows[0].top) * 0.7 / _PIXELS_PER_NOTCH))) if windows else 4
+
+
+def focused_place() -> Optional[Tuple[int, int]]:
+    """A point at the beginning of the field that has the cursor."""
+
+    def work(auto: Any) -> Optional[Tuple[int, int]]:
+        ctrl = auto.GetFocusedControl()
+        rect = ctrl.BoundingRectangle if ctrl else None
+        if not rect or rect.width() <= 0 or rect.height() <= 0:
+            return None
+        return int(rect.left + min(14, rect.width() // 2)), int(rect.top + min(rect.height() // 2, 40))
+
+    return with_automation(work, None)
+
+
+def show_tab(matches: Callable[[str], float]) -> Optional[str]:
+    """
+    Brings the open browser tab with the best score to the front and returns its name. None when no tab scores at all.
+    """
+
+    def work(auto: Any) -> Optional[str]:
+        best: Tuple[float, Optional[Node], int] = (0.0, None, 0)
+        for window in [w for w in user_windows() if is_browser(w.hwnd) and not is_assistant_window(w.title)][:4]:
+            for node in read_nodes(auto, window.hwnd):
+                if node.kind == "tabitem" and node.name and (score := matches(node.name)) > best[0]:
+                    best = (score, node, window.hwnd)
+        score, tab, hwnd = best
+        if tab is None:
+            return None
+        select_item(auto, tab.element)
+        bring_to_front(hwnd)
+        return tab.name
+
+    return with_automation(work, None)
+
+
+def _whole_text(auto: Any, element: Any) -> str:
+    pattern = _pattern(auto, element, "TextPattern")
+    return str(pattern.DocumentRange.GetText(_MAX_DOCUMENT_CHARS) or "").replace("\r\n", "\n").replace("\r", "\n") if pattern else ""
+
+
+def read_page(private_windows: Collection[int] = (), about: str = "") -> Optional[Dict[str, Any]]:
+    """
+    The whole text and the links of the front window, also what is scrolled away, as far as the program has loaded it.
+    With `about` only the lines and links that contain one of these words, each with its neighbours. None for a private window.
+    """
+
+    def work(auto: Any) -> Optional[Dict[str, Any]]:
+        windows = user_windows()
+        if not windows or windows[0].hwnd in private_windows or is_assistant_window(windows[0].title):
+            return None
+        lines: List[str] = []
+        links: Dict[str, str] = {}
+        nodes = read_nodes(auto, windows[0].hwnd)
+        # The page or document itself, without the bars and buttons of the program around it.
+        page = max(
+            (n for n in nodes if n.kind in ("document", "edit") and not n.offscreen and not n.is_password),
+            key=lambda n: (n.right - n.left) * (n.bottom - n.top),
+            default=None,
+        )
+        if page and page.kind == "document":
+            nodes = read_nodes(auto, below=page.element) or nodes
+        for node in nodes:
+            if node.is_password or not node.name:
+                continue
+            if node.kind == "hyperlink" and node.value.startswith(("http://", "https://")):
+                links.setdefault(node.value, node.name[:120])
+            if node.kind in _TEXT_TYPES and node.kind != "document" and (not lines or lines[-1] != node.name):
+                lines.append(node.name)
+        if page and len(lines) < _FEW_LINES:  # Word and Notepad hand out their text only as a whole
+            lines = _whole_text(auto, page.element).splitlines() or lines
+        return {"window": windows[0].title, **pick_lines(lines, links, about)}
+
+    return with_automation(work, None)
+
+
+def pick_lines(lines: List[str], links: Dict[str, str], about: str) -> Dict[str, Any]:
+    """What of a page is passed on. The end of a long page is kept too, because in a chat that is the newest."""
+    wanted = _words(about)
+    if wanted:
+        hits = [i for i, line in enumerate(lines) if any(w in line.lower() for w in wanted)]
+        near = sorted({n for i in hits for n in (i - 1, i, i + 1) if 0 <= n < len(lines)})
+        lines = [lines[i] for i in near]
+        links = {url: name for url, name in links.items() if any(w in f"{name} {url}".lower() for w in wanted)}
+    text = "\n".join(lines)
+    if len(text) > _MAX_PAGE_CHARS:
+        text = f"{text[:_MAX_PAGE_CHARS // 2]}\n…(left out)…\n{text[-_MAX_PAGE_CHARS // 2:]}"
+    return {"text": text, "links": [{"text": name, "url": url} for url, name in list(links.items())[-_MAX_LINKS:]]}
 
 
 def _scrolled_into_view(auto: Any, box: UIElementBox) -> Optional[UIElementBox]:
