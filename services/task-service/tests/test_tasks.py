@@ -151,3 +151,49 @@ def test_pending_queue_orders_by_priority_and_supports_cancel(client):
     assert cancel_res.status_code == 200
     assert cancel_res.json()["status"] == "cancelled"
     assert task_repository.delete_task(t_crit["id"]) is True
+
+
+def _task(client, job="job_1", **extra):
+    body = {"title": "Copy", "payload": {"action": "copy_file"}, "parent_job_id": job, **extra}
+    return client.post("/api/v1/tasks", json=body).json()
+
+
+def _status(client, task):
+    return client.get(f"/api/v1/tasks/{task['id']}").json()["status"]
+
+
+def test_stopping_a_job_cancels_its_open_tasks_only(client):
+    waiting, running, done, other = _task(client), _task(client), _task(client), _task(client, job="job_2")
+    client.patch(f"/api/v1/tasks/{running['id']}", json={"status": "running"})
+    client.patch(f"/api/v1/tasks/{done['id']}", json={"status": "completed"})
+
+    res = client.post("/api/v1/tasks/jobs/job_1/cancel").json()
+    assert {t["id"] for t in res["items"]} == {waiting["id"], running["id"]}
+    assert [_status(client, t) for t in (waiting, running, done, other)] == ["cancelled", "cancelled", "completed", "pending"]
+
+    # The agent was just creating another one. It must not be done either.
+    assert _task(client)["status"] == "cancelled"
+
+
+def test_a_cancelled_task_never_runs_again(client):
+    task = _task(client, job="job_3")
+    approval = client.post(
+        "/api/v1/approvals", json={"task_id": task["id"], "action_type": "file_delete", "description": "Delete a.txt"}
+    ).json()
+    client.post(f"/api/v1/tasks/{task['id']}/cancel")
+    assert client.get(f"/api/v1/approvals/{approval['id']}").json()["status"] == "rejected"
+
+    # An Allow button that is still on a screen somewhere
+    late = client.post(f"/api/v1/approvals/{approval['id']}/resolve", json={"approved": True}).json()
+    assert late["status"] == "rejected" and not late.get("confirm_token")
+    for state in ("running", "pending", "failed"):
+        client.patch(f"/api/v1/tasks/{task['id']}", json={"status": state})
+        assert _status(client, task) == "cancelled"
+    asked_again = client.post(
+        "/api/v1/approvals", json={"task_id": task["id"], "action_type": "file_delete", "description": "Delete a.txt"}
+    ).json()
+    assert asked_again["status"] == "rejected" and _status(client, task) == "cancelled"
+
+    # It was finished before the stop arrived: that is what happened, so that is what is shown.
+    client.patch(f"/api/v1/tasks/{task['id']}", json={"status": "completed"})
+    assert _status(client, task) == "completed"

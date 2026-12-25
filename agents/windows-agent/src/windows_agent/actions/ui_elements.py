@@ -627,6 +627,31 @@ def screen_state() -> Dict[str, Any]:
     return with_automation(work, {})
 
 
+def window_title(hwnd: int) -> str:
+    if sys.platform != "win32" or not hwnd:
+        return ""
+    text = ctypes.create_unicode_buffer(512)
+    ctypes.windll.user32.GetWindowTextW(ctypes.c_void_p(hwnd), text, 512)
+    return text.value
+
+
+def window_at(x: int, y: int) -> int:
+    """The window that a click at this point would go to, or 0."""
+    if sys.platform != "win32":
+        return 0
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+    user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    hwnd = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    return int(user32.GetAncestor(hwnd, 2) or 0) if hwnd else 0  # 2 = the whole window, not a part of it
+
+
+def window_title_at(x: int, y: int) -> str:
+    return window_title(window_at(x, y))
+
+
 def foreground_window() -> int:
     return int(ctypes.windll.user32.GetForegroundWindow() or 0) if sys.platform == "win32" else 0
 

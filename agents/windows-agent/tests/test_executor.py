@@ -221,3 +221,51 @@ def test_parallel_worker_and_activity_monitor():
             assert set(executed) == {"t-0", "t-1", "t-2"}
     finally:
         worker.running = False
+
+
+class _StoppingClient(FakeTaskClient):
+    """The user stops the task: before it starts, or after the first file."""
+
+    def __init__(self, *, before_start: bool) -> None:
+        super().__init__()
+        self.before_start = before_start
+
+    def update_task(self, task_id, status=None, **kwargs):
+        super().update_task(task_id, status=status, **kwargs)
+        now = datetime.now(timezone.utc)
+        return TaskResponse(
+            id=task_id, title="t", status=TaskStatus.CANCELLED if self.before_start else status or TaskStatus.RUNNING,
+            priority=TaskPriority.NORMAL, target_device=TaskTargetDevice.WINDOWS, created_at=now, updated_at=now,
+        )
+
+    def is_cancelled(self, _task_id):
+        return True
+
+
+def _copy_task(folder: Path) -> TaskResponse:
+    now = datetime.now(timezone.utc)
+    return TaskResponse(
+        id="t-stop", title="Copy", status=TaskStatus.PENDING, priority=TaskPriority.NORMAL, target_device=TaskTargetDevice.WINDOWS,
+        payload={"action": "copy_file", "source_path": str(folder / "src"), "destination_path": str(folder / "out")},
+        created_at=now, updated_at=now,
+    )
+
+
+@pytest.mark.parametrize("before_start", [True, False])
+def test_a_cancelled_task_copies_nothing_more(tmp_path, monkeypatch, before_start):
+    import windows_agent.executor as module
+
+    (tmp_path / "src").mkdir()
+    for name in "abc":
+        (tmp_path / "src" / f"{name}.txt").write_text(name)
+    monkeypatch.setattr(module, "_STOP_CHECK_S", 0.0)
+    client = _StoppingClient(before_start=before_start)
+    index = type("Index", (), {"note_visit": lambda self, *paths: None})()
+    TaskExecutor(client=client, tools=FileTools(allowed_roots=[tmp_path.resolve()]), index=index).execute(_copy_task(tmp_path))
+
+    assert not list((tmp_path / "out").rglob("*.txt"))
+    if before_start:
+        assert len(client.task_updates) == 1
+    else:
+        assert client.task_updates[-1]["status"] == TaskStatus.CANCELLED
+        assert client.task_updates[-1]["result_summary"].startswith("Stopped.")

@@ -23,6 +23,7 @@ from decision_router.api.routes.route import dispatch_prompt
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.config import settings
 from decision_router.engines import engine_telemetry
+from decision_router.jobs import jobs
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.memory_tool import tidy_memory
 from decision_router.skills import skill_registry, skill_store
@@ -217,8 +218,18 @@ async def dispatch_async(req: RouteRequest) -> Dict[str, Any]:
 
     async def _bg() -> None:
         agent_orchestrator.mark_worker_started("supervisor", task_id=job_id, task_title=req.prompt[:70])
+        answers: List[Any] = []
+
+        def _work() -> Dict[str, Any]:
+            answers.append(dispatch_prompt(req))
+            return {"ok": True, "message": answers[0].message}
+
         try:
-            res = await asyncio.to_thread(dispatch_prompt, req)
+            out = await asyncio.to_thread(jobs.run, job_id, "supervisor", req.prompt, _work)
+            if not answers:
+                agent_orchestrator.mark_worker_finished("supervisor", summary=out["message"], failed=True)
+                return
+            res = answers[0]
             agent_orchestrator.mark_worker_finished("supervisor", summary=res.message)
             agent_orchestrator.push_gateway_event(
                 GatewayEventType.AGENT_COMPLETED,

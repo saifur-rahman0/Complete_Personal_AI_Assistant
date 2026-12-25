@@ -55,12 +55,18 @@ class ComputerUseMode(str, Enum):
 class ComputerUseActionType(str, Enum):
     CLICK = "click"
     DOUBLE_CLICK = "double_click"
+    TRIPLE_CLICK = "triple_click"
     RIGHT_CLICK = "right_click"
+    MIDDLE_CLICK = "middle_click"
+    MOUSE_DOWN = "mouse_down"  # holds the left button until mouse_up
+    MOUSE_UP = "mouse_up"
     MOVE = "move"
     DRAG = "drag"
     SCROLL = "scroll"
     TYPE_TEXT = "type_text"
     PRESS_KEYS = "press_keys"
+    KEY_DOWN = "key_down"  # holds the key until key_up
+    KEY_UP = "key_up"
     FOCUS_WINDOW = "focus_window"
     SWITCH_TAB = "switch_tab"  # brings an open browser tab to the front
     WAIT_FOR = "wait_for"  # until something with this name is on the screen
@@ -161,8 +167,8 @@ class ComputerUseAction(BaseModel):
     x2: Optional[int] = None
     y2: Optional[int] = None
     button: str = "left"  # "left" | "right" | "middle"
-    dx: int = 0
-    dy: int = 0
+    dx: int = Field(default=0, description="Wheel notches; positive scrolls to the right")
+    dy: int = Field(default=0, description="Wheel notches; positive scrolls up")
     text: Optional[str] = None
     keys: List[str] = Field(default_factory=list, description="Pressed together; with a click, Ctrl or Shift held meanwhile")
     seconds: float = Field(default=8.0, ge=0.5, le=20.0, description="Only for wait_for: how long at most")
@@ -172,6 +178,14 @@ class ComputerUseAction(BaseModel):
     is_password_field: bool = False
     approval_id: Optional[str] = None
     confirm_token: Optional[str] = None
+
+
+class ScreenPermission(BaseModel):
+    """What the user allows on the screen right now. Only the switches in the app change it."""
+
+    session_active: bool = Field(default=False, description="A voice conversation is running, so the user can be asked")
+    screen_on: bool = Field(default=False, description="Pictures of the screen may be taken")
+    mode: ComputerUseMode = ComputerUseMode.DRY_RUN
 
 
 class ComputerUseResult(BaseModel):

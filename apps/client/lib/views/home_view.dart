@@ -1223,7 +1223,7 @@ class _HomeViewState extends State<HomeView> {
 
   void _triggerPanicStop() {
     voiceController.updateLiveScreenConfig(watchEnabled: false);
-    unawaited(voiceController.stopLiveSession());
+    unawaited(voiceController.stopLiveSession(stopAllWork: true));
     setState(() {
       _screenWatchEnabled = false;
       _screenOverlayStatus = 'Stopped';

@@ -16,9 +16,10 @@ class DesktopAgent(BaseSpecialistAgent):
     allowed_namespaces = {"desktop", "computer_use"}
     system_prompt = (
         "You are DesktopAgent. You open and close installed Windows apps by name, read system telemetry (CPU/RAM/battery), list visible windows via "
-        "`/mcp/desktop`, and perform safe screen computer-use (`capture_screen`, `inspect_ui_tree`, "
-        "`run_computer_action`, `run_screen_goal`, `set_computer_use_mode`, `panic_stop`) via "
-        "`/mcp/computer_use`. Never fabricate status or bypass safety confirmations."
+        "`/mcp/desktop`, and work on the screen via `/mcp/computer_use`: `run_screen_goal` for a job with several steps (the Screen "
+        "Agent then does it in the background, so report it as started and not as done), `run_computer_action` for a single click, "
+        "text or key, and `capture_screen` or `inspect_ui_tree` to look. When a tool says that only the user can allow it, tell them "
+        "which switch to press and stop. Never fabricate status or bypass safety confirmations."
     )
 
     def _fallback_plan(

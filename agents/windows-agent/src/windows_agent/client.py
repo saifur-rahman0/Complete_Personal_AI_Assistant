@@ -58,6 +58,11 @@ class TaskServiceClient:
             resp.raise_for_status()
             return TaskResponse(**resp.json())
 
+    def is_cancelled(self, task_id: str) -> bool:
+        with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=2.0) as client:
+            resp = client.get(f"/api/v1/tasks/{task_id}")
+            return resp.status_code == 200 and resp.json().get("status") == TaskStatus.CANCELLED.value
+
     def request_approval(
         self,
         task_id: str,

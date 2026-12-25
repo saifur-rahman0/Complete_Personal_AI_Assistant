@@ -160,7 +160,7 @@ class FileIndexStatsResponse(BaseModel):
     media_counts: Dict[str, int] = Field(default_factory=dict)
     last_indexed_at: Optional[datetime] = None
     paused: bool = False
-    online_embedding_enabled: bool = True
+    online_embedding_enabled: bool = Field(default=False, description="The user allows sending text and pictures of files to Gemini")
     include_paths: List[str] = Field(default_factory=list)
     exclude_paths: List[str] = Field(default_factory=list)
     rescan_requested: bool = False

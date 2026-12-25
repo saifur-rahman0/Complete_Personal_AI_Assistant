@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
@@ -17,6 +18,34 @@ from contracts.execution import UndoRecord, VerificationStatus, VerifiedActionRe
 from windows_agent.verification.verifier import ActionVerifier, action_verifier
 
 logger = logging.getLogger("windows_agent.undo")
+
+# Values of the `undone` column.
+_ACTIVE = 0
+_UNDONE = 1
+_SET_ASIDE = 2  # could not be undone; a plain undo no longer stops at it
+
+
+@dataclass
+class _Rollback:
+    """What became of one record: the answer for the user, and how the record is kept."""
+
+    result: VerifiedActionResult
+    state: int
+    gone: bool = False
+    payload: Optional[Dict[str, Any]] = None
+
+
+def _done(message: str, undo_id: Optional[str] = None) -> VerifiedActionResult:
+    return VerifiedActionResult(action="undo_last", status=VerificationStatus.DONE, message=message, undo_id=undo_id)
+
+
+def _failed(message: str, undo_id: Optional[str] = None) -> VerifiedActionResult:
+    return VerifiedActionResult(action="undo_last", status=VerificationStatus.FAILED, message=message, undo_id=undo_id)
+
+
+def _is_occupied(original: Path, current: Path) -> bool:
+    """Whether another file took the original place. A rename that only changed upper and lower case is the same file."""
+    return original.exists() and not original.samefile(current)
 
 
 class UndoStack:
@@ -135,130 +164,86 @@ class UndoStack:
         return out
 
     def undo_last(self, undo_id: Optional[str] = None) -> VerifiedActionResult:
-        """Rolls back the latest active record (or the specified undo_id) and verifies the outcome."""
+        """
+        Rolls back the latest active record (or the specified undo_id) and verifies the outcome.
+
+        Records whose files are gone are passed over, so they never block older ones. A record that cannot be undone
+        now, because something newer is in the way, is reported and set aside: the next plain undo takes the one before
+        it, and its undo_id still works once the way is free.
+        """
+        gone: List[str] = []
         with self._lock:
             with self._connect() as conn:
-                if undo_id:
-                    row = conn.execute(
-                        "SELECT * FROM undo_records WHERE id = ? AND undone = 0",
-                        (undo_id,),
-                    ).fetchone()
-                else:
-                    row = conn.execute(
-                        "SELECT * FROM undo_records WHERE undone = 0 ORDER BY created_at DESC LIMIT 1"
-                    ).fetchone()
+                while True:
+                    if undo_id:
+                        row = conn.execute(
+                            "SELECT * FROM undo_records WHERE id = ? AND undone != ?", (undo_id, _UNDONE)
+                        ).fetchone()
+                    else:
+                        row = conn.execute(
+                            "SELECT * FROM undo_records WHERE undone = ? ORDER BY created_at DESC LIMIT 1", (_ACTIVE,)
+                        ).fetchone()
+                    if not row:
+                        passed = f" The files of {len(gone)} earlier action(s) are gone." if gone else ""
+                        return _failed(f"No reversible action available to undo.{passed}")
 
-                if not row:
-                    return VerifiedActionResult(
-                        action="undo_last",
-                        status=VerificationStatus.FAILED,
-                        message="No reversible action available to undo.",
-                    )
+                    rec_id = str(row["id"])
+                    try:
+                        rollback = self._execute_rollback(rec_id, str(row["kind"]), json.loads(row["payload_json"] or "{}"))
+                    except Exception as exc:
+                        return _failed(f"Undo failed for '{rec_id}': {exc}", rec_id)
 
-                rec_id = str(row["id"])
-                kind = str(row["kind"])
-                payload = json.loads(row["payload_json"] or "{}")
-
-                try:
-                    result = self._execute_rollback(rec_id, kind, payload)
-                except Exception as exc:
-                    return VerifiedActionResult(
-                        action="undo_last",
-                        status=VerificationStatus.FAILED,
-                        message=f"Undo failed for '{rec_id}': {exc}",
-                        undo_id=rec_id,
-                    )
-
-                if result.status == VerificationStatus.DONE:
-                    conn.execute("UPDATE undo_records SET undone = 1 WHERE id = ?", (rec_id,))
+                    if rollback.payload is not None:
+                        conn.execute(
+                            "UPDATE undo_records SET payload_json = ? WHERE id = ?", (json.dumps(rollback.payload), rec_id)
+                        )
+                    conn.execute("UPDATE undo_records SET undone = ? WHERE id = ?", (rollback.state, rec_id))
                     conn.commit()
-                return result
+                    if rollback.gone and not undo_id:
+                        gone.append(rec_id)
+                        continue
+                    if gone:
+                        rollback.result.message += f" Passed over {len(gone)} newer action(s) whose files are gone."
+                    return rollback.result
 
-    def _execute_rollback(self, rec_id: str, kind: str, payload: Dict[str, Any]) -> VerifiedActionResult:
+    def _execute_rollback(self, rec_id: str, kind: str, payload: Dict[str, Any]) -> _Rollback:
         if kind in ("file_move", "file_rename"):
             src_orig = Path(payload["src"])
             dst_cur = Path(payload["dst"])
             if not dst_cur.exists():
-                return VerifiedActionResult(
-                    action="undo_last",
-                    status=VerificationStatus.FAILED,
-                    message=f"Cannot undo: '{dst_cur}' no longer exists.",
-                    undo_id=rec_id,
+                return _Rollback(_failed(f"Cannot undo: '{dst_cur}' no longer exists.", rec_id), _SET_ASIDE, gone=True)
+            if _is_occupied(src_orig, dst_cur):
+                return _Rollback(
+                    _failed(f"Cannot undo: there is another file at '{src_orig}' now. Nothing was changed.", rec_id), _SET_ASIDE
                 )
             src_orig.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(dst_cur), str(src_orig))
             res = self._verifier.verify_move(dst_cur, src_orig, undo_id=rec_id)
             res.action = "undo_last"
-            res.message = (
-                f"Undid {kind}: restored '{src_orig}'."
-                if res.status == VerificationStatus.DONE
-                else res.message
-            )
-            return res
+            done = res.status == VerificationStatus.DONE
+            if done:
+                res.message = f"Undid {kind}: restored '{src_orig}'."
+            return _Rollback(res, _UNDONE if done else _ACTIVE)
 
         if kind == "batch_move":
-            pairs = payload.get("pairs") or []
-            restored = 0
-            failed = 0
-            for pair in reversed(pairs):
-                orig = Path(pair["src"])
-                cur = Path(pair["dst"])
-                if not cur.exists():
-                    failed += 1
-                    continue
-                try:
-                    orig.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(cur), str(orig))
-                    if orig.exists() and not cur.exists():
-                        restored += 1
-                    else:
-                        failed += 1
-                except Exception:
-                    failed += 1
-            status = (
-                VerificationStatus.DONE
-                if failed == 0 and restored > 0
-                else (VerificationStatus.UNVERIFIED if restored > 0 else VerificationStatus.FAILED)
-            )
-            return VerifiedActionResult(
-                action="undo_last",
-                status=status,
-                message=f"Undid batch move: restored {restored} file(s), {failed} failed.",
-                undo_id=rec_id,
-                data={"restored": restored, "failed": failed},
-            )
+            return self._undo_batch(rec_id, payload.get("pairs") or [])
 
         if kind == "folder_create":
             fp = Path(payload["path"])
             if not fp.exists():
-                return VerifiedActionResult(
-                    action="undo_last",
-                    status=VerificationStatus.DONE,
-                    message=f"Folder '{fp}' was already removed.",
-                    undo_id=rec_id,
-                )
+                return _Rollback(_done(f"Folder '{fp}' was already removed.", rec_id), _UNDONE, gone=True)
             # Safe rollback: only remove if empty so user files are never silently wiped
             if any(fp.iterdir()):
-                return VerifiedActionResult(
-                    action="undo_last",
-                    status=VerificationStatus.FAILED,
-                    message=f"Cannot undo folder creation: '{fp}' is not empty.",
-                    undo_id=rec_id,
-                )
+                return _Rollback(_failed(f"Cannot undo folder creation: '{fp}' is not empty.", rec_id), _SET_ASIDE)
             fp.rmdir()
             res = self._verifier.verify_absent("undo_last", fp, message=f"Removed empty folder '{fp}'.")
             res.undo_id = rec_id
-            return res
+            return _Rollback(res, _UNDONE if res.status == VerificationStatus.DONE else _ACTIVE)
 
         if kind == "file_create":
             fp = Path(payload["path"])
             if not fp.exists():
-                return VerifiedActionResult(
-                    action="undo_last",
-                    status=VerificationStatus.DONE,
-                    message=f"File '{fp}' was already removed.",
-                    undo_id=rec_id,
-                )
+                return _Rollback(_done(f"File '{fp}' was already removed.", rec_id), _UNDONE, gone=True)
             # Never permanently unlink silently — move to safe local trash staging folder
             trash_dir = self.db_path.parent / "undo_trash"
             trash_dir.mkdir(parents=True, exist_ok=True)
@@ -266,35 +251,67 @@ class UndoStack:
             shutil.move(str(fp), str(trash_dst))
             res = self._verifier.verify_move(fp, trash_dst, undo_id=rec_id)
             res.action = "undo_last"
-            res.message = f"Moved created file '{fp.name}' to undo trash." if res.status == VerificationStatus.DONE else res.message
-            return res
+            done = res.status == VerificationStatus.DONE
+            if done:
+                res.message = f"Moved created file '{fp.name}' to undo trash."
+            return _Rollback(res, _UNDONE if done else _ACTIVE)
 
         if kind == "setting_change":
+            key = payload.get("key")
             if self._setting_applier is None:
-                return VerifiedActionResult(
-                    action="undo_last",
-                    status=VerificationStatus.UNVERIFIED,
-                    message=f"Setting '{payload.get('key')}' undo requires an active setting applier.",
-                    undo_id=rec_id,
-                )
-            ok = bool(self._setting_applier(str(payload["key"]), payload.get("prev")))
-            return VerifiedActionResult(
-                action="undo_last",
-                status=VerificationStatus.DONE if ok else VerificationStatus.FAILED,
-                message=(
-                    f"Restored setting '{payload.get('key')}' to '{payload.get('prev')}'."
-                    if ok
-                    else f"Failed to restore setting '{payload.get('key')}'."
-                ),
-                undo_id=rec_id,
-            )
+                res = _failed(f"Setting '{key}' undo requires an active setting applier.", rec_id)
+                res.status = VerificationStatus.UNVERIFIED
+                return _Rollback(res, _SET_ASIDE)
+            if self._setting_applier(str(payload["key"]), payload.get("prev")):
+                return _Rollback(_done(f"Restored setting '{key}' to '{payload.get('prev')}'.", rec_id), _UNDONE)
+            return _Rollback(_failed(f"Failed to restore setting '{key}'.", rec_id), _SET_ASIDE)
 
-        return VerifiedActionResult(
+        return _Rollback(_failed(f"Unsupported undo kind: '{kind}'.", rec_id), _SET_ASIDE)
+
+    def _undo_batch(self, rec_id: str, pairs: List[Dict[str, str]]) -> _Rollback:
+        """Restores every file it can. Files it could not restore stay in the record, so they can be tried again."""
+        restored = 0
+        missing = 0
+        occupied: List[Dict[str, str]] = []
+        stuck: List[Dict[str, str]] = []
+        for pair in reversed(pairs):
+            orig, cur = Path(pair["src"]), Path(pair["dst"])
+            if not cur.exists():
+                missing += 1
+                continue
+            if _is_occupied(orig, cur):
+                occupied.append(pair)
+                continue
+            try:
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(cur), str(orig))
+                restored += 1
+            except OSError as exc:
+                logger.warning("Could not restore '%s': %s", orig.name, exc)
+                stuck.append(pair)
+
+        remaining = [pair for pair in pairs if pair in occupied or pair in stuck]
+        failed = missing + len(remaining)
+        message = f"Undid batch move: restored {restored} file(s), {failed} failed."
+        if occupied:
+            message += f" Another file is now at '{occupied[0]['src']}'" + (
+                f" and {len(occupied) - 1} other place(s)." if len(occupied) > 1 else "."
+            )
+        if restored:
+            status = VerificationStatus.UNVERIFIED if failed else VerificationStatus.DONE
+        else:
+            status = VerificationStatus.FAILED
+        result = VerifiedActionResult(
             action="undo_last",
-            status=VerificationStatus.FAILED,
-            message=f"Unsupported undo kind: '{kind}'.",
+            status=status,
+            message=message,
             undo_id=rec_id,
+            data={"restored": restored, "failed": failed},
         )
+        if not remaining:
+            return _Rollback(result, _UNDONE if restored else _SET_ASIDE, gone=not restored)
+        # A file that is open in a program can be tried again at once; one that would overwrite another cannot.
+        return _Rollback(result, _ACTIVE if stuck and not occupied else _SET_ASIDE, payload={"pairs": remaining})
 
 
 undo_stack = UndoStack()

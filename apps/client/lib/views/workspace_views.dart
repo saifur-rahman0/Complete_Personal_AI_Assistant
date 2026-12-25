@@ -2005,8 +2005,8 @@ class _SettingsViewState extends State<SettingsView> {
           SwitchListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: const Text('Quota-Safe Cloud Embeddings', style: TextStyle(color: Colors.white, fontSize: 13)),
-            subtitle: Text('Enriches documents with 768d Gemini vectors at low RPM/RPD caps', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+            title: const Text('Send files to Gemini', style: TextStyle(color: Colors.white, fontSize: 13)),
+            subtitle: Text('Off: file text and pictures stay on this PC. On: Google gets them, for better search and photo descriptions', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
             value: stats.onlineEmbeddingEnabled,
             activeThumbColor: HudColors.teal,
             onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'online_embedding_enabled': v}),

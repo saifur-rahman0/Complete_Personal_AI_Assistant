@@ -13,8 +13,11 @@ from contracts.desktop.models import (
 )
 from windows_agent.actions.panic_guard import HardcodedSafetyGate
 
+_STOP_WORD = r"(?:stop|halt|abort|cancel|freeze|thamo|thamao|bondho\s*koro|থামো|থামাও|থাম|বন্ধ\s*(?:করো|কর)|বাদ\s*দাও)"
+_STOP_ALL = r"(?:all|everything|it|now|please|jarvis|সব|সবকিছু|সব\s*কিছু|সব\s*কাজ|জার্ভিস|shob|sob)"
+# The whole sentence has to be a stop: "stop the music" is a request of its own.
 _STOP_RE = re.compile(
-    r"^\s*(?:stop|halt|abort|cancel|freeze|থামো|থাম|বন্ধ\s*করো|বাদ\s*দাও)\s*[!।.]*\s*$",
+    rf"^\s*(?:{_STOP_ALL}[\s,]+)*{_STOP_WORD}(?:[\s,!।.]+(?:{_STOP_WORD}|{_STOP_ALL}))*\s*[!।.]*\s*$",
     re.IGNORECASE,
 )
 _REPEAT_RE = re.compile(

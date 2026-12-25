@@ -18,11 +18,13 @@ from decision_router.agents.file_agent import (
 from decision_router.activity import agent_activity
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
 from decision_router.agents.supervisor_brain import supervisor_brain
+from decision_router.classifiers.instant_grammar import instant_grammar
 from decision_router.classifiers.laya_classifier import neural_laya_classifier
 from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
 from decision_router.desktop_tool import build_desktop_payload
+from decision_router.jobs import jobs
 from decision_router.memory_deletion import is_yes, memory_deletions
 from decision_router.memory_tool import CHAT, MANAGE_MEMORY, is_memory_deletion_request, run_memory
 from decision_router.notes_tool import MANAGE_NOTES, is_note_request, note_title, run_notes
@@ -612,7 +614,26 @@ def _draw_visual(args: Dict[str, Any]) -> str:
     return visual.summary or f"Here it is in the Visual tab: {visual.title}"
 
 
+def _stop_background_work(prompt: str) -> Optional[DispatchResponse]:
+    """A typed "stop" stops what the agents are doing. None when it is something else, or when nothing is running."""
+    command = instant_grammar.parse(prompt)
+    if command is None or command.kind != "panic_stop":
+        return None
+    stopped = jobs.stop_all()
+    if not stopped:
+        return None
+    what = "\n".join(f"- {job.goal[:120]}" for job in stopped)
+    return DispatchResponse(
+        decision=RouteDecision(
+            intent=IntentType.GENERAL_QUERY, confidence=1.0, target_service="decision-router", agent_role=AgentRole.SUPERVISOR.value
+        ),
+        message=f"Stopped {len(stopped)} background job(s). Steps that were already done stay done.\n{what}",
+    )
+
+
 def _dispatch_prompt_inner(req: RouteRequest, *, allow_multi_agent: bool = True) -> DispatchResponse:
+    if allow_multi_agent and (stopped := _stop_background_work(req.prompt)):
+        return stopped
     if memory_deletions.is_waiting(CHAT) and is_yes(req.prompt):
         confirmed = RouteDecision(
             intent=IntentType.GENERAL_QUERY, confidence=1.0, target_service="automation-service",

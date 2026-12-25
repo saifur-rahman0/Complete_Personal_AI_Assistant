@@ -291,3 +291,121 @@ def test_resolve_screen_point():
     assert resolve_screen_point(1559, 499, normalized=True, geometry=(0, 0, 1920, 1080)) == (1559, 499)
     with pytest.raises(ValueError):
         resolve_screen_point(5000, 20, normalized=True, geometry=(0, 0, 1920, 1080))
+
+
+def _drive(done: list, **kwargs) -> ComputerUseDriver:
+    return ComputerUseDriver(
+        panic=PanicKillSwitch(release_fn=lambda: []),
+        bg_executor=lambda act, hwnd: (True, "bg ok"),
+        drive_executor=lambda act: (done.append((act.action.value, tuple(act.keys))) or True, "ok"),
+        cursor_pos_fn=lambda: (5, 5),
+        last_input_fn=lambda: 1000,
+        window_provider=lambda: [],
+        **kwargs,
+    )
+
+
+def _do(driver: ComputerUseDriver, action: ComputerUseActionType, **fields):
+    limits = {"own_window_allowed": fields.pop("own_window_allowed")} if "own_window_allowed" in fields else {}
+    return driver.execute(ComputerUseAction(action=action, mode=ComputerUseMode.DRIVE, **fields), **limits)
+
+
+def test_a_stop_lets_go_of_everything_that_is_held():
+    done: list = []
+    driver = _drive(done)
+    assert _do(driver, ComputerUseActionType.KEY_DOWN, keys=["Control"]).ok
+    assert _do(driver, ComputerUseActionType.MOUSE_DOWN, x=5, y=5).ok
+    driver.panic.trigger_abort("test")
+    assert done == [("key_down", ("ctrl",)), ("mouse_down", ()), ("mouse_up", ()), ("key_up", ("ctrl",))]
+    driver.release_held()
+    assert len(done) == 4
+
+
+@pytest.mark.parametrize(
+    ("held", "pressed"), [(["alt"], ["F4"]), (["Option"], ["f4"]), ([], ["alt+f4"]), (["control"], ["w"]), (["Shift"], ["Del"])]
+)
+def test_a_risky_combination_is_seen_however_it_is_pressed(held, pressed):
+    done: list = []
+    driver = _drive(done)
+    if held:
+        assert _do(driver, ComputerUseActionType.KEY_DOWN, keys=held).ok
+    for action in (ComputerUseActionType.PRESS_KEYS, ComputerUseActionType.KEY_DOWN):
+        assert _do(driver, action, keys=pressed).status == "confirmation_required"
+    assert len(done) == len(held)
+
+
+@pytest.mark.parametrize("action", ["triple_click", "middle_click", "mouse_down"])
+def test_new_clicks_are_checked_like_any_click(action):
+    from contracts.desktop.models import UIElementBox
+
+    done: list = []
+    send = UIElementBox(label="Send", control_type="button", left=0, top=0, right=10, bottom=10)
+    driver = _drive(done, element_at_fn=lambda _x, _y: send)
+    assert _do(driver, ComputerUseActionType(action), x=5, y=5).status == "confirmation_required"
+    assert done == []
+
+
+def test_the_model_cannot_press_allow_in_the_assistants_own_window():
+    from windows_agent.actions.ui_elements import FocusInfo
+
+    done: list = []
+    own = "Jarvis AI — Desktop Companion"
+    driver = _drive(done, title_at_fn=lambda x, _y: own if x > 50 else "Notepad", focus_fn=lambda: FocusInfo(window_title=own))
+    for blocked in (
+        {"action": ComputerUseActionType.CLICK, "x": 60, "y": 5},
+        {"action": ComputerUseActionType.DRAG, "x": 5, "y": 5, "x2": 60, "y2": 5},
+        {"action": ComputerUseActionType.PRESS_KEYS, "keys": ["space"]},
+    ):
+        assert _do(driver, own_window_allowed=False, **blocked).status == "blocked"
+    assert done == []
+    assert _do(driver, ComputerUseActionType.CLICK, x=5, y=5, own_window_allowed=False).ok
+    assert _do(driver, ComputerUseActionType.CLICK, x=60, y=5).ok  # the user asked for it by voice
+
+
+def test_keys_are_judged_by_the_window_that_will_get_them():
+    """A window named by its handle comes to the front first, so a terminal is seen before anything is typed."""
+    from windows_agent.actions.ui_elements import FocusInfo
+
+    done: list = []
+    front = {"class": "Notepad"}
+    driver = _drive(
+        done,
+        raise_window_fn=lambda _h: front.update({"class": "ConsoleWindowClass"}) or True,
+        focus_fn=lambda: FocusInfo(window_class=front["class"]),
+    )
+    assert _do(driver, ComputerUseActionType.TYPE_TEXT, text="dir", target_hwnd=7).status == "blocked"
+    assert done == []
+
+
+def test_every_new_action_becomes_real_windows_input(monkeypatch):
+    """Without Windows: the calls are written down instead of made."""
+    from windows_agent.actions import computer_use as module
+
+    sent: list = []
+
+    class _User32:
+        def SetCursorPos(self, x, y):
+            sent.append(("at", x, y))
+
+        def mouse_event(self, flags, _x, _y, data, _extra):
+            sent.append((hex(flags), data))
+
+        def keybd_event(self, vk, _scan, flags, _extra):
+            sent.append((hex(vk), flags))
+
+    monkeypatch.setattr(module.sys, "platform", "win32")
+    monkeypatch.setattr(module.ctypes, "windll", type("Dll", (), {"user32": _User32()})(), raising=False)
+    monkeypatch.setattr(module.time, "sleep", lambda _s: None)
+
+    def run(action, **fields):
+        sent.clear()
+        ok, _message = module._default_send_input_drive(ComputerUseAction(action=action, mode=ComputerUseMode.DRIVE, **fields))
+        assert ok
+        return list(sent)
+
+    A = ComputerUseActionType
+    assert run(A.TRIPLE_CLICK, x=1, y=2) == [("at", 1, 2)] + [("0x2", 0), ("0x4", 0)] * 3
+    assert run(A.MIDDLE_CLICK, x=1, y=2)[1:] == run(A.CLICK, x=1, y=2, button="middle")[1:] == [("0x20", 0), ("0x40", 0)]
+    assert run(A.MOUSE_DOWN, x=1, y=2)[1:] == [("0x2", 0)] and run(A.MOUSE_UP)[0] == ("0x4", 0)
+    assert run(A.KEY_DOWN, keys=["win"]) == [("0x5b", 0)] and run(A.KEY_UP, keys=["win"]) == [("0x5b", 2)]
+    assert run(A.SCROLL, dx=2) == [("0x1000", 240)] and run(A.SCROLL, dy=-1) == [("0x800", -120)]

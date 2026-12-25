@@ -1018,7 +1018,11 @@ class VoiceController extends ChangeNotifier {
     }
   }
 
-  Future<void> stopLiveSession() async {
+  /// Ends the voice conversation.
+  ///
+  /// With [stopAllWork] the server also stops what the agents are doing in the background. Without it that work goes
+  /// on, and its result is told in the next conversation.
+  Future<void> stopLiveSession({bool stopAllWork = false}) async {
     final wasLive = _isLiveSession;
     _isLiveSession = false;
     _liveGeneration++;
@@ -1050,6 +1054,7 @@ class VoiceController extends ChangeNotifier {
     _micStreamSub = null;
 
     try {
+      if (stopAllWork) _liveWs?.add(jsonEncode({'type': 'stop'}));
       _liveWs?.add(jsonEncode({'type': 'audio_end'}));
       await _liveWs?.close();
     } catch (_) {}

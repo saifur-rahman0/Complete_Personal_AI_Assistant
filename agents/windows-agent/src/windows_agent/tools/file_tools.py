@@ -6,7 +6,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from contracts.files.models import (
     FileActionResult,
@@ -53,6 +53,41 @@ CATEGORY_EXTENSIONS: Dict[str, List[str]] = {
     "sheets": [".xlsx", ".xls", ".csv"],
     "presentation": [".pptx", ".ppt"],
 }
+
+
+def _means_folder(raw: str | Path, dest: Path, source: Path) -> bool:
+    """Whether a destination that may not exist yet names a folder, and not a new name for the file."""
+    if dest.exists():
+        return dest.is_dir()
+    if str(raw).rstrip().endswith(("/", "\\")):
+        return True
+    if dest.name.lower() == source.name.lower():
+        return False
+    # "Archive 2.0" and "Photos.2024" are folder names, not files of the type ".0" or ".2024".
+    return not dest.suffix or (dest.suffix[1:].isdigit() and dest.suffix != source.suffix)
+
+
+class _CopyStopped(Exception):
+    """The task was cancelled between two files."""
+
+
+def _copy_folder(source: Path, target: Path, *, overwrite: bool, is_stopped: Callable[[], bool]) -> Tuple[int, List[str]]:
+    """Copies a folder into `target`, which may exist. Returns the number of copied files and the files left alone."""
+    copied = 0
+    kept: List[str] = []
+
+    def copy_one(src: str, dst: str) -> str:
+        nonlocal copied
+        if is_stopped():
+            raise _CopyStopped()
+        if not overwrite and os.path.lexists(dst):
+            kept.append(str(Path(dst).relative_to(target.parent)))
+            return dst
+        copied += 1
+        return shutil.copy2(src, dst)
+
+    shutil.copytree(source, target, copy_function=copy_one, dirs_exist_ok=True)
+    return copied, kept
 
 
 def _text_in_pictures(path: Path, use_model: bool) -> str:
@@ -429,8 +464,12 @@ class FileTools:
         source_path: str | Path,
         destination_path: str | Path,
         overwrite: bool = False,
+        into_folder: bool = False,
     ) -> FileActionResult:
-        """Moves a single file safely after validating both source and destination."""
+        """
+        Moves a single file safely after validating both source and destination.
+        A destination folder that does not exist yet is created. `into_folder` says that it is one, whatever its name.
+        """
         src = validate_path(source_path, self.allowed_roots)
         if not src.exists():
             raise FileNotFoundError(f"Source file does not exist: '{src}'")
@@ -439,8 +478,7 @@ class FileTools:
 
         dest = validate_path(destination_path, self.allowed_roots)
 
-        # If destination is an existing directory, target is dest / src.name
-        if dest.is_dir():
+        if into_folder or _means_folder(destination_path, dest, src):
             dest = dest / src.name
 
         if dest.exists() and not overwrite:
@@ -523,6 +561,7 @@ class FileTools:
         pattern: Optional[str] = None,
         recursive: bool = True,
         overwrite: bool = False,
+        is_stopped: Callable[[], bool] = lambda: False,
     ) -> FileActionResult:
         """Safely copies one or more files or folders into destination_path."""
         sources = self.resolve_batch_sources(
@@ -536,7 +575,7 @@ class FileTools:
             raise FileNotFoundError("No matching source files or folders found to copy.")
 
         dest = validate_path(destination_path, self.allowed_roots)
-        treat_as_dir = (len(sources) > 1) or sources[0].is_dir() or not dest.suffix
+        treat_as_dir = (len(sources) > 1) or sources[0].is_dir() or _means_folder(destination_path, dest, sources[0])
         if treat_as_dir:
             dest.mkdir(parents=True, exist_ok=True)
         else:
@@ -544,7 +583,11 @@ class FileTools:
 
         copied: List[Dict[str, str]] = []
         skipped: List[str] = []
+        stopped = False
         for src in sources:
+            if is_stopped():
+                stopped = True
+                break
             target = (dest / src.name) if dest.is_dir() else dest
             if target.resolve() == src.resolve():
                 skipped.append(f"{src.name} (same source and destination)")
@@ -553,7 +596,16 @@ class FileTools:
                 skipped.append(f"{src.name} (already exists)")
                 continue
             if src.is_dir():
-                shutil.copytree(str(src), str(target), dirs_exist_ok=overwrite or target.exists())
+                existed = target.exists()
+                try:
+                    files, kept = _copy_folder(src, target, overwrite=overwrite, is_stopped=is_stopped)
+                except _CopyStopped:
+                    stopped = True
+                    skipped.append(f"{src.name} (stopped, copied in part)")
+                    break
+                skipped.extend(f"{name} (already exists)" for name in kept)
+                if existed and not files:
+                    continue
             else:
                 shutil.copy2(str(src), str(target))
             copied.append({"name": src.name, "source": str(src), "destination": str(target)})
@@ -566,6 +618,8 @@ class FileTools:
             msg = f"Copied {count} item{'s' if count != 1 else ''} into [{dest_folder.name}]({dest_folder})."
             if skipped:
                 msg += f" Skipped {len(skipped)} existing."
+        if stopped:
+            msg = f"Stopped. {msg}"
         return FileActionResult(
             action=FileActionType.COPY_FILE,
             success=count > 0 or bool(skipped),
@@ -575,6 +629,7 @@ class FileTools:
                 "destination": str(dest_folder),
                 "copied": copied,
                 "skipped": skipped,
+                "stopped": stopped,
             },
         )
 

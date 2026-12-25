@@ -20,12 +20,11 @@ class AgentSettings(BaseSettings):
     REMINDER_CHECK_SECONDS: float = 4.0
     ALLOWED_ROOT_PATHS: str = ""
 
-    # Background Cold File Indexer & Cloud Gemini Embeddings (zero local Ollama PC load)
+    # Background Cold File Indexer. Gemini gets nothing of any file before the user turns that on in the app.
     COLD_INDEXER_ENABLED: bool = True
     EMBEDDING_PROVIDER: str = "gemini"  # "gemini" (default, cloud 768d) | "ollama" | "none"
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
-    ONLINE_FILE_EMBEDDING: bool = True
     GEMINI_API_KEY: str | None = None
     GEMINI_MODEL: str = "gemini-flash-lite-latest"  # reads pictures the user asks about
     GEMINI_EMBED_MODEL: str = "gemini-embedding-2"

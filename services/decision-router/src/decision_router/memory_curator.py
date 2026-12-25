@@ -26,6 +26,7 @@ from contracts.memory.models import (
 from core_security.http_tls import shared_ssl_context
 from decision_router.classifiers.llm_extractor import format_local_datetime_context, llm_extractor
 from decision_router.config import settings
+from decision_router.jobs import check_stopped
 
 logger = logging.getLogger("decision_router.memory_curator")
 
@@ -243,6 +244,7 @@ class MemoryCurator:
         operations = tidy_operations(proposal, active_numbers, archive_numbers)
         if not operations:
             return False, "The tidy-up brought no usable result, so the memory was left as it is."
+        check_stopped()
         result = self._apply(operations, organized=True)
         after = [e for e in self._entries() if not e.archived and e.tier != MemoryTier.WORKING]
         return True, (

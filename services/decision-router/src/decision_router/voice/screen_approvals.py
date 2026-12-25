@@ -9,7 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import re
 import time
-from typing import Any, Optional, Set, Tuple
+from typing import Any, Callable, Optional, Set, Tuple
 import unicodedata
 from uuid import uuid4
 
@@ -42,6 +42,12 @@ class PendingAction:
     expires: float
     chat: str = ""  # the chat program a message is waiting in
     text: str = ""  # the message, as far as it is known
+    # Set when the screen agent waits for the answer and does the action itself. It hears False when nobody answers.
+    answer: Optional[Callable[[bool], None]] = None
+
+    def refuse(self) -> None:
+        if self.answer is not None:
+            self.answer(False)
 
 
 def _same_request(one: Any, other: Any) -> bool:
@@ -61,22 +67,42 @@ class ScreenApprovals:
     def ask(self, action: Any, *, chat: str = "", text: str = "") -> Tuple[PendingAction, bool]:
         """Registers an action that needs a yes. The second value is False when exactly this is already waiting."""
         self._drop_expired()
-        for waiting in self._pending.values():
+        for waiting in [p for p in self._pending.values() if p.answer is None]:
             # Clicking Send while Enter is already waiting would be the same message twice.
             same_message = bool(chat and text) and (waiting.chat, waiting.text) == (chat, text)
             if same_message or _same_request(waiting.action, action):
                 waiting.expires = time.monotonic() + _CONFIRM_SECONDS
                 return waiting, False
-        pending = PendingAction(f"confirm_{uuid4().hex[:10]}", action, time.monotonic() + _CONFIRM_SECONDS, chat, text)
+        return self._add(PendingAction(f"confirm_{uuid4().hex[:10]}", action, 0.0, chat, text)), True
+
+    def ask_for(self, action: Any, answer: Callable[[bool], None]) -> PendingAction:
+        """Registers a question whose answer goes to the one who asked. A spoken yes does not count for it."""
+        self._drop_expired()
+        return self._add(PendingAction(f"confirm_{uuid4().hex[:10]}", action, 0.0, answer=answer))
+
+    def _add(self, pending: PendingAction) -> PendingAction:
+        pending.expires = time.monotonic() + _CONFIRM_SECONDS
         self._pending[pending.confirm_id] = pending
         while len(self._pending) > _MAX_PENDING:
-            self._pending.popitem(last=False)
-        return pending, True
+            self._pending.popitem(last=False)[1].refuse()
+        return pending
+
+    @property
+    def any_waiting(self) -> bool:
+        self._drop_expired()
+        return bool(self._pending)
 
     def take(self, confirm_id: str) -> Optional[PendingAction]:
         """Removes a waiting action, so that it can run once at most. None when it is unknown or too old."""
         self._drop_expired()
         return self._pending.pop(confirm_id, None)
+
+    def drop_all(self) -> None:
+        """After a stop, pressing an older Allow button must do nothing."""
+        dropped = list(self._pending.values())
+        self._pending.clear()
+        for pending in dropped:
+            pending.refuse()
 
     def waiting_message(self) -> Optional[PendingAction]:
         """The message that a spoken yes would send. None when it is not clear which one is meant."""
@@ -94,4 +120,4 @@ class ScreenApprovals:
     def _drop_expired(self) -> None:
         now = time.monotonic()
         for confirm_id in [i for i, p in self._pending.items() if p.expires < now]:
-            del self._pending[confirm_id]
+            self._pending.pop(confirm_id).refuse()

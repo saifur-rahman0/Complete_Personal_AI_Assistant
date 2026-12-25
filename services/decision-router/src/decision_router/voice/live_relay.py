@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from collections import OrderedDict, deque
+from concurrent.futures import Future
 import json
 import logging
 from pathlib import Path
@@ -18,21 +19,26 @@ from fastapi import WebSocket, WebSocketDisconnect
 import httpx
 from core_security.http_tls import shared_ssl_context
 
+from contracts.desktop.models import ComputerUseMode, ScreenPermission
 from contracts.memory.models import MemoryCategory, MemoryTier
 from contracts.router.models import RouteRequest
 from contracts.tasks.models import AgentRole
 from decision_router.activity import agent_activity, screen_action_title
 from decision_router.agents.orchestrator import agent_orchestrator, character_store
+from decision_router.agents.screen_operator import screen_operator
 from decision_router.classifiers.llm_extractor import build_chat_system_prompt
 from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.skills import skill_registry
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
 from decision_router.form_tool import FORM_TOOLS, use_form
+from decision_router.jobs import STOPPED_MESSAGE, jobs
 from decision_router.memory_tool import MANAGE_MEMORY, MANAGE_MEMORY_TOOL, MEMORY_VOICE_RULE, TIDY, run_memory, tidy_memory
 from decision_router.notes_tool import MANAGE_NOTES, MANAGE_NOTES_TOOL, NOTES_VOICE_RULES, is_reading_notes, note_title, run_notes
 from decision_router.page_tool import READ_PAGE, READ_PAGE_TOOL, read_page_on_screen
 from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PLANNER_VOICE_RULES, is_reading, planner_title, run_planner, without_ids
+from decision_router.screen_control import clear_emergency_stop as _clear_emergency_stop, execute_screen_action as _execute_screen_action
+from decision_router.screen_host import ScreenHost, screen_hosts
 from decision_router.skill_tool import MANAGE_SKILL, MANAGE_SKILL_TOOL, SKILL_VOICE_RULE, is_reading_skills, run_skill, skill_title
 from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, is_drawing, make_and_publish, publish_visual
 from decision_router.voice.echo_guard import SelfEchoGuard
@@ -54,15 +60,15 @@ _UPSTREAM_READY_TIMEOUT_S = 15.0
 _WORKFLOW_SPOKEN_CHARS = 1800
 _MAX_WAIT_FOR_SPEECH_S = 20.0
 _MAX_IDENTICAL_CLICKS = 2
-_USER_BUSY_RETRIES = 3
 _SETTLE_S = 0.45
-_USER_BUSY_WAIT_S = 1.0
-_AFTER_ALLOW_WAIT_S = 4.0
 _SAME_MESSAGE_S = 20.0
 _SAME_CHANGE_S = 10.0
 _CLICK_EFFECT_S = 1.5
 _SPOKEN_YES_PAUSE_S = 1.2
+_STOP_PAUSE_S = 0.9
+_SAME_SENTENCE_S = 1.5
 _INSPECT_IMAGE_WIDTH = 1280
+_SCREEN_MODES = {mode.value for mode in ComputerUseMode}
 _LEARN_BEFORE_START_S = 4.0
 _AFTER_OPENING = (
     "Only the opening is done, and the page may still be loading: `wait_for` tells you when it is there. If the user also asked for something in it, such as writing a text, do it now with "
@@ -335,7 +341,7 @@ def build_live_setup_payload(
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
         "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), create folder (`create_folder`), copy files/folders (`copy_files`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
-        "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`).\n"
+        "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`). For a job that takes several steps in a program or website, call `run_screen_goal` once with the whole goal.\n"
         "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask once, as its message says; the result then arrives by itself. Never say a message was sent before a tool said so. You may look whenever it helps: `inspect_screen` turns **Screen** on by itself, so never ask the user to press it first. Only when it returns `consent_required`, tell the user what its message says. `set_screen_watch` turns Screen on or off when the user asks for that.\n"
         "- REAL LOOK RULE: Say what is on a page, in a feed or on the screen only after `inspect_screen` showed it to you in this turn. Opening a page or scrolling shows you nothing by itself. To go through a page: look, scroll, look again, up to five times, then name the real titles and sites you saw. `text_on_screen` holds the words of the front window, such as the names in a chat list: when the user asks who or what, answer with those names instead of saying it is unclear. Opening a search page is not research: read the results with `inspect_screen` and list them, or use `research_agent`.\n"
         "- YOUR POINTER: The teal arrow with the tag Jarvis on the screen is your own pointer, not a part of any program.\n"
@@ -620,9 +626,25 @@ def build_live_setup_payload(
                             },
                         },
                         {
+                            "name": "run_screen_goal",
+                            "description": (
+                                "Hand a whole job on the screen to the Screen Agent: something that takes several clicks and looks, "
+                                "in any program or website, e.g. 'In Paint, draw a house'. It sees the screen, works by itself in the "
+                                "background and asks the user before anything risky. For one single click or text use `computer_use_action`."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "goal": {"type": "STRING", "description": "Complete and in English, with every name and text it needs. It cannot hear the conversation."},
+                                    "user_agreed": {"type": "BOOLEAN", "description": "True only when the user just asked for it or said yes to it."},
+                                },
+                                "required": ["goal"],
+                            },
+                        },
+                        {
                             "name": "computer_use_action",
                             "description": (
-                                "Do one thing on the user's screen: `click`, `double_click`, `right_click`, `move`, `drag`, "
+                                "Do one thing on the user's screen: `click`, `double_click`, `triple_click`, `right_click`, `middle_click`, `move`, `drag`, "
                                 "`scroll`, `type_text`, `press_keys`, `focus_window`, `switch_tab` (an open browser tab), `wait_for` (until something "
                                 "with this name is on the screen) or `scroll_to` (scroll until it is visible). Name the target with `target_query` "
                                 "whenever it has a name; x/y (0..999 grid) are only for things without one. "
@@ -632,7 +654,7 @@ def build_live_setup_payload(
                             "parameters": {
                                 "type": "OBJECT",
                                 "properties": {
-                                    "action": {"type": "STRING", "description": "click | double_click | right_click | move | drag | scroll | type_text | press_keys | focus_window | switch_tab | wait_for | scroll_to"},
+                                    "action": {"type": "STRING", "description": "click | double_click | triple_click | right_click | middle_click | move | drag | scroll | type_text | press_keys | focus_window | switch_tab | wait_for | scroll_to"},
                                     "target_query": {"type": "STRING", "description": "Visible name of the button, icon, tab, field or window, e.g. 'Claude', 'New tab', 'Search'."},
                                     "x": {"type": "INTEGER", "description": "X on the normalized 0..999 grid."},
                                     "y": {"type": "INTEGER", "description": "Y on the normalized 0..999 grid."},
@@ -640,6 +662,7 @@ def build_live_setup_payload(
                                     "y2": {"type": "INTEGER", "description": "End Y, only for drag."},
                                     "intent": {"type": "STRING", "description": "Short reason explaining why this action is being taken."},
                                     "dy": {"type": "INTEGER", "description": "Scroll amount (negative = down, positive = up), also the direction of scroll_to. Older chat messages are up."},
+                                    "dx": {"type": "INTEGER", "description": "Sideways scroll amount (negative = left, positive = right)."},
                                     "text": {"type": "STRING"},
                                     "submit": {"type": "BOOLEAN", "description": "Only for type_text: press Enter afterwards."},
                                     "keys": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Pressed together, e.g. ['ctrl', 'c']. With a click: ['ctrl'] or ['shift'] is held, to pick several things."},
@@ -664,7 +687,7 @@ def build_live_setup_payload(
                         },
                         {
                             "name": "panic_stop",
-                            "description": "Emergency stop: immediately abort active Screen Agent actions and release held modifier keys.",
+                            "description": "Stop everything at once, when the user wants that: screen actions and all background work of the other agents.",
                             "parameters": {
                                 "type": "OBJECT",
                                 "properties": {
@@ -765,14 +788,6 @@ async def _connect_gemini_live(
     raise RuntimeError(f"All Gemini Live models failed to initialize: {last_err}")
 
 
-def _clear_emergency_stop() -> None:
-    """Allows screen actions again. Called when the user starts something new after a stop."""
-    from windows_agent.actions.panic_guard import panic_kill_switch
-
-    if panic_kill_switch.is_aborted:
-        panic_kill_switch.reset()
-
-
 def _screen_after_action() -> Dict[str, Any]:
     """What the user sees once the action has had a moment to take effect."""
     from windows_agent.actions.ui_elements import screen_state
@@ -804,30 +819,6 @@ def _nothing_changed(before: int) -> bool:
             return True
         time.sleep(0.3)
     return False
-
-
-def _execute_screen_action(action: Any, *, approved: bool = False) -> Any:
-    """Runs one screen action, waiting briefly when the user is moving the mouse. Blocks, so call it in a thread."""
-    from core_security.confirm_tokens import confirm_token_manager
-    from windows_agent.actions.computer_use import computer_use_driver, confirmation_details
-
-    result = None
-    for attempt in range(_USER_BUSY_RETRIES + 1):
-        if approved:
-            # The hand that pressed Allow is still on the mouse; that must not count as the user taking over.
-            computer_use_driver.wait_until_user_rests(_AFTER_ALLOW_WAIT_S)
-        elif attempt:
-            time.sleep(_USER_BUSY_WAIT_S)
-        if approved:
-            approval_id = f"screen_{uuid4().hex[:12]}"
-            token, _, _ = confirm_token_manager.mint(
-                approval_id=approval_id, action_type="computer_use", details=confirmation_details(action), ttl_seconds=30
-            )
-            action = action.model_copy(update={"approval_id": approval_id, "confirm_token": token})
-        result = computer_use_driver.execute(action)
-        if result.status != "paused_user_input":
-            break
-    return result
 
 
 def _chat_in_front() -> str:
@@ -896,7 +887,6 @@ async def relay_live_voice_session(
     # Bypass pure-Python PCM DSP during Gemini Live sessions so the asyncio event loop
     # is never blocked and the model's native breath/inflection is preserved.
     echo_guard = SelfEchoGuard()
-    bg_tasks: set[asyncio.Task[Any]] = set()
     tool_tasks: set[asyncio.Task[Any]] = set()
     turn_called_tool = False
     # True while waiting to see whether the model makes the tool call it was just asked for.
@@ -918,23 +908,42 @@ async def relay_live_voice_session(
     approvals = ScreenApprovals()
     last_typed = ""
     last_sent: Tuple[str, float] = ("", 0.0)
+    sentence = ""  # what the user has said since they were last silent
+    last_heard_at = 0.0
     words_since_question = ""  # what the user is saying, to recognise a spoken yes
     user_finished = True
     finished_turns = 0
+    loop = asyncio.get_running_loop()
     conversation_id = f"voice_{uuid4().hex[:8]}"
     _clear_emergency_stop()  # ending the previous session set it; a new session is a new request
 
     def _abort_active_screen_work(reason: str) -> None:
-        """Aborts any running computer-use session when user barges in or says 'stop'/'থামো'."""
+        """Aborts the screen action that runs right now. Nothing that was waiting for an Allow may run afterwards either."""
+        approvals.drop_all()
         try:
             from windows_agent.actions.panic_guard import panic_kill_switch
 
             panic_kill_switch.trigger_abort(reason=reason)
         except Exception:
             pass
-        for bt in list(bg_tasks):
-            if not bt.done():
-                bt.cancel()
+
+    async def _stop_all_work(reason: str) -> None:
+        """The user said stop: the screen, every job of every agent, and the tasks they still have in the queue."""
+        _abort_active_screen_work(reason)
+        stopped = jobs.stop_all()
+        for bt in list(_RUNNING_DELEGATES):
+            bt.cancel()
+        label = f"Stopped, with {len(stopped)} background job(s)" if stopped else "Stopped"
+        await client_ws.send_json({"type": "panic_stopped", "reason": reason, "label": label})
+
+    async def _stop_if_that_was_all(heard: str) -> None:
+        """
+        Speech arrives in pieces: "stop" can be the start of "stop the music", or the end of "don't stop". So the jobs
+        only stop once nothing follows. The screen stops at the first piece, since there every moment counts.
+        """
+        await asyncio.sleep(_STOP_PAUSE_S)
+        if heard == sentence:
+            await _stop_all_work("verbal_stop")
 
     async def _set_screen_watch(enabled: bool, *, user_agreed: bool) -> Optional[str]:
         """Turns the Screen switch on or off for the assistant. Returns why not when it may not turn it on."""
@@ -992,6 +1001,17 @@ async def relay_live_voice_session(
                 return False
 
         async def _bg_delegate() -> None:
+            try:
+                await _do_and_report()
+            except asyncio.CancelledError:
+                live_workflow_registry.finish(wid, "cancelled", STOPPED_MESSAGE)
+                live_workflow_registry.mark_delivered(wid)
+                await _notify_client({
+                    "type": "task_completed", "workflow_id": wid, "agent": role, "ok": False, "text": STOPPED_MESSAGE,
+                })
+                raise
+
+        async def _do_and_report() -> None:
             await _notify_client({
                 "type": "agent_update",
                 "workflow_id": wid,
@@ -1000,22 +1020,16 @@ async def relay_live_voice_session(
                 "goal": task_goal,
             })
             ok_flag = False
+
+            def _work() -> Dict[str, Any]:
+                if role == AgentRole.SCREEN_AGENT.value:
+                    return screen_operator.run(task_goal, correlation_id=wid)
+                if len(supervisor_brain.detect_compound_pipeline(task_goal, primary_role=role)) >= 2:
+                    return supervisor_brain.coordinate_compound_goal(task_goal, primary_role=role, correlation_id=wid)
+                return supervisor_brain.run_mcp_specialist(role, task_goal, correlation_id=wid)
+
             try:
-                pipeline = supervisor_brain.detect_compound_pipeline(task_goal, primary_role=role)
-                if len(pipeline) >= 2:
-                    out = await asyncio.to_thread(
-                        supervisor_brain.coordinate_compound_goal,
-                        task_goal,
-                        primary_role=role,
-                        correlation_id=wid,
-                    )
-                else:
-                    out = await asyncio.to_thread(
-                        supervisor_brain.run_mcp_specialist,
-                        role,
-                        task_goal,
-                        correlation_id=wid,
-                    )
+                out = await asyncio.to_thread(jobs.run, wid, role, task_goal, _work)
                 ok_flag = bool(out.get("ok"))
                 raw_summary = str(out.get("message") or "").strip()
                 if (raw_summary.startswith("{") and raw_summary.endswith("}")) or (
@@ -1025,9 +1039,6 @@ async def relay_live_voice_session(
                 else:
                     summary_txt = raw_summary or f"{role} finished without a result."
                 live_workflow_registry.finish(wid, "completed" if ok_flag else "needs_follow_up", summary_txt)
-            except asyncio.CancelledError:
-                live_workflow_registry.finish(wid, "cancelled", "Stopped by the user.")
-                raise
             except Exception as ex:
                 logger.warning("Background delegate '%s' failed: %s", role, ex)
                 summary_txt = f"{role} failed: {str(ex)[:260]}"
@@ -1063,9 +1074,7 @@ async def relay_live_voice_session(
                     live_workflow_registry.mark_delivered(wid)
 
         bg_t = asyncio.create_task(_bg_delegate())
-        bg_tasks.add(bg_t)
         _RUNNING_DELEGATES.add(bg_t)
-        bg_t.add_done_callback(bg_tasks.discard)
         bg_t.add_done_callback(_RUNNING_DELEGATES.discard)
 
     async with aiohttp.ClientSession() as session:
@@ -1208,6 +1217,15 @@ async def relay_live_voice_session(
             done = False
             if pending is None:
                 outcome = "The request had expired, so nothing was done."
+            elif pending.answer is not None:  # the screen agent waits for it, does it, and reports by itself
+                pending.answer(allowed)
+                await client_ws.send_json({
+                    "type": "screen_event",
+                    "event": "screen_action_executed",
+                    "label": "Allowed" if allowed else "Not allowed",
+                    "resolved_confirm_id": confirm_id,
+                })
+                return
             elif not allowed:
                 outcome = "The user pressed Deny, so nothing was done."
             else:
@@ -1228,6 +1246,56 @@ async def relay_live_voice_session(
             })
             await _wait_until_quiet()
             await _inject_system_turn(f"[SYSTEM UPDATE — screen action] {outcome} Tell the user in one short sentence.")
+
+        async def _show_goal_question(question: str, pending: PendingAction) -> None:
+            await client_ws.send_json({
+                "type": "screen_event",
+                "event": "safety_confirm_required",
+                "confirm_id": pending.confirm_id,
+                "label": question,
+                "requires_confirmation": True,
+            })
+            await _wait_until_quiet()
+            await _inject_system_turn(
+                f"[SYSTEM UPDATE — the Screen Agent waits for permission] {question}\n"
+                "Ask the user once, in a few words, to press Allow or Deny in the app. Do not call any tool."
+            )
+
+        def _ask_for_goal(action: Any, question: str) -> "Future[bool]":
+            """Called from the thread of the screen agent."""
+            answer: "Future[bool]" = Future()
+
+            def _settle(allowed: bool) -> None:
+                if not answer.done():
+                    answer.set_result(allowed)
+
+            def _open() -> None:
+                show = asyncio.create_task(_show_goal_question(question, approvals.ask_for(action, _settle)))
+                tool_tasks.add(show)
+                show.add_done_callback(tool_tasks.discard)
+
+            loop.call_soon_threadsafe(_open)
+            return answer
+
+        def _tell_goal_step(line: str) -> None:
+            """Called from the thread of the screen agent."""
+            event = {"type": "screen_event", "event": "screen_action_executed", "label": line[:300]}
+
+            def _show() -> None:
+                show = asyncio.create_task(client_ws.send_json(event))
+                tool_tasks.add(show)
+                show.add_done_callback(tool_tasks.discard)
+
+            loop.call_soon_threadsafe(_show)
+
+        def _screen_permission() -> ScreenPermission:
+            return ScreenPermission(
+                session_active=True,
+                screen_on=should_forward_live_screen_frame(
+                    screen_consent_granted=session_screen_consent, screen_watch_enabled=session_screen_watch
+                ),
+                mode=ComputerUseMode(session_screen_mode) if session_screen_mode in _SCREEN_MODES else ComputerUseMode.DRY_RUN,
+            )
 
         async def _check_spoken_yes(pending: PendingAction, heard: str) -> None:
             """Sends the waiting message when the user's whole sentence was a yes. Waits first, since a 'না' may still follow."""
@@ -1333,14 +1401,13 @@ async def relay_live_voice_session(
 
                         inst = instant_grammar.parse(typed)
                         if inst and inst.kind == "panic_stop":
-                            _abort_active_screen_work("verbal_stop")
-                            await client_ws.send_json({"type": "panic_stopped", "reason": "verbal_stop"})
+                            await _stop_all_work("verbal_stop")
                             continue
                         _clear_emergency_stop()
                         turn_user_buf.append(typed)
                         await _send_user_turn(typed)
                     elif ctype == "stop":
-                        _abort_active_screen_work("client_stop")
+                        await _stop_all_work("client_stop")
                         break
 
         async def _change_once(tool: str, args: Dict[str, Any], run: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
@@ -1586,7 +1653,7 @@ async def relay_live_voice_session(
                                     "name": fn_name,
                                     "response": {
                                         "ok": False,
-                                        "error": "You are the Screen Agent's hands: do it now with `inspect_screen` and `computer_use_action`.",
+                                        "error": "Use `run_screen_goal` for a job with several steps on the screen, or `computer_use_action` for a single one.",
                                     },
                                 })
                                 continue
@@ -1996,9 +2063,47 @@ async def relay_live_voice_session(
                                     "type": "screen_event", "event": "screen_action_executed", "label": response.pop("summary"),
                                 })
                             responses.append({"id": fn_id, "name": fn_name, "response": response})
+                        elif fn_name == "run_screen_goal":
+                            goal = str(args.get("goal") or "").strip()
+                            refusal = None
+                            if len(goal) < 3:
+                                refusal = "The goal is empty. Ask the user what to do."
+                            elif screen_operator.is_busy:
+                                refusal = "The Screen Agent still works on another goal. Wait for it, or call `panic_stop` when the user wants that."
+                            elif session_screen_mode != "drive":
+                                refusal = "Screen control is off. Only the user can turn it on: ask them to set Control in the top bar."
+                            else:
+                                refusal = await _set_screen_watch(True, user_agreed=args.get("user_agreed") is True)
+                            if refusal:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "started": False, "message": refusal}})
+                                continue
+                            wf_id = f"wf_{uuid4().hex[:8]}"
+                            _launch_bg_delegate(AgentRole.SCREEN_AGENT.value, goal, wf_id)
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {
+                                    "status": "running",
+                                    "workflow_id": wf_id,
+                                    "note": "The Screen Agent works on it now. You are told the result; until then do not say it is done, "
+                                    "and do not use the mouse or keyboard yourself.",
+                                },
+                            })
+                        elif fn_name == "computer_use_action" and screen_operator.is_busy:
+                            responses.append({
+                                "id": fn_id,
+                                "name": fn_name,
+                                "response": {
+                                    "ok": False,
+                                    "actually_executed": False,
+                                    "message": "The Screen Agent is using the mouse and keyboard for its goal, so nothing was done.",
+                                },
+                            })
                         elif fn_name == "computer_use_action":
+                            # While a question is open, the model must not be able to press Allow itself.
+                            limits = {"own_window_allowed": False} if approvals.any_waiting else {}
                             try:
-                                from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode
+                                from contracts.desktop.models import ComputerUseAction, ComputerUseActionType
                                 from windows_agent.actions.computer_use import resolve_screen_point
                                 from windows_agent.actions.gui_grounding import get_primary_screen_size
                                 from windows_agent.actions.panic_guard import SENDING
@@ -2025,6 +2130,7 @@ async def relay_live_voice_session(
                                     y=raw_y,
                                     x2=end_x,
                                     y2=end_y,
+                                    dx=int(args.get("dx") or 0),
                                     dy=int(args.get("dy") or 0),
                                     text=args.get("text"),
                                     keys=list(args.get("keys") or []),
@@ -2082,7 +2188,7 @@ async def relay_live_voice_session(
                                 action_title = screen_action_title(args)
                                 agent_orchestrator.mark_worker_started(AgentRole.SCREEN_AGENT.value, task_title=action_title)
                                 view_before = await asyncio.to_thread(_view_signature) if is_click else 0
-                                res = await asyncio.to_thread(_execute_screen_action, cu_act)
+                                res = await asyncio.to_thread(_execute_screen_action, cu_act, **limits)
                                 if (
                                     args.get("submit")
                                     and cu_act.action == ComputerUseActionType.TYPE_TEXT
@@ -2095,7 +2201,7 @@ async def relay_live_voice_session(
                                         keys=["enter"],
                                         target_label=intent_note or None,
                                     )
-                                    res = await asyncio.to_thread(_execute_screen_action, cu_act)
+                                    res = await asyncio.to_thread(_execute_screen_action, cu_act, **limits)
                                     res.message = f"{typed_message}. {res.message}"
                                 if args.get("text") and res.status in ("executed", "confirmation_required"):
                                     last_typed = str(args["text"])
@@ -2180,7 +2286,6 @@ async def relay_live_voice_session(
                                     agent_orchestrator.mark_worker_finished(AgentRole.SCREEN_AGENT.value, summary=str(e), failed=True)
                                 responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
                         elif fn_name == "set_computer_use_mode":
-                            from contracts.desktop.models import ComputerUseMode
                             from windows_agent.actions.panic_guard import panic_kill_switch
 
                             try:
@@ -2207,11 +2312,10 @@ async def relay_live_voice_session(
                                 responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": str(e)}})
                         elif fn_name == "panic_stop":
                             reason_s = str(args.get("reason") or "voice_panic_stop")
-                            _abort_active_screen_work(reason_s)
+                            await _stop_all_work(reason_s)
                             agent_orchestrator.mark_worker_finished(
                                 AgentRole.SCREEN_AGENT.value, summary=f"Stopped everything on the screen ({reason_s})", failed=True
                             )
-                            await client_ws.send_json({"type": "panic_stopped", "reason": reason_s})
                             responses.append({"id": fn_id, "name": fn_name, "response": {"ok": True, "aborted": True}})
                         else:
                             responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": f"There is no tool '{fn_name}'."}})
@@ -2241,7 +2345,7 @@ async def relay_live_voice_session(
         async def _pump_upstream(upstream: aiohttp.ClientWebSocketResponse) -> None:
             """Forwards Gemini events until this connection ends or has to be replaced."""
             nonlocal turn_called_tool, resume_handle, go_away_pending, nudge_pending, system_turn_pending
-            nonlocal words_since_question, user_finished, finished_turns, unanswered_calls
+            nonlocal words_since_question, user_finished, finished_turns, unanswered_calls, sentence, last_heard_at
             async for msg in upstream:
                 if msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
@@ -2277,11 +2381,17 @@ async def relay_live_voice_session(
                         else:
                             from decision_router.classifiers.instant_grammar import instant_grammar
 
-                            if (inst_tx := instant_grammar.parse(in_tx)) and inst_tx.kind == "panic_stop":
+                            now = time.monotonic()
+                            sentence = sentence + in_tx if now - last_heard_at < _SAME_SENTENCE_S else in_tx
+                            last_heard_at = now
+                            if any((cmd := instant_grammar.parse(s)) and cmd.kind == "panic_stop" for s in (in_tx, sentence)):
                                 _abort_active_screen_work("verbal_stop")
-                                await client_ws.send_json({"type": "panic_stopped", "reason": "verbal_stop"})
                             elif not turn_user_buf:
                                 _clear_emergency_stop()  # a new request after a stop
+                            if (cmd := instant_grammar.parse(sentence)) and cmd.kind == "panic_stop":
+                                stop_task = asyncio.create_task(_stop_if_that_was_all(sentence))
+                                tool_tasks.add(stop_task)
+                                stop_task.add_done_callback(tool_tasks.discard)
                             turn_user_buf.append(in_tx)
                             words_since_question = in_tx if user_finished else words_since_question + in_tx
                             user_finished = False
@@ -2415,7 +2525,8 @@ async def relay_live_voice_session(
         c2g = asyncio.create_task(_client_to_gemini())
         g2c = asyncio.create_task(_gemini_to_client())
         try:
-            with live_sessions.running():
+            host = ScreenHost(permission=_screen_permission, ask=_ask_for_goal, tell=_tell_goal_step)
+            with live_sessions.running(), screen_hosts.present(host):
                 done, pending = await asyncio.wait({c2g, g2c}, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
@@ -2424,6 +2535,7 @@ async def relay_live_voice_session(
                 if exc and not isinstance(exc, WebSocketDisconnect):
                     logger.debug("Live relay task exited: %s", exc)
         finally:
+            approvals.drop_all()
             for tool_task in list(tool_tasks):
                 tool_task.cancel()
             if not gemini_ws.closed:

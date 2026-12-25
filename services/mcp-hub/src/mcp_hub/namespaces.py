@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections import OrderedDict
 import threading
 import time
-from typing import Any, Dict, List, Optional
-from uuid import uuid4
+from typing import Any, Callable, Dict, List, Optional
 import httpx
 from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 
-from contracts.desktop.models import DesktopActionType
+from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode, DesktopActionType, ScreenPermission
 from core_security.confirm_tokens import confirm_token_manager
 from mcp_core.protocol import MCPStreamEvent, ToolCallResult
 from mcp_core.server import MCPNamespaceServer
@@ -65,6 +64,8 @@ def _enqueue_and_wait(
         "priority": priority,
         "agent_role": agent_role,
         "payload": {"action": action, **payload},
+        # Stopping the agent job cancels its tasks by this id.
+        "parent_job_id": correlation_id,
     }
     created = _http_post(settings.TASK_SERVICE_URL, "/api/v1/tasks", task_body, correlation_id=correlation_id, timeout=5.0)
     task_id = str(created.get("id") or "")
@@ -229,75 +230,76 @@ class _RememberFactArgs(BaseModel):
 
 
 class _WorkflowStartArgs(BaseModel):
-    agent_role: str
-    goal: str
-    payload: Dict[str, Any] = Field(default_factory=dict)
+    agent_role: str = Field(
+        ..., description="file_agent | desktop_agent | research_agent | scheduler_agent | memory_agent | supervisor (several agents in turn)"
+    )
+    goal: str = Field(..., min_length=3, max_length=2000)
+    payload: Dict[str, Any] = Field(default_factory=dict, description="Extra facts for the agent")
 
 
 class _WorkflowIdArgs(BaseModel):
-    workflow_id: str
+    workflow_id: str = Field(..., pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
 
-# ----------------------------- In-memory Workflow Tracker -----------------------------
+# ----------------------------- Workflows (they run in the decision router) -----------------------------
 
-class _WorkflowStore:
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self._items: Dict[str, Dict[str, Any]] = {}
+_WORKFLOWS_PATH = "/api/v1/router/workflows"
 
-    def start(self, agent_role: str, goal: str, payload: Dict[str, Any], *, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-        wf_id = f"wf_{uuid4().hex[:10]}"
-        now = datetime.now(timezone.utc).isoformat()
-        rec = {
-            "workflow_id": wf_id,
-            "agent_role": agent_role,
-            "goal": goal,
-            "payload": payload,
-            "status": "running",
-            "result": None,
-            "error": None,
-            "correlation_id": correlation_id,
-            "created_at": now,
-            "updated_at": now,
-        }
-        with self._lock:
-            self._items[wf_id] = rec
-        mcp_event_hub.publish(
-            MCPStreamEvent(
-                event_type="workflow_updated",
-                namespace="workflows",
-                tool="start_subagent_workflow",
-                correlation_id=correlation_id,
-                payload={"workflow_id": wf_id, "agent_role": agent_role, "status": "running"},
-            )
+
+def _workflow_result(record: Dict[str, Any], correlation_id: Optional[str]) -> ToolCallResult:
+    """What the router says about a workflow. Work that is not finished is never reported as done."""
+    status = str(record.get("status") or "unknown")
+    texts = {
+        "queued": "The agent has not started yet.",
+        "running": "The agent is still working on it.",
+        "cancelled": "Stopped by the user.",
+    }
+    mcp_event_hub.publish(
+        MCPStreamEvent(
+            event_type="workflow_updated",
+            namespace="workflows",
+            tool="workflow",
+            correlation_id=correlation_id,
+            payload={"workflow_id": record.get("workflow_id"), "agent_role": record.get("agent_role"), "status": status},
         )
-        return dict(rec)
+    )
+    return ToolCallResult(
+        ok=True, namespace="", tool="", data=record,
+        text=f"Workflow {record.get('workflow_id')} is {status}. {record.get('message') or texts.get(status, '')}".strip()[:2000],
+    )
 
-    def get(self, wf_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            rec = self._items.get(wf_id)
-            return dict(rec) if rec else None
 
-    def cancel(self, wf_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            rec = self._items.get(wf_id)
-            if not rec:
-                return None
-            rec["status"] = "cancelled"
-            rec["updated_at"] = datetime.now(timezone.utc).isoformat()
-            out = dict(rec)
-        mcp_event_hub.publish(
-            MCPStreamEvent(
-                event_type="workflow_updated",
-                namespace="workflows",
-                tool="cancel_workflow",
-                payload={"workflow_id": wf_id, "status": "cancelled"},
-            )
+def _start_workflow(a: _WorkflowStartArgs, correlation_id: Optional[str] = None) -> ToolCallResult:
+    body = {"agent_role": a.agent_role, "goal": a.goal, "context": a.payload}
+    return _workflow_result(
+        _http_post(settings.ROUTER_SERVICE_URL, _WORKFLOWS_PATH, body, correlation_id=correlation_id), correlation_id
+    )
+
+
+def _known_workflow(call: Callable[[], Dict[str, Any]], workflow_id: str, correlation_id: Optional[str]) -> ToolCallResult:
+    try:
+        return _workflow_result(call(), correlation_id)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 404:
+            raise
+        text = f"There is no workflow '{workflow_id}'."
+        return ToolCallResult(
+            ok=False, status="failed", namespace="", tool="", data={"found": False, "workflow_id": workflow_id}, text=text, error=text
         )
-        return out
 
 
-workflow_store = _WorkflowStore()
+def _get_workflow(a: _WorkflowIdArgs, correlation_id: Optional[str] = None) -> ToolCallResult:
+    path = f"{_WORKFLOWS_PATH}/{a.workflow_id}"
+    return _known_workflow(
+        lambda: _http_get(settings.ROUTER_SERVICE_URL, path, correlation_id=correlation_id), a.workflow_id, correlation_id
+    )
+
+
+def _cancel_workflow(a: _WorkflowIdArgs, correlation_id: Optional[str] = None) -> ToolCallResult:
+    path = f"{_WORKFLOWS_PATH}/{a.workflow_id}/cancel"
+    return _known_workflow(
+        lambda: _http_post(settings.ROUTER_SERVICE_URL, path, {}, correlation_id=correlation_id), a.workflow_id, correlation_id
+    )
 
 
 # ----------------------------- Namespace Factory -----------------------------
@@ -732,23 +734,21 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     )
     wfs.register_tool(
         "start_subagent_workflow",
-        "Register and start an async specialist sub-agent workflow.",
-        lambda a, correlation_id=None: workflow_store.start(
-            a.agent_role, a.goal, a.payload, correlation_id=correlation_id
-        ),
+        "Let a specialist agent work on a goal in the background. Returns at once with a workflow_id; ask for the outcome with get_workflow_status.",
+        _start_workflow,
         args_model=_WorkflowStartArgs,
     )
     wfs.register_tool(
         "get_workflow_status",
-        "Inspect the live state of a registered sub-agent workflow.",
-        lambda a, correlation_id=None: workflow_store.get(a.workflow_id) or {"found": False, "workflow_id": a.workflow_id},
+        "The real state of a workflow, and what the agent reported when it ended.",
+        _get_workflow,
         args_model=_WorkflowIdArgs,
         read_only=True,
     )
     wfs.register_tool(
         "cancel_workflow",
-        "Cancel an active sub-agent workflow.",
-        lambda a, correlation_id=None: workflow_store.cancel(a.workflow_id) or {"found": False, "workflow_id": a.workflow_id},
+        "Stop a running workflow, with the tasks it still has in the queue.",
+        _cancel_workflow,
         args_model=_WorkflowIdArgs,
     )
 
@@ -767,7 +767,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
 # ----------------------------- /mcp/computer_use -----------------------------
 
 class _SetModeArgs(BaseModel):
-    mode: str = Field(..., description="dry_run | guide | background | drive")
+    mode: str = Field(..., description="dry_run | guide | background | drive (the last two only when the user has set Control in the app)")
 
 
 class _SetExcludedAppsArgs(BaseModel):
@@ -779,7 +779,6 @@ class _SetExcludedAppsArgs(BaseModel):
 
 class _CaptureScreenArgs(BaseModel):
     monitor_index: int = Field(default=1, ge=1, le=8)
-    grant_consent: Optional[bool] = None
     include_unchanged: bool = False
     include_image: bool = True
 
@@ -810,10 +809,7 @@ class _ComputerActionArgs(BaseModel):
 
 
 class _ScreenGoalArgs(BaseModel):
-    goal: str = Field(..., min_length=1)
-    mode: Optional[str] = None
-    model_selector: Optional[str] = None
-    target_hwnd: Optional[int] = None
+    goal: str = Field(..., min_length=3, max_length=4000)
 
 
 class _PanicStopArgs(BaseModel):
@@ -849,8 +845,46 @@ class ComputerUseHubState:
 computer_use_hub_state = ComputerUseHubState()
 
 
+def _user_screen_permission(correlation_id: Optional[str]) -> ScreenPermission:
+    """What the user's switches in the app allow right now. Nothing, when nobody can tell."""
+    try:
+        data = _http_get(settings.ROUTER_SERVICE_URL, "/api/v1/router/screen/permission", correlation_id=correlation_id)
+        return ScreenPermission.model_validate(data)
+    except (httpx.HTTPError, ValueError):
+        return ScreenPermission()
+
+
+def _require_control(correlation_id: Optional[str]) -> None:
+    """A model calls these tools, so a mode in its arguments is a wish and not a permission."""
+    allowed = _user_screen_permission(correlation_id)
+    if not allowed.screen_on or allowed.mode != ComputerUseMode.DRIVE:
+        raise PermissionError(
+            "Only the user can allow this: a voice conversation has to run with Screen on and the mode set to Control in the top bar."
+        )
+
+
+class _StoppedRequests:
+    """
+    After a stop, the request that was running stays stopped, also when it calls again. A new request starts fresh.
+    Without this, one stop would block the screen tools for good.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._seen: "OrderedDict[str, None]" = OrderedDict()
+
+    def may_run(self, correlation_id: Optional[str], *, is_stopped: bool) -> bool:
+        if not correlation_id:
+            return not is_stopped
+        with self._lock:
+            is_new = correlation_id not in self._seen
+            self._seen[correlation_id] = None
+            while len(self._seen) > 500:
+                self._seen.popitem(last=False)
+        return is_new or not is_stopped
+
+
 def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
-    from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode
     from windows_agent.actions.computer_use import computer_use_driver, inspect_ui_tree
     from windows_agent.actions.panic_guard import HardcodedSafetyGate, panic_kill_switch
     from windows_agent.actions.screen_stream import screen_stream_service
@@ -862,11 +896,15 @@ def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
         on_event=on_ev,
     )
 
+    requests = _StoppedRequests()
+
     def _emit_cu(event_type: str, tool: str, correlation_id: Optional[str], payload: Dict[str, Any]) -> None:
         on_ev(MCPStreamEvent(event_type=event_type, namespace="computer_use", tool=tool, correlation_id=correlation_id, payload=payload))
 
     def _set_mode(a: _SetModeArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
         validated = ComputerUseMode(a.mode.strip().lower())
+        if validated in (ComputerUseMode.BACKGROUND, ComputerUseMode.DRIVE):
+            _require_control(correlation_id)
         with computer_use_hub_state._lock:
             computer_use_hub_state.mode = validated.value
         panic_kill_switch.reset()
@@ -888,12 +926,12 @@ def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
         return {"ok": True, **computer_use_hub_state.snapshot()}
 
     def _capture(a: _CaptureScreenArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-        if a.grant_consent is not None:
-            with computer_use_hub_state._lock:
-                computer_use_hub_state.screen_consent_granted = bool(a.grant_consent)
-            screen_stream_service.set_consent(bool(a.grant_consent))
-        if not computer_use_hub_state.screen_consent_granted:
-            raise PermissionError("Screen privacy consent is required before calling capture_screen.")
+        consent = _user_screen_permission(correlation_id).screen_on
+        with computer_use_hub_state._lock:
+            computer_use_hub_state.screen_consent_granted = consent
+        screen_stream_service.set_consent(consent)
+        if not consent:
+            raise PermissionError("Screen privacy consent is required before calling capture_screen: the user turns Screen on in the app.")
         pkt = screen_stream_service.capture_frame(
             monitor_index=a.monitor_index,
             include_unchanged=a.include_unchanged,
@@ -933,44 +971,25 @@ def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
             approval_id=a.approval_id,
             confirm_token=a.confirm_token,
         )
+        if eff_mode in (ComputerUseMode.BACKGROUND, ComputerUseMode.DRIVE):
+            _require_control(correlation_id)
+        if requests.may_run(correlation_id, is_stopped=panic_kill_switch.is_aborted) and panic_kill_switch.is_aborted:
+            panic_kill_switch.reset()
         _emit_cu("screen_action_planned", "run_computer_action", correlation_id, {"action": act.action.value, "mode": act.mode.value})
         risky, reason = HardcodedSafetyGate.evaluate(act)
         if risky and eff_mode in (ComputerUseMode.BACKGROUND, ComputerUseMode.DRIVE) and not act.confirm_token:
             _emit_cu("safety_confirm_required", "run_computer_action", correlation_id, {"action": act.action.value, "reason": reason})
-        res = computer_use_driver.execute(act)
+        res = computer_use_driver.execute(act, own_window_allowed=False)
         if res.annotation is not None:
             _emit_cu("guide_highlight", "run_computer_action", correlation_id, res.annotation.model_dump(mode="json"))
         _emit_cu("screen_action_executed", "run_computer_action", correlation_id, {"status": res.status, "ok": res.ok})
         return {"message": res.message, **res.model_dump(mode="json")}
 
-    def _run_goal(a: _ScreenGoalArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-        eff_mode = ComputerUseMode((a.mode or computer_use_hub_state.mode).strip().lower())
-        _emit_cu("screen_action_planned", "run_screen_goal", correlation_id, {"goal": a.goal, "mode": eff_mode.value})
-        task_res = _enqueue_and_wait(
-            f"Screen Goal: {a.goal[:60]}",
-            a.goal,
-            DesktopActionType.COMPUTER_USE.value,
-            {
-                "computer_use": {
-                    "action": "focus_window",
-                    "mode": eff_mode.value,
-                    "target_query": a.goal,
-                    "target_hwnd": a.target_hwnd or computer_use_hub_state.target_hwnd,
-                },
-                "model_selector": a.model_selector,
-            },
-            agent_role="desktop_agent",
-            wait_seconds=2.5,
-            correlation_id=correlation_id,
-        )
-        result = _task_result(task_res)
-        _emit_cu(
-            "screen_action_executed",
-            "run_screen_goal",
-            correlation_id,
-            {"goal": a.goal, "mode": eff_mode.value, "status": result.status, "ok": result.ok},
-        )
-        return result
+    def _run_goal(a: _ScreenGoalArgs, correlation_id: Optional[str] = None) -> Any:
+        """The router works on it: it has the loop with the model, and the conversation in which the user says yes or no."""
+        _require_control(correlation_id)
+        _emit_cu("screen_action_planned", "run_screen_goal", correlation_id, {"goal": a.goal})
+        return _start_workflow(_WorkflowStartArgs(agent_role="screen_agent", goal=a.goal), correlation_id)
 
     def _panic(a: _PanicStopArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
         released = panic_kill_switch.trigger_abort(reason=a.reason)
@@ -980,8 +999,8 @@ def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
     cu.register_tool("capture_screen", "Capture a downscaled, privacy-masked screen frame (requires screen_consent_granted).", _capture, args_model=_CaptureScreenArgs, read_only=True)
     cu.register_tool("inspect_ui_tree", "Inspect clickable UI Automation elements + bounding boxes.", _inspect, args_model=_InspectUIArgs, read_only=True)
     cu.register_tool("run_computer_action", "Execute one atomic computer-use action in active Freefall mode with safety gate.", _run_action, args_model=_ComputerActionArgs)
-    cu.register_tool("run_screen_goal", "Dispatch a visual screen goal in the configured Freefall mode.", _run_goal, args_model=_ScreenGoalArgs)
-    cu.register_tool("set_computer_use_mode", "Switch Freefall mode: dry_run | guide | background | drive.", _set_mode, args_model=_SetModeArgs)
+    cu.register_tool("run_screen_goal", "Hand a whole job on the screen to the Screen Agent. It runs in the background: the answer has a workflow_id for `get_workflow_status`.", _run_goal, args_model=_ScreenGoalArgs)
+    cu.register_tool("set_computer_use_mode", "Switch Freefall mode: dry_run | guide | background | drive. The last two only work when the user has set Control in the app.", _set_mode, args_model=_SetModeArgs)
     cu.register_tool("set_excluded_apps", "Configure excluded privacy apps/title patterns and optional single-app private scope.", _set_excluded, args_model=_SetExcludedAppsArgs)
     cu.register_tool("panic_stop", "Emergency stop: abort computer-use actions and release all held modifiers.", _panic, args_model=_PanicStopArgs)
 

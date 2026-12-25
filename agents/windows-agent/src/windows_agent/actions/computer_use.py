@@ -25,6 +25,7 @@ from core_security.confirm_tokens import ConfirmTokenManager, confirm_token_mana
 from windows_agent.actions.gui_grounding import WindowBox, ground_target, list_visible_windows
 from windows_agent.actions import forms, ui_elements
 from windows_agent.actions.jarvis_cursor import JarvisCursor, jarvis_cursor
+from windows_agent.actions.keys import split_keys
 from windows_agent.actions.panic_guard import (
     HardcodedSafetyGate,
     PanicKillSwitch,
@@ -67,6 +68,12 @@ _VK_MAP: Dict[str, int] = {
     ",": 0xBC,
     ".": 0xBE,
     "/": 0xBF,
+    ";": 0xBA,
+    "`": 0xC0,
+    "[": 0xDB,
+    "\\": 0xDC,
+    "]": 0xDD,
+    "'": 0xDE,
     **{chr(code + 32): code for code in range(0x41, 0x5B)},
     **{str(digit): 0x30 + digit for digit in range(10)},
     **{f"f{n}": 0x6F + n for n in range(1, 13)},
@@ -81,10 +88,19 @@ _USER_ACTIVE_WINDOW_MS = 1500
 _REST_MS = 600
 
 
-_CLICK_ACTIONS = {ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK}
-_POINTER_ACTIONS = _CLICK_ACTIONS | {ComputerUseActionType.MOVE}
+# How often each kind of click presses its button.
+_CLICK_COUNTS = {
+    ComputerUseActionType.CLICK: 1,
+    ComputerUseActionType.DOUBLE_CLICK: 2,
+    ComputerUseActionType.TRIPLE_CLICK: 3,
+    ComputerUseActionType.RIGHT_CLICK: 1,
+    ComputerUseActionType.MIDDLE_CLICK: 1,
+}
+# Holding the button down on something is the first half of a click, so it is checked like one.
+_CLICK_ACTIONS = {*_CLICK_COUNTS, ComputerUseActionType.MOUSE_DOWN}
+_POINTER_ACTIONS = _CLICK_ACTIONS | {ComputerUseActionType.MOVE, ComputerUseActionType.MOUSE_UP}
 _LOOKING_ACTIONS = {ComputerUseActionType.WAIT_FOR, ComputerUseActionType.SCROLL_TO, ComputerUseActionType.SWITCH_TAB}
-_KEYBOARD_ACTIONS = {ComputerUseActionType.TYPE_TEXT, ComputerUseActionType.PRESS_KEYS}
+_KEYBOARD_ACTIONS = {ComputerUseActionType.TYPE_TEXT, ComputerUseActionType.PRESS_KEYS, ComputerUseActionType.KEY_DOWN}
 _HELD_WITH_A_CLICK = {"ctrl": 0x11, "control": 0x11, "shift": 0x10}
 _DRAG_STEPS = 18
 _LOOK_AGAIN_S = 0.4
@@ -275,11 +291,15 @@ def confirmation_details(action: ComputerUseAction) -> Dict[str, Any]:
     }
 
 
+def _button_of(action: ComputerUseAction) -> str:
+    fixed = {ComputerUseActionType.RIGHT_CLICK: "right", ComputerUseActionType.MIDDLE_CLICK: "middle"}
+    return fixed.get(action.action, action.button)
+
+
 def _plan_events(action: ComputerUseAction) -> List[Dict[str, Any]]:
     a = action.action
-    if a in (ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK):
-        btn = "right" if a == ComputerUseActionType.RIGHT_CLICK else action.button
-        return [{"event": a.value, "x": action.x, "y": action.y, "button": btn}]
+    if a in _CLICK_ACTIONS or a == ComputerUseActionType.MOUSE_UP:
+        return [{"event": a.value, "x": action.x, "y": action.y, "button": _button_of(action)}]
     if a == ComputerUseActionType.MOVE:
         return [{"event": "move", "x": action.x, "y": action.y}]
     if a == ComputerUseActionType.DRAG:
@@ -288,8 +308,8 @@ def _plan_events(action: ComputerUseAction) -> List[Dict[str, Any]]:
         return [{"event": "scroll", "x": action.x, "y": action.y, "dx": action.dx, "dy": action.dy}]
     if a == ComputerUseActionType.TYPE_TEXT:
         return [{"event": "type_text", "length": len(action.text or ""), "redacted": action.is_password_field}]
-    if a == ComputerUseActionType.PRESS_KEYS:
-        return [{"event": "press_keys", "keys": list(action.keys)}]
+    if a in (ComputerUseActionType.PRESS_KEYS, ComputerUseActionType.KEY_DOWN, ComputerUseActionType.KEY_UP):
+        return [{"event": a.value, "keys": list(action.keys)}]
     if a == ComputerUseActionType.FOCUS_WINDOW:
         return [{"event": "focus_window", "target_query": action.target_query, "target_hwnd": action.target_hwnd}]
     return [{"event": a.value}]
@@ -309,7 +329,12 @@ def _default_post_message_bg(action: ComputerUseAction, hwnd: int) -> Tuple[bool
         return ((y & 0xFFFF) << 16) | (x & 0xFFFF)
 
     try:
-        if action.action == ComputerUseActionType.CLICK and action.x is not None and action.y is not None:
+        if (
+            action.action == ComputerUseActionType.CLICK
+            and _button_of(action) == "left"
+            and action.x is not None
+            and action.y is not None
+        ):
             hwnd, client_x, client_y = _child_at_point(hwnd, action.x, action.y)
             lp = _lparam(client_x, client_y)
             user32.PostMessageW(hwnd, WM_LBUTTONDOWN, 1, lp)
@@ -334,7 +359,7 @@ def _default_post_message_bg(action: ComputerUseAction, hwnd: int) -> Tuple[bool
             for vk in reversed(vks):
                 user32.PostMessageW(hwnd, WM_KEYUP, vk, 0)
             return True, f"Sent background keys {action.keys} to hwnd={hwnd}"
-        if action.action == ComputerUseActionType.SCROLL:
+        if action.action == ComputerUseActionType.SCROLL and not action.dx:
             delta = (int(action.dy or 0) * 120) & 0xFFFF
             wp = delta << 16
             lp = _lparam(int(action.x or 0), int(action.y or 0))
@@ -384,14 +409,21 @@ def _default_send_input_drive(action: ComputerUseAction) -> Tuple[bool, str]:
         return False, "drive SendInput requires Windows"
     user32 = ctypes.windll.user32
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
-    MOUSEEVENTF_WHEEL = 0x0800
+    buttons = {"left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040)}
+    MOUSEEVENTF_WHEEL, MOUSEEVENTF_HWHEEL = 0x0800, 0x1000
     KEYEVENTF_KEYUP = 0x0002
     try:
         if action.action == ComputerUseActionType.MOVE and action.x is not None and action.y is not None:
             user32.SetCursorPos(int(action.x), int(action.y))
             return True, f"Moved cursor to ({action.x}, {action.y})"
-        if action.action in (ComputerUseActionType.CLICK, ComputerUseActionType.DOUBLE_CLICK, ComputerUseActionType.RIGHT_CLICK):
+        if action.action in (ComputerUseActionType.MOUSE_DOWN, ComputerUseActionType.MOUSE_UP):
+            if action.x is not None and action.y is not None:
+                user32.SetCursorPos(int(action.x), int(action.y))
+                time.sleep(_POINTER_SETTLE_S)
+            holding = action.action == ComputerUseActionType.MOUSE_DOWN
+            user32.mouse_event(MOUSEEVENTF_LEFTDOWN if holding else MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+            return True, "Holding the left mouse button" if holding else "Released the left mouse button"
+        if action.action in _CLICK_COUNTS:
             if action.x is not None and action.y is not None:
                 user32.SetCursorPos(int(action.x), int(action.y))
                 time.sleep(_POINTER_SETTLE_S)  # apps such as Flutter need a hover event before the press
@@ -399,14 +431,13 @@ def _default_send_input_drive(action: ComputerUseAction) -> Tuple[bool, str]:
             for vk in held:
                 user32.keybd_event(vk, 0, 0, 0)
             try:
-                if action.action == ComputerUseActionType.RIGHT_CLICK or action.button == "right":
-                    user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
-                    user32.mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
-                else:
-                    clicks = 2 if action.action == ComputerUseActionType.DOUBLE_CLICK else 1
-                    for _ in range(clicks):
-                        user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
-                        user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+                button = _button_of(action)
+                if button not in buttons:
+                    return False, f"There is no mouse button '{button}'"
+                down, up = buttons[button]
+                for _ in range(_CLICK_COUNTS[action.action]):
+                    user32.mouse_event(down, 0, 0, 0, 0)
+                    user32.mouse_event(up, 0, 0, 0, 0)
             finally:
                 for vk in held:
                     user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
@@ -431,17 +462,23 @@ def _default_send_input_drive(action: ComputerUseAction) -> Tuple[bool, str]:
             if action.x is not None and action.y is not None:  # Windows scrolls what is under the mouse
                 user32.SetCursorPos(int(action.x), int(action.y))
                 time.sleep(_POINTER_SETTLE_S)
-            user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(action.dy or 0) * 120, 0)
-            return True, f"Scrolled dy={action.dy}"
-        if action.action == ComputerUseActionType.PRESS_KEYS and action.keys:
+            if action.dy or not action.dx:
+                user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(action.dy or 0) * 120, 0)
+            if action.dx:
+                user32.mouse_event(MOUSEEVENTF_HWHEEL, 0, 0, int(action.dx) * 120, 0)
+            return True, f"Scrolled dy={action.dy}" + (f" dx={action.dx}" if action.dx else "")
+        if action.action in (ComputerUseActionType.PRESS_KEYS, ComputerUseActionType.KEY_DOWN, ComputerUseActionType.KEY_UP) and action.keys:
             vks = [_VK_MAP.get(k.lower()) for k in action.keys]
             if any(v is None for v in vks):
                 return False, f"Unsupported key in {action.keys}"
-            for vk in vks:
-                user32.keybd_event(vk, 0, 0, 0)
-            for vk in reversed(vks):
-                user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
-            return True, f"Pressed keys {action.keys}"
+            if action.action != ComputerUseActionType.KEY_UP:
+                for vk in vks:
+                    user32.keybd_event(vk, 0, 0, 0)
+            if action.action != ComputerUseActionType.KEY_DOWN:
+                for vk in reversed(vks):
+                    user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+            done = {ComputerUseActionType.KEY_DOWN: "Holding", ComputerUseActionType.KEY_UP: "Released"}.get(action.action, "Pressed")
+            return True, f"{done} keys {action.keys}"
         if action.action == ComputerUseActionType.TYPE_TEXT and action.text:
             _send_unicode_text(action.text)
             return True, f"Typed {len(action.text)} char(s)"
@@ -485,6 +522,7 @@ class ComputerUseDriver:
         survey_fn: Optional[Callable[[str], Tuple[Optional[UIElementBox], int]]] = None,
         show_tab_fn: Optional[Callable[[Callable[[str], float]], Optional[str]]] = None,
         pointer: Optional[JarvisCursor] = None,
+        title_at_fn: Optional[Callable[[int, int], str]] = None,
     ) -> None:
         self.panic = panic
         self.gate = gate
@@ -508,10 +546,52 @@ class ComputerUseDriver:
         self._survey = survey_fn or (ui_elements.survey if self._is_live else (lambda _q: (None, 0)))
         self._show_tab = show_tab_fn or (ui_elements.show_tab if self._is_live else (lambda _m: None))
         self._pointer = pointer or (jarvis_cursor if self._is_live else None)
+        self._title_at = title_at_fn or (ui_elements.window_title_at if self._is_live else (lambda _x, _y: ""))
+        self._held_keys: List[str] = []  # pressed with key_down and not yet released
+        self._holds_button = False
+        self.panic.register_callback(lambda _reason: self.release_held())  # nothing may stay pressed after a stop
         self._form_hwnd = 0  # a window in which a form was filled in: Enter may submit it there
         self._expected_cursor: Optional[Tuple[int, int]] = None
         self._expected_input_tick: Optional[int] = None
         self._last_user_drift_check_ts: float = 0.0
+
+    def release_held(self) -> None:
+        """Lets go of every key and of the mouse button that an earlier action still holds."""
+        keys, self._held_keys = self._held_keys, []
+        holds_button, self._holds_button = self._holds_button, False
+        if holds_button:
+            self._drive_exec(ComputerUseAction(action=ComputerUseActionType.MOUSE_UP, mode=ComputerUseMode.DRIVE))
+        if keys:
+            self._drive_exec(
+                ComputerUseAction(action=ComputerUseActionType.KEY_UP, mode=ComputerUseMode.DRIVE, keys=list(reversed(keys)))
+            )
+
+    def _remember_held(self, action: ComputerUseAction) -> None:
+        if action.action == ComputerUseActionType.KEY_DOWN:
+            self._held_keys += [k for k in action.keys if k not in self._held_keys]
+        elif action.action == ComputerUseActionType.KEY_UP:
+            self._held_keys = [k for k in self._held_keys if k not in action.keys]
+        elif action.action in (ComputerUseActionType.MOUSE_DOWN, ComputerUseActionType.MOUSE_UP):
+            self._holds_button = action.action == ComputerUseActionType.MOUSE_DOWN
+
+    def _presses_own_button(self, action: ComputerUseAction) -> bool:
+        """True when this lands in the assistant's own window, where the user answers its questions."""
+        if action.action in _KEYBOARD_ACTIONS:
+            title = ui_elements.window_title(action.target_hwnd) if action.target_hwnd else self._focus().window_title
+            return ui_elements.is_assistant_window(title)
+        points = [(action.x, action.y), (action.x2, action.y2)]
+        if action.action not in _CLICK_ACTIONS | {ComputerUseActionType.DRAG, ComputerUseActionType.MOUSE_UP}:
+            return False
+        if points[0][0] is None:
+            points[0] = self._cursor_pos_fn() or (None, None)
+        return any(ui_elements.is_assistant_window(self._title_at(x, y)) for x, y in points if x is not None and y is not None)
+
+    def _goes_to_command_prompt(self, action: ComputerUseAction) -> bool:
+        if action.mode == ComputerUseMode.BACKGROUND and self._is_live and (hwnd := self._resolve_target_hwnd(action)):
+            return self.gate.is_command_prompt(
+                ui_elements.FocusInfo(window_class=ui_elements.window_class(hwnd), window_title=ui_elements.window_title(hwnd))
+            )
+        return self.gate.is_command_prompt(self._focus())
 
     def reset_drive_baseline(self) -> None:
         self._expected_cursor = self._cursor_pos_fn()
@@ -602,6 +682,10 @@ class ComputerUseDriver:
 
     def _evaluate_risk(self, action: ComputerUseAction) -> Tuple[bool, Optional[str]]:
         """Checks the request and also what is really on screen, because the model may mislabel its target."""
+        if action.action in (ComputerUseActionType.PRESS_KEYS, ComputerUseActionType.KEY_DOWN):
+            # Alt held down and then F4 closes the window just like both together.
+            held = [k for k in self._held_keys if k not in action.keys]
+            action = action.model_copy(update={"action": ComputerUseActionType.PRESS_KEYS, "keys": held + list(action.keys)})
         risky, reason = self.gate.evaluate(action)
         if risky:
             return risky, reason
@@ -704,7 +788,8 @@ class ComputerUseDriver:
         place = (named.center_x, named.center_y) if named else ui_elements.front_window_centre()
         return action.model_copy(update={"x": place[0], "y": place[1]}) if place else action
 
-    def execute(self, action: ComputerUseAction) -> ComputerUseResult:
+    def execute(self, action: ComputerUseAction, *, own_window_allowed: bool = True) -> ComputerUseResult:
+        """With `own_window_allowed=False`, nothing is pressed in the assistant's own window, such as an Allow button."""
         if action.action in _LOOKING_ACTIONS and not self.panic.is_aborted:
             if self._is_live:
                 self.panic.start_background_listener()
@@ -712,6 +797,8 @@ class ComputerUseDriver:
         if action.action == ComputerUseActionType.SCROLL and action.mode == ComputerUseMode.DRIVE:
             action = self._with_scroll_place(action)
         requested = action
+        if action.keys:
+            action = action.model_copy(update={"keys": split_keys(action.keys)})
         located_error: Optional[str] = None
         if not self.panic.is_aborted:
             action, located_error = self._locate(action)
@@ -779,10 +866,14 @@ class ComputerUseDriver:
                 annotation=ann,
             )
 
+        # The checks below look at the window in front, so the one that gets the keys has to be there already.
+        types_somewhere = action.mode == ComputerUseMode.DRIVE and action.action in _KEYBOARD_ACTIONS
+        if types_somewhere and action.target_hwnd and not self._detect_user_interference():
+            self._raise_window(action.target_hwnd)
+            self.reset_drive_baseline()
+
         # Typing into a named field: put the cursor there first, unless the user is busy with the mouse or keyboard.
         if action.mode == ComputerUseMode.DRIVE and action.action == ComputerUseActionType.TYPE_TEXT and action.target_query:
-            if action.target_hwnd:
-                self._raise_window(action.target_hwnd)
             if not self._detect_user_interference():
                 focused, names = self._focus_field(action.target_query)
                 if not focused:
@@ -802,7 +893,17 @@ class ComputerUseDriver:
         # 4. Hardcoded safety gate for background & drive modes
         if self._is_live:
             self.panic.start_background_listener()  # double Esc has to work whenever input can be sent
-        if action.action in _KEYBOARD_ACTIONS and self.gate.is_command_prompt(self._focus()):
+        if not own_window_allowed and self._presses_own_button(action):
+            return ComputerUseResult(
+                ok=False,
+                mode=action.mode,
+                action=action.action,
+                status="blocked",
+                message="That is the assistant's own window. Only the user presses buttons there, so nothing was done.",
+                planned_events=planned,
+                safety_reason="own_window",
+            )
+        if action.action in _KEYBOARD_ACTIONS and self._goes_to_command_prompt(action):
             return ComputerUseResult(
                 ok=False,
                 mode=action.mode,
@@ -888,7 +989,11 @@ class ComputerUseDriver:
         if action.target_hwnd and action.action != ComputerUseActionType.FOCUS_WINDOW:
             self._raise_window(action.target_hwnd)
 
+        if action.action == ComputerUseActionType.TYPE_TEXT and self._held_keys:
+            self.release_held()  # letters typed while Ctrl is down would be shortcuts
         ok_drv, msg_drv = self._drive_exec(action)
+        if ok_drv:
+            self._remember_held(action)
         if self._drive_exec is _default_send_input_drive:
             time.sleep(_POINTER_SETTLE_S)  # let Windows count our own input before it becomes the baseline
         if action.x is not None and action.y is not None and action.action != ComputerUseActionType.DRAG:

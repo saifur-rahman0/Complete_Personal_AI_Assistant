@@ -83,6 +83,10 @@ rabbitmq_data/
 *.db-wal
 *.db-shm
 
+# What the services write while they run: private conversations, file names and activity
+data/logs/
+services/gateway/chat_history.json
+
 # Local project docs and agent memory
 docs/
 AGENTS.md

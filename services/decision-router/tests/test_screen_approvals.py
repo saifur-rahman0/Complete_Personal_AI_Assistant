@@ -62,6 +62,7 @@ def test_one_allow_covers_the_chat_for_the_whole_conversation(monkeypatch, regis
         whatsapp.driver.statuses = ["confirmation_required"]
         await _until(lambda: len(_answers(up)) == 3)
         assert len(_questions(client)) == 1 and whatsapp.sends() == []
+        assert whatsapp.driver.own_window_allowed == [True, True, False]  # with an open question it cannot press Allow itself
 
         _send(client, type="screen_confirm", confirm_id=_questions(client)[0]["confirm_id"], allow=True)
         await _until(lambda: any("pressed Allow. Done" in t for t in up.user_turns()))

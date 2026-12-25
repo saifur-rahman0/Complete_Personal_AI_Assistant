@@ -104,6 +104,15 @@ def cancel_task(task_id: str) -> TaskResponse:
     return task
 
 
+@router.post(
+    "/jobs/{job_id}/cancel",
+    response_model=TaskListResponse,
+    summary="Cancel all unfinished tasks of one agent job",
+)
+def cancel_job(job_id: str) -> TaskListResponse:
+    return task_service.cancel_job(job_id)
+
+
 @router.delete(
     "/{task_id}",
     summary="Delete a task from the queue/history",

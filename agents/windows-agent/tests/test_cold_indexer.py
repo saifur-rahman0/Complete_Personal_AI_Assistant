@@ -61,7 +61,7 @@ def test_run_single_pass_drains_embeddings_before_disk_walk():
     indexer.running = True
     call_order = []
 
-    def _fake_embed(*, online_enabled: bool = True, max_batches: int = 3) -> int:
+    def _fake_embed(*, max_batches: int = 3) -> int:
         call_order.append("embed")
         return 0
 
@@ -84,6 +84,7 @@ def test_run_single_pass_drains_embeddings_before_disk_walk():
 
 def test_cloud_embedder_records_error_status_on_429():
     embedder = QuotaSafeCloudEmbedder()
+    embedder.online_allowed = True
     mock_resp = MagicMock()
     mock_resp.status_code = 429
     mock_resp.text = "Quota exceeded"
@@ -98,7 +99,6 @@ def test_cloud_embedder_records_error_status_on_429():
         chunk_text="hello world doc",
     )
     with (
-        patch("windows_agent.indexer.cold_indexer.settings.ONLINE_FILE_EMBEDDING", True),
         patch("windows_agent.indexer.cold_indexer.settings.EMBEDDING_PROVIDER", "gemini"),
         patch("windows_agent.indexer.cold_indexer.settings.GEMINI_API_KEY", "test-key"),
         patch("windows_agent.indexer.cold_indexer.httpx.Client", return_value=mock_client),
@@ -120,3 +120,38 @@ def test_somebody_who_talks_is_here(monkeypatch):
     assert not indexer._nobody_is_here()
     monkeypatch.setattr(module, "microphone_in_use", lambda: False)
     assert indexer._nobody_is_here()
+
+
+def _answer(data):
+    reply = MagicMock(status_code=200)
+    reply.json.return_value = data
+    client = MagicMock()
+    client.__enter__.return_value.get.return_value = reply
+    return client
+
+
+def test_no_file_text_goes_to_gemini_before_the_user_allows_it(monkeypatch):
+    module = sys.modules[ColdFileIndexer.__module__]
+    monkeypatch.setattr(module.settings, "EMBEDDING_PROVIDER", "gemini")
+    monkeypatch.setattr(module.settings, "GEMINI_API_KEY", "test-key")
+    indexer = ColdFileIndexer()
+    embedder = indexer._cloud_embedder
+    assert not embedder.can_embed_now()
+
+    def config(client):
+        monkeypatch.setattr(module.httpx, "Client", client)
+        return indexer._fetch_remote_config()["online_embedding_enabled"], embedder.can_embed_now()
+
+    with patch.object(type(module.settings), "save_index_preferences"):
+        assert config(lambda **_k: _answer({"online_embedding_enabled": True})) == (True, True)
+        assert config(lambda **_k: _answer({"online_embedding_enabled": False})) == (False, False)
+        config(lambda **_k: _answer({"online_embedding_enabled": True}))
+        # The service is down: nobody knows what the user wants, so nothing is sent.
+        assert config(MagicMock(side_effect=OSError("down"))) == (False, False)
+    assert embedder.get_status()["reason"] == "online_embedding_disabled"
+
+
+def test_a_model_on_this_pc_needs_no_permission(monkeypatch):
+    module = sys.modules[ColdFileIndexer.__module__]
+    monkeypatch.setattr(module.settings, "EMBEDDING_PROVIDER", "ollama")
+    assert QuotaSafeCloudEmbedder().can_embed_now()

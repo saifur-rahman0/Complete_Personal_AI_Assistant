@@ -138,7 +138,6 @@ def test_live_relay_non_blocking_delegate_to_agent():
     fake_ws = _FakeGeminiWs()
     with (
         patch("decision_router.voice.live_relay._connect_gemini_live", new=AsyncMock(return_value=(fake_ws, "gemini-4-live"))),
-        patch("decision_router.agents.supervisor_brain.supervisor_brain.register_mcp_workflow", return_value="wf_mock_1"),
         patch("decision_router.agents.registry.get_specialist_agent", return_value=_FakeSpecialist()),
         patch("decision_router.agents.orchestrator.agent_orchestrator.push_gateway_event"),
     ):
@@ -190,7 +189,6 @@ def test_supervisor_compound_handoff_logs_bus_messages_and_passes_context():
             return {"ok": True, "message": "Saved extracted CV facts cleanly."}
 
     with (
-        patch.object(brain, "register_mcp_workflow", return_value="wf_cmp_1"),
         patch("decision_router.agents.registry.get_specialist_agent", side_effect=lambda r: _StubAgent(r)),
     ):
         res = brain.coordinate_compound_goal(

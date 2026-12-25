@@ -1,6 +1,7 @@
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional
 from contracts.approvals.models import ApprovalResponse, ApprovalStatus
 from contracts.desktop.models import (
     AllowlistedCommandType,
@@ -29,6 +30,7 @@ from windows_agent.verification.verifier import ActionVerifier, action_verifier
 
 logger = logging.getLogger("windows_agent.executor")
 _MAX_COMMAND_OUTPUT_CHARS = 4000
+_STOP_CHECK_S = 1.0
 
 # Opening one of these runs a program instead of showing a document.
 _RUNNABLE_SUFFIXES = {
@@ -121,7 +123,10 @@ class TaskExecutor:
     def execute(self, task: TaskResponse) -> None:
         """Executes a single task dispatched to this Windows worker."""
         logger.info(f"Starting execution of task {task.id}: '{task.title}'")
-        self.client.update_task(task.id, status=TaskStatus.RUNNING)
+        started = self.client.update_task(task.id, status=TaskStatus.RUNNING)
+        if started is not None and started.status == TaskStatus.CANCELLED:
+            logger.info(f"Task {task.id} was cancelled while it waited; nothing was done.")
+            return
 
         try:
             payload = task.payload or {}
@@ -340,6 +345,23 @@ class TaskExecutor:
             result_data={"type": "find_in_files", "files": files},
         )
 
+    def _stop_check(self, task: TaskResponse) -> Callable[[], bool]:
+        """Tells long work whether its task was cancelled meanwhile. Asks at most once in `_STOP_CHECK_S`."""
+        asked_at = time.monotonic()
+        stopped = False
+
+        def is_stopped() -> bool:
+            nonlocal asked_at, stopped
+            if not stopped and time.monotonic() - asked_at >= _STOP_CHECK_S:
+                asked_at = time.monotonic()
+                try:
+                    stopped = self.client.is_cancelled(task.id)
+                except Exception as e:  # no answer is not a reason to leave work half done
+                    logger.debug("Could not ask whether task %s was cancelled: %s", task.id, e)
+            return stopped
+
+        return is_stopped
+
     def _handle_move(self, task: TaskResponse, payload: Dict[str, Any]) -> None:
         src = payload.get("source_path")
         src_list = payload.get("source_paths") or []
@@ -385,9 +407,14 @@ class TaskExecutor:
                     return
             moved_pairs = []
             errors: List[str] = []
+            is_stopped = self._stop_check(task)
+            stopped = False
             for s in sources:
+                if is_stopped():
+                    stopped = True
+                    break
                 try:
-                    res_m = self.tools.move_file(s, dest, overwrite=overwrite)
+                    res_m = self.tools.move_file(s, dest, overwrite=overwrite, into_folder=True)
                 except Exception as e:
                     errors.append(f"{Path(s).name}: {e}")
                     continue
@@ -401,8 +428,8 @@ class TaskExecutor:
             undo_id = self.undo.record_batch_move(moved_pairs, description=desc) if moved_pairs else None
             self.client.update_task(
                 task.id,
-                status=TaskStatus.FAILED if errors else TaskStatus.COMPLETED,
-                result_summary=f"Moved {len(moved_pairs)} of {len(sources)} item(s) to '{dest}'.",
+                status=TaskStatus.CANCELLED if stopped else TaskStatus.FAILED if errors else TaskStatus.COMPLETED,
+                result_summary=f"{'Stopped. ' if stopped else ''}Moved {len(moved_pairs)} of {len(sources)} item(s) to '{dest}'.",
                 error_message=f"{len(errors)} item(s) not moved: {'; '.join(errors[:3])}" if errors else None,
                 result_data={
                     "type": "move_result",
@@ -494,7 +521,9 @@ class TaskExecutor:
             pattern=payload.get("pattern"),
             recursive=bool(payload.get("recursive", True)),
             overwrite=overwrite,
+            is_stopped=self._stop_check(task),
         )
+        stopped = bool((result.details or {}).get("stopped"))
         copied_files = [
             {
                 "name": item["name"],
@@ -508,7 +537,7 @@ class TaskExecutor:
         self.index.note_visit(*(item["path"] for item in copied_files[:40]))
         self.client.update_task(
             task.id,
-            status=TaskStatus.COMPLETED if result.success else TaskStatus.FAILED,
+            status=TaskStatus.CANCELLED if stopped else TaskStatus.COMPLETED if result.success else TaskStatus.FAILED,
             result_summary=result.message,
             result_data={
                 "type": "copy_result",

@@ -194,7 +194,7 @@ class FileIndexStatsItem {
       mediaCounts: rawCounts.map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0)),
       lastIndexedAt: json['last_indexed_at'] as String?,
       paused: json['paused'] as bool? ?? false,
-      onlineEmbeddingEnabled: json['online_embedding_enabled'] as bool? ?? true,
+      onlineEmbeddingEnabled: json['online_embedding_enabled'] as bool? ?? false,
       includePaths: (json['include_paths'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
       excludePaths: (json['exclude_paths'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
       rescanRequested: json['rescan_requested'] as bool? ?? false,

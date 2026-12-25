@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from core_security.confirm_tokens import confirm_token_manager
@@ -99,8 +100,25 @@ def test_mcp_confirm_token_enforced_on_privileged_tools():
     assert r_ok.json()["result"]["ok"] is True
 
 
-def test_mcp_workflow_tools_and_sse_events():
+def test_mcp_workflow_tools_and_sse_events(monkeypatch):
     client = TestClient(app)
+    calls = []
+
+    def record(status, message=None):
+        return {"workflow_id": "wf_1", "agent_role": "file_agent", "goal": "find pdfs", "status": status, "message": message}
+
+    def post(_base, path, body, **_kwargs):
+        calls.append((path, body))
+        return record("cancelled" if path.endswith("/cancel") else "queued")
+
+    def get(_base, path, **_kwargs):
+        if path.endswith("wf_unknown"):
+            request = httpx.Request("GET", "http://router" + path)
+            raise httpx.HTTPStatusError("404", request=request, response=httpx.Response(404, request=request))
+        return record("needs_follow_up", "No PDF was found.")
+
+    monkeypatch.setattr("mcp_hub.namespaces._http_post", post)
+    monkeypatch.setattr("mcp_hub.namespaces._http_get", get)
     r_start = client.post(
         "/mcp/workflows",
         json={
@@ -116,8 +134,10 @@ def test_mcp_workflow_tools_and_sse_events():
     )
     assert r_start.status_code == 200
     wf = r_start.json()["result"]["data"]
-    assert wf["status"] == "running"
-    assert wf["correlation_id"] == "corr-test-99"
+    # The hub hands it to the router, which has the agents, and never says that queued work is done.
+    assert calls == [("/api/v1/router/workflows", {"agent_role": "file_agent", "goal": "find pdfs", "context": {}})]
+    assert wf["status"] == "queued"
+    assert "not started yet" in r_start.json()["result"]["text"]
 
     r_get = client.post(
         "/mcp/workflows",
@@ -129,6 +149,11 @@ def test_mcp_workflow_tools_and_sse_events():
         },
     )
     assert r_get.json()["result"]["data"]["workflow_id"] == wf["workflow_id"]
+    assert "No PDF was found." in r_get.json()["result"]["text"]
+
+    unknown = {"name": "get_workflow_status", "arguments": {"workflow_id": "wf_unknown"}}
+    r_unknown = client.post("/mcp/workflows", json={"jsonrpc": "2.0", "id": "wf-9", "method": "tools/call", "params": unknown})
+    assert r_unknown.json()["result"]["ok"] is False
 
     r_cancel = client.post(
         "/mcp/workflows",
@@ -208,7 +233,78 @@ def test_mcp_computer_use_consent_modes_safety_and_panic():
     assert "panic_stopped" in recent_types
     # Restore clean state for sibling tests
     panic_kill_switch.reset()
+    screen_stream_service.set_private_scope()
     client.post(
         "/mcp/computer_use",
         json={"jsonrpc": "2.0", "id": "cu-6", "method": "tools/call", "params": {"name": "set_computer_use_mode", "arguments": {"mode": "dry_run"}}},
     )
+
+
+@pytest.fixture
+def user_allows(monkeypatch):
+    """The user's switches as the router reports them. The mouse is never moved."""
+    from types import SimpleNamespace
+
+    from contracts.desktop.models import ComputerUseResult
+    from windows_agent.actions.computer_use import computer_use_driver
+    from windows_agent.actions.panic_guard import panic_kill_switch
+
+    state = SimpleNamespace(answer={"screen_on": True, "mode": "drive"}, done=[], posted=[])
+
+    def get(_base, path, **_kwargs):
+        assert path == "/api/v1/router/screen/permission"
+        if state.answer is None:
+            raise httpx.ConnectError("the router does not run")
+        return state.answer
+
+    def execute(action, *, own_window_allowed):
+        assert own_window_allowed is False
+        status = "aborted" if panic_kill_switch.is_aborted else "executed"
+        state.done.append(status)
+        return ComputerUseResult(ok=status == "executed", mode=action.mode, action=action.action, status=status, message=status)
+
+    monkeypatch.setattr("mcp_hub.namespaces._http_get", get)
+    monkeypatch.setattr(
+        "mcp_hub.namespaces._http_post",
+        lambda _base, path, body, **_k: state.posted.append((path, body)) or {"workflow_id": "wf_9", "agent_role": "screen_agent", "goal": "g", "status": "queued"},
+    )
+    monkeypatch.setattr(computer_use_driver, "execute", execute)
+    panic_kill_switch.reset()
+    yield state
+    panic_kill_switch.reset()
+
+
+def _screen_tool(name, correlation_id="req-1", **arguments):
+    body = {"jsonrpc": "2.0", "id": "1", "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    return TestClient(app).post("/mcp/computer_use", json=body, headers={"X-Correlation-ID": correlation_id}).json()
+
+
+@pytest.mark.parametrize("answer", [None, {}, {"screen_on": True, "mode": "guide"}, {"screen_on": False, "mode": "drive"}])
+def test_a_model_cannot_give_itself_control_of_the_screen(user_allows, answer):
+    user_allows.answer = answer
+    for call in (
+        ("run_computer_action", {"action": "click", "x": 1, "y": 1, "mode": "drive"}),
+        ("run_computer_action", {"action": "click", "x": 1, "y": 1, "mode": "background"}),
+        ("set_computer_use_mode", {"mode": "drive"}),
+        ("run_screen_goal", {"goal": "Save the file"}),
+    ):
+        assert "Only the user can allow this" in _screen_tool(call[0], **call[1])["error"]["message"]
+    assert user_allows.done == user_allows.posted == []
+    if not (answer or {}).get("screen_on"):
+        assert "consent" in _screen_tool("capture_screen", grant_consent=True)["error"]["message"]
+
+
+def test_a_screen_goal_is_handed_to_the_screen_agent(user_allows):
+    result = _screen_tool("run_screen_goal", goal="Save the file")["result"]
+    assert result["data"]["workflow_id"] == "wf_9"
+    assert user_allows.posted == [("/api/v1/router/workflows", {"agent_role": "screen_agent", "goal": "Save the file", "context": {}})]
+
+
+def test_a_stop_ends_the_running_request_but_not_the_next_one(user_allows):
+    def click(request_id):
+        return _screen_tool("run_computer_action", request_id, action="click", x=1, y=1, mode="drive")["result"]["data"]["status"]
+
+    assert click("old") == "executed"
+    _screen_tool("panic_stop", "stopper")
+    assert click("old") == "aborted"
+    assert click("new") == "executed"

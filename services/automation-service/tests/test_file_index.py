@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
@@ -132,3 +133,19 @@ def test_file_index_api_routes(tmp_path, monkeypatch):
     assert patch_res.status_code == 200
     assert patch_res.json()["paused"] is True
     assert patch_res.json()["include_paths"] == [r"D:\Projects"]
+
+
+def test_sending_files_to_gemini_is_off_until_the_user_turns_it_on(tmp_path):
+    db = tmp_path / "old.db"
+    assert SqliteFileIndexRepository(db_path=db).get_stats().online_embedding_enabled is False
+
+    # A database from before the question was asked: the switch was on by default and has to go off once.
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE indexer_config DROP COLUMN online_allowed_at")
+        conn.execute("UPDATE indexer_config SET online_embedding_enabled = 1, paused = 1")
+    migrated = SqliteFileIndexRepository(db_path=db)
+    assert migrated.get_stats().online_embedding_enabled is False and migrated.get_stats().paused is True
+
+    # What the user chooses afterwards stays, also after a restart.
+    migrated.patch_config(FileIndexConfigPatch(online_embedding_enabled=True))
+    assert SqliteFileIndexRepository(db_path=db).get_stats().online_embedding_enabled is True

@@ -28,6 +28,7 @@ from decision_router.agents.orchestrator import agent_orchestrator
 from decision_router.agents.search_keywords import extract_search_keywords
 from decision_router.classifiers.llm_extractor import format_local_datetime_context, llm_extractor
 from decision_router.config import settings
+from decision_router.jobs import STOPPED_MESSAGE, JobStopped, check_stopped, current_job_id
 
 logger = logging.getLogger("decision_router.file_agent")
 
@@ -419,7 +420,9 @@ class AutonomousFileAgent:
             priority=TaskPriority.HIGH,
             agent_role=AgentRole.FILE_AGENT,
             payload={"action": action, **payload},
+            parent_job_id=current_job_id(),
         )
+        check_stopped()
         try:
             with httpx.Client(verify=shared_ssl_context(), base_url=self._task_url, timeout=5.0) as client:
                 resp = client.post("/api/v1/tasks", json=task_create.model_dump(mode="json"))
@@ -428,10 +431,13 @@ class AutonomousFileAgent:
                 deadline = time.time() + timeout_seconds
                 while time.time() < deadline:
                     time.sleep(0.15)
+                    check_stopped()
                     r = client.get(f"/api/v1/tasks/{created.id}")
                     if r.status_code == 200:
                         t = TaskResponse(**r.json())
-                        if t.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.AWAITING_APPROVAL):
+                        if t.status in (
+                            TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.AWAITING_APPROVAL, TaskStatus.CANCELLED
+                        ):
                             return t
         except Exception as e:
             logger.debug("Windows file task %s failed: %s", action, e)
@@ -709,6 +715,7 @@ class AutonomousFileAgent:
         last_task: Optional[TaskResponse] = None
         steps = 0
         while steps < self.MAX_BRAIN_STEPS:
+            check_stopped()
             steps += 1
             if self._tool_step_fn is not None:
                 step_res = self._tool_step_fn(system_prompt=sys_prompt, contents=contents, tools=_FILE_BRAIN_TOOLS)
@@ -755,6 +762,7 @@ class AutonomousFileAgent:
 
             fn_parts: List[Dict[str, Any]] = []
             for call in calls[:5]:
+                check_stopped()
                 cname = str(call.get("name") or "")
                 cargs = call.get("args") or {}
                 agent_orchestrator.mark_worker_started(
@@ -859,6 +867,9 @@ class AutonomousFileAgent:
                     correlation_id=correlation_id or job_id,
                 )
             return final_res
+        except JobStopped:
+            agent_orchestrator.mark_worker_finished(AgentRole.FILE_AGENT.value, summary=STOPPED_MESSAGE, failed=True)
+            raise
         except Exception as e:
             agent_orchestrator.mark_worker_finished(
                 AgentRole.FILE_AGENT.value,

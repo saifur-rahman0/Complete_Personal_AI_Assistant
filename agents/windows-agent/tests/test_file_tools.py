@@ -149,3 +149,49 @@ def test_search_files_prunes_heavy_dirs(sandbox_tools, tmp_path):
     assert names == {"good_clip.mp4", "movie.mkv"}
 
 
+
+
+def test_moving_into_a_folder_that_does_not_exist_creates_it(sandbox_tools, tmp_path):
+    for folder in ("New", "Archive 2.0", "deep/er"):
+        src = tmp_path / "report.pdf"
+        src.write_text("text")
+        sandbox_tools.move_file(src, tmp_path / folder)
+        assert (tmp_path / folder / "report.pdf").read_text() == "text"
+
+    src = tmp_path / "report.pdf"
+    src.write_text("text")
+    sandbox_tools.move_file(src, f"{tmp_path / 'my.files'}/")
+    assert (tmp_path / "my.files" / "report.pdf").exists()
+
+
+def test_moving_to_a_new_file_name_still_renames(sandbox_tools, tmp_path):
+    src = tmp_path / "report.pdf"
+    src.write_text("text")
+    sandbox_tools.move_file(src, tmp_path / "sub" / "final.pdf")
+    assert (tmp_path / "sub" / "final.pdf").is_file()
+
+    bare = tmp_path / "LICENSE"
+    bare.write_text("text")
+    sandbox_tools.move_file(bare, tmp_path / "other" / "LICENSE")
+    assert (tmp_path / "other" / "LICENSE").is_file()
+
+
+def test_copying_a_folder_keeps_existing_files_unless_overwrite(sandbox_tools, tmp_path):
+    src = tmp_path / "project"
+    (src / "docs").mkdir(parents=True)
+    (src / "docs" / "plan.txt").write_text("OLD")
+    (src / "docs" / "extra.txt").write_text("extra")
+    backup = tmp_path / "backup" / "project" / "docs"
+    backup.mkdir(parents=True)
+    (backup / "plan.txt").write_text("NEWER WORK")
+
+    res = sandbox_tools.copy_files(source_path=src, destination_path=tmp_path / "backup")
+    assert (backup / "plan.txt").read_text() == "NEWER WORK"
+    assert (backup / "extra.txt").read_text() == "extra"
+    assert res.affected_count == 1 and any("plan.txt" in name for name in res.details["skipped"])
+
+    again = sandbox_tools.copy_files(source_path=src, destination_path=tmp_path / "backup")
+    assert again.affected_count == 0 and len(again.details["skipped"]) == 2
+
+    sandbox_tools.copy_files(source_path=src, destination_path=tmp_path / "backup", overwrite=True)
+    assert (backup / "plan.txt").read_text() == "OLD"

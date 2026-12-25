@@ -237,12 +237,17 @@ class SqliteFileIndexRepository:
                         include_paths_json TEXT NOT NULL DEFAULT '[]',
                         exclude_paths_json TEXT NOT NULL DEFAULT '[]',
                         paused INTEGER NOT NULL DEFAULT 0,
-                        online_embedding_enabled INTEGER NOT NULL DEFAULT 1,
-                        rescan_requested INTEGER NOT NULL DEFAULT 0
+                        online_embedding_enabled INTEGER NOT NULL DEFAULT 0,
+                        rescan_requested INTEGER NOT NULL DEFAULT 0,
+                        online_allowed_at TEXT
                     )
                     """
                 )
-                conn.execute("INSERT OR IGNORE INTO indexer_config (id) VALUES (1)")
+                if "online_allowed_at" not in {row["name"] for row in conn.execute("PRAGMA table_info(indexer_config)")}:
+                    # It used to be on without asking. From now on it is only on after the user turned it on.
+                    conn.execute("ALTER TABLE indexer_config ADD COLUMN online_allowed_at TEXT")
+                    conn.execute("UPDATE indexer_config SET online_embedding_enabled = 0")
+                conn.execute("INSERT OR IGNORE INTO indexer_config (id, online_embedding_enabled) VALUES (1, 0)")
                 conn.commit()
 
     def get_fingerprints(self, device_id: str, paths: List[str]) -> Dict[str, FileFingerprintEntry]:
@@ -817,7 +822,7 @@ class SqliteFileIndexRepository:
             media_counts={r["media_kind"]: int(r["c"]) for r in kind_rows},
             last_indexed_at=_parse_iso(last_row["ts"]) if last_row and last_row["ts"] else None,
             paused=bool(cfg["paused"]) if cfg else False,
-            online_embedding_enabled=bool(cfg["online_embedding_enabled"]) if cfg else True,
+            online_embedding_enabled=bool(cfg["online_embedding_enabled"]) if cfg else False,
             include_paths=json.loads(cfg["include_paths_json"]) if cfg else [],
             exclude_paths=json.loads(cfg["exclude_paths_json"]) if cfg else [],
             rescan_requested=bool(cfg["rescan_requested"]) if cfg else False,
@@ -836,8 +841,8 @@ class SqliteFileIndexRepository:
                     conn.execute("UPDATE indexer_config SET paused = ? WHERE id = 1", (1 if patch.paused else 0,))
                 if patch.online_embedding_enabled is not None:
                     conn.execute(
-                        "UPDATE indexer_config SET online_embedding_enabled = ? WHERE id = 1",
-                        (1 if patch.online_embedding_enabled else 0,),
+                        "UPDATE indexer_config SET online_embedding_enabled = ?, online_allowed_at = ? WHERE id = 1",
+                        (int(patch.online_embedding_enabled), datetime.now(timezone.utc).isoformat() if patch.online_embedding_enabled else None),
                     )
                 if patch.trigger_rescan is True:
                     conn.execute("UPDATE indexer_config SET rescan_requested = 1 WHERE id = 1")

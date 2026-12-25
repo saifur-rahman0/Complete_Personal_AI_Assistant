@@ -26,6 +26,7 @@ from contracts.router.models import IntentType, RouteDecision, RouteRequest
 from contracts.tasks.models import AgentRole, TaskPriority
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
+from decision_router.jobs import in_this_job
 
 logger = logging.getLogger("decision_router.agents")
 
@@ -634,7 +635,7 @@ class AgentOrchestrator:
                     "task": None,
                 }
 
-        futures = [self._pool.submit(_exec_one, role) for role in roles]
+        futures = [self._pool.submit(in_this_job(_exec_one), role) for role in roles]
         results = [f.result() for f in futures]
         lines = [f"**{r['label']}**: {r['message']}" for r in results if r.get("message")]
         primary_task = next((r["task"] for r in results if r.get("task") is not None), None)

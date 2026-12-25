@@ -11,6 +11,7 @@ import time
 from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
 
 from contracts.desktop.models import ComputerUseAction, ComputerUseActionType
+from windows_agent.actions.keys import canonical_key
 
 if TYPE_CHECKING:
     from windows_agent.actions.ui_elements import FocusInfo
@@ -253,7 +254,7 @@ class HardcodedSafetyGate:
 
         # Inspect key combinations (Ctrl+Q, Alt+F4, Ctrl+W, Shift+Delete, etc.)
         if action.action == ComputerUseActionType.PRESS_KEYS and action.keys:
-            norm = {k.strip().lower().replace("control", "ctrl") for k in action.keys if k.strip()}
+            norm = {canonical_key(k) for k in action.keys if k.strip()}
             for combo, reason in _RISKY_KEY_COMBOS:
                 if all(k in norm for k in combo):
                     return True, reason

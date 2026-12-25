@@ -22,6 +22,7 @@ from decision_router.agents.orchestrator import agent_orchestrator, character_st
 from decision_router.classifiers.llm_extractor import format_local_datetime_context, llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
+from decision_router.jobs import STOPPED_MESSAGE, JobStopped, check_stopped, in_this_job
 from decision_router.skills import skill_registry
 
 logger = logging.getLogger("decision_router.supervisor")
@@ -457,38 +458,28 @@ class SupervisorBrain:
             timeout=12.0,
         )
 
-    def register_mcp_workflow(self, agent_role: str, goal: str, correlation_id: str) -> Optional[str]:
-        """Registers a tracked workflow on `/mcp/workflows` (best-effort when mcp-hub is online)."""
-        try:
-            from mcp_core import MCPClientHub
-
-            hub = MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=0.8)
-            res = hub.call_tool(
-                "workflows",
-                "start_subagent_workflow",
-                {"agent_role": agent_role, "goal": goal},
-                allowed_namespaces={"workflows"},
-                correlation_id=correlation_id,
-            )
-            if res.ok and isinstance(res.data, dict):
-                return str(res.data.get("workflow_id") or "") or None
-        except Exception as e:
-            logger.debug("MCP workflow registration skipped: %s", e)
-        return None
-
-    def run_mcp_specialist(self, role: str, instruction: str, *, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-        """Runs one of the 5 independent MCP-scoped specialist agents with strict honesty reporting."""
+    @staticmethod
+    def _run_agent(role: str, goal: str, *, context: Optional[Dict[str, Any]] = None, correlation_id: str) -> Dict[str, Any]:
+        """Runs one specialist. When the user stops the job, the agent is not left behind as 'working'."""
         from decision_router.agents.registry import get_specialist_agent
 
+        check_stopped()
+        extra = {"context": context} if context else {}
+        try:
+            return get_specialist_agent(role).run(goal, correlation_id=correlation_id, **extra)
+        except JobStopped:
+            agent_orchestrator.mark_worker_finished(role, summary=STOPPED_MESSAGE, failed=True)
+            raise
+
+    def run_mcp_specialist(
+        self, role: str, instruction: str, *, context: Optional[Dict[str, Any]] = None, correlation_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Runs one of the 5 independent MCP-scoped specialist agents with strict honesty reporting."""
         corr = correlation_id or f"sup_{uuid4().hex[:8]}"
-        wf_id = self.register_mcp_workflow(role, instruction, corr)
         agent_orchestrator.send_agent_message(
             AgentRole.SUPERVISOR.value, role, instruction, kind="handoff", correlation_id=corr
         )
-        specialist = get_specialist_agent(role)
-        out = specialist.run(instruction, correlation_id=corr)
-        if wf_id:
-            out["workflow_id"] = wf_id
+        out = self._run_agent(role, instruction, context=context, correlation_id=corr)
         agent_orchestrator.send_agent_message(
             role,
             AgentRole.SUPERVISOR.value,
@@ -531,6 +522,7 @@ class SupervisorBrain:
         goal: str,
         *,
         primary_role: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None,
         correlation_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
@@ -538,15 +530,12 @@ class SupervisorBrain:
         or research_agent -> scheduler_agent) logging full inter-agent bus messages and passing
         real extracted output between stages.
         """
-        from decision_router.agents.registry import get_specialist_agent
-
         corr = correlation_id or f"cmp_{uuid4().hex[:8]}"
         pipeline = self.detect_compound_pipeline(goal, primary_role=primary_role)
         if len(pipeline) < 2:
             target = primary_role or (pipeline[0] if pipeline else AgentRole.FILE_AGENT.value)
-            return self.run_mcp_specialist(target, goal, correlation_id=corr)
+            return self.run_mcp_specialist(target, goal, context=context, correlation_id=corr)
 
-        wf_id = self.register_mcp_workflow(AgentRole.SUPERVISOR.value, f"{' -> '.join(pipeline)}: {goal[:100]}", corr)
         agent_orchestrator.mark_worker_started(AgentRole.SUPERVISOR.value, task_id=corr, task_title=f"Compound: {' → '.join(pipeline)}")
         agent_orchestrator.log_trace(
             AgentRole.SUPERVISOR.value,
@@ -589,9 +578,12 @@ class SupervisorBrain:
                 kind="handoff",
                 correlation_id=corr,
             )
-            specialist = get_specialist_agent(role)
-            step_ctx = {"previous_agent_output": carried_context[:1200]} if carried_context else None
-            out = specialist.run(step_goal, context=step_ctx, correlation_id=corr)
+            step_ctx = {**(context or {}), **({"previous_agent_output": carried_context[:1200]} if carried_context else {})}
+            try:
+                out = self._run_agent(role, step_goal, context=step_ctx, correlation_id=corr)
+            except JobStopped:
+                agent_orchestrator.mark_worker_finished(AgentRole.SUPERVISOR.value, summary=STOPPED_MESSAGE, failed=True)
+                raise
             step_msg = str(out.get("message") or "").strip()
             step_ok = bool(out.get("ok"))
             if not step_ok:
@@ -626,7 +618,6 @@ class SupervisorBrain:
         )
         return {
             "ok": all_ok,
-            "workflow_id": wf_id,
             "pipeline": pipeline,
             "reports": reports,
             "message": combined,
@@ -784,7 +775,7 @@ class SupervisorBrain:
             with ThreadPoolExecutor(max_workers=min(4, len(tasks)), thread_name_prefix="sup-fanout") as pool:
                 futures = [
                     pool.submit(
-                        self._run_specialist,
+                        in_this_job(self._run_specialist),
                         str(t.get("role") or "file_agent"),
                         str(t.get("instruction") or ""),
                         correlation_id,

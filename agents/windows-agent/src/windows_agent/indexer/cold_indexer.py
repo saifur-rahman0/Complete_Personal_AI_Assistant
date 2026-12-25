@@ -81,6 +81,11 @@ def _is_low_priority_media_dir(name: str) -> bool:
     )
 
 
+def _online_allowed(cfg: Dict[str, Any]) -> bool:
+    """Whether the user turned on that Gemini gets the text and pictures of files."""
+    return cfg.get("online_embedding_enabled") is True
+
+
 class QuotaSafeCloudEmbedder:
     """
     Batches up to 40 document chunks per Gemini :batchEmbedContents API call (768d)
@@ -92,6 +97,8 @@ class QuotaSafeCloudEmbedder:
         self._lock = threading.Lock()
         self._last_call_mono: float = 0.0
         self._cooldown_until: float = 0.0
+        # The user's switch in the app, as last read from the automation service.
+        self.online_allowed = False
         self._day_key: str = ""
         self._daily_calls: int = 0
         self.last_status: Dict[str, Any] = {
@@ -113,11 +120,12 @@ class QuotaSafeCloudEmbedder:
                 "daily_calls": self._daily_calls,
                 "daily_cap": max(1, int(settings.EMBED_MAX_RPD)),
                 "api_key_configured": bool(settings.GEMINI_API_KEY),
-                "online_enabled": bool(settings.ONLINE_FILE_EMBEDDING),
+                "online_enabled": self.online_allowed,
             }
 
     def can_embed_now(self) -> bool:
-        if not settings.ONLINE_FILE_EMBEDDING:
+        # A model on this PC needs no permission; every other one gets the text of the files.
+        if (settings.EMBEDDING_PROVIDER or "ollama").strip().lower() == "gemini" and not self.online_allowed:
             with self._lock:
                 self.last_status.update({"state": "disabled", "reason": "online_embedding_disabled"})
             return False
@@ -412,12 +420,15 @@ class ColdFileIndexer:
                         "exclude_paths": data.get("exclude_paths", []),
                         "paused": bool(data.get("paused", False)),
                     })
+                    self._cloud_embedder.online_allowed = _online_allowed(data)
                     return data
         except Exception:
             pass
+        # Without an answer nobody knows what the user chose, so nothing leaves the PC.
+        self._cloud_embedder.online_allowed = False
         return {
             **settings.load_index_preferences(),
-            "online_embedding_enabled": settings.ONLINE_FILE_EMBEDDING,
+            "online_embedding_enabled": False,
             "rescan_requested": False,
         }
 
@@ -638,7 +649,7 @@ class ColdFileIndexer:
         stored = self._stored(path, st)
         if stored and (stored.file.metadata.get("read_by") == BY_MODEL or not use_model):
             return "\n".join(chunk.split("\n", 1)[-1] for chunk in stored.chunks)
-        online = use_model and bool(self._fetch_remote_config().get("online_embedding_enabled", True))
+        online = use_model and _online_allowed(self._fetch_remote_config())
         info, body = self._picture_content(path, st, classify_media_kind(path.suffix), use_model=online)
         return body if info.get("read_by") else ""
 
@@ -704,7 +715,7 @@ class ColdFileIndexer:
             try:
                 self._hand_in_visits()
                 cfg = self._fetch_remote_config()
-                online = bool(cfg.get("online_embedding_enabled", True))
+                online = _online_allowed(cfg)
                 visited = [] if cfg.get("paused") else self._unread(visited_only=True, limit=10)
                 for item in visited:
                     if not self.read_visited(Path(item.file_path), online=online):
@@ -781,8 +792,8 @@ class ColdFileIndexer:
             self._upload_batch(items)
         return len(items)
 
-    def process_pending_cloud_embeddings(self, *, online_enabled: bool = True, max_batches: int = 3) -> int:
-        if not online_enabled or not self._cloud_embedder.can_embed_now():
+    def process_pending_cloud_embeddings(self, *, max_batches: int = 3) -> int:
+        if not self._cloud_embedder.can_embed_now():
             return 0
         committed = 0
         for _ in range(max_batches):
@@ -924,10 +935,7 @@ class ColdFileIndexer:
                 pass
 
         # Drain pending 768d cloud embeddings FIRST so large photo walks never starve them
-        committed_early = self.process_pending_cloud_embeddings(
-            online_enabled=bool(cfg.get("online_embedding_enabled", True)),
-            max_batches=3,
-        )
+        committed_early = self.process_pending_cloud_embeddings(max_batches=3)
 
         roots, excludes = self.get_scan_roots(cfg)
         indexed_total = 0
@@ -983,10 +991,7 @@ class ColdFileIndexer:
             self._upload_batch(upsert_buf)
 
         # Follow-up drain for newly extracted document chunks
-        committed_late = self.process_pending_cloud_embeddings(
-            online_enabled=bool(cfg.get("online_embedding_enabled", True)),
-            max_batches=2,
-        )
+        committed_late = self.process_pending_cloud_embeddings(max_batches=2)
         committed_total = committed_early + committed_late
         emb_status = self._cloud_embedder.get_status()
         status_note = f" • embed={emb_status.get('state')}"
@@ -1006,20 +1011,12 @@ class ColdFileIndexer:
         """
         self._lower_thread_priority()
         time.sleep(8.0)
-        # Stop polling /pending-embeddings aggressively while in 429/error backoff or disabled
-        if not self._cloud_embedder.can_embed_now():
-            return
         while self.running:
             try:
-                if not self._cloud_embedder.can_embed_now():
-                    time.sleep(15.0)
-                    continue
+                # Asked first, so turning the switch in the app on or off works without a restart.
                 cfg = self._fetch_remote_config()
-                if not cfg.get("paused") and bool(cfg.get("online_embedding_enabled", False)):
-                    committed = self.process_pending_cloud_embeddings(
-                        online_enabled=True,
-                        max_batches=2,
-                    )
+                if not cfg.get("paused"):
+                    committed = self.process_pending_cloud_embeddings(max_batches=2)
                     if committed > 0:
                         logger.info("Independent embedding drain committed %d vector(s).", committed)
             except Exception as e:

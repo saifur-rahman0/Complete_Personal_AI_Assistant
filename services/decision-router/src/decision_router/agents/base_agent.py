@@ -12,6 +12,7 @@ from contracts.execution import TaintLevel
 from core_security.taint import filter_tools_for_taint, wrap_untrusted_content
 from decision_router.agents.orchestrator import agent_orchestrator
 from decision_router.config import settings
+from decision_router.jobs import check_stopped
 from mcp_core import MCPAccessDeniedError, MCPClientHub, ToolCallResult, ToolDefinition
 
 logger = logging.getLogger("decision_router.agents.base")
@@ -127,6 +128,7 @@ class BaseSpecialistAgent:
         correlation_id: Optional[str] = None,
     ) -> ToolCallResult:
         """Executes a single tool strictly within this agent's MCP namespace & taint boundary."""
+        check_stopped()
         if turn_taint == TaintLevel.UNTRUSTED:
             # Strip privileged tools when context contains untrusted content
             allowed_names = _filter_names_for_taint([tool_name], turn_taint)
@@ -233,6 +235,7 @@ class BaseSpecialistAgent:
         now_local = datetime.now().astimezone().isoformat()
 
         for step in range(1, self.max_steps + 1):
+            check_stopped()
             available_tool_names = sorted(_filter_names_for_taint([t.name for t in tools], turn_taint))
             tool_catalog_lines = [
                 f"- {t.namespace}.{t.name}: {t.description} (schema: {json.dumps(t.input_schema.get('properties', {}))})"

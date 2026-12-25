@@ -8,6 +8,7 @@ from contracts.desktop.models import ComputerUseAction, ComputerUseMode, Compute
 from contracts.router.models import IntentType, RouteDecision
 from decision_router.api.routes import route
 from decision_router.desktop_tool import build_desktop_payload
+from decision_router import screen_control
 from decision_router.voice import live_relay
 from test_live_relay_session import _run, _turn, _until, registry  # noqa: F401
 from windows_agent.actions import computer_use, ui_elements
@@ -28,13 +29,15 @@ class FakeDriver:
         self.seen: list[ComputerUseAction] = []
         self.statuses = list(statuses)
         self.done: list[ComputerUseAction] = []
+        self.own_window_allowed: list[bool] = []
         self.reason = "closing_window_alt_f4"
 
     def wait_until_user_rests(self, seconds: float) -> bool:
         return True
 
-    def execute(self, action: ComputerUseAction) -> ComputerUseResult:
+    def execute(self, action: ComputerUseAction, *, own_window_allowed: bool = True) -> ComputerUseResult:
         self.seen.append(action)
+        self.own_window_allowed.append(own_window_allowed)
         status = self.statuses.pop(0) if self.statuses else "executed"
         if status == "executed":
             self.done.append(action)
@@ -49,7 +52,7 @@ def driver(monkeypatch) -> FakeDriver:
     fake = FakeDriver()
     monkeypatch.setattr(computer_use, "computer_use_driver", fake)
     monkeypatch.setattr(ui_elements, "foreground_window", lambda: 42)
-    monkeypatch.setattr(live_relay, "_USER_BUSY_WAIT_S", 0.0)
+    monkeypatch.setattr(screen_control, "_USER_BUSY_WAIT_S", 0.0)
     return fake
 
 

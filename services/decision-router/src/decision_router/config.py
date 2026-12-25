@@ -31,6 +31,7 @@ class RouterSettings(BaseSettings):
     GEMINI_API_KEY: str | None = None
     GEMINI_MODEL: str = "gemini-flash-lite-latest"
     GEMINI_LIVE_MODEL: str = "gemini-4-live"
+    COMPUTER_USE_MODEL: str = "gemini-helium"  # works on the screen; see engines/gemini_interactions.py
     GEMINI_LIVE_API_VERSION: str = "v1beta"
     GATEWAY_URL: str = "http://127.0.0.1:8000"
     GROQ_API_KEY: str | None = None
