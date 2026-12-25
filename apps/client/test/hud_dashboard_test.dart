@@ -14,6 +14,11 @@ import 'package:personal_ai_assistant_apps/widgets/hud/command_hub.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_clock.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/land_outlines.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
+import 'package:personal_ai_assistant_apps/views/workspace_views.dart';
+import 'package:personal_ai_assistant_apps/widgets/app_header.dart';
+import 'package:personal_ai_assistant_apps/widgets/app_sidebar.dart';
+import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 
 /// The built-in test font is far wider than real text, so layout checks need the fonts the app really uses.
 const _windowsFonts = {
@@ -109,14 +114,14 @@ void main() {
           ),
         );
     await tester.pumpWidget(hub(const []));
-    await tester.tap(find.text('AGENTS'));
+    await tester.tap(find.text('Agents'));
     await tester.pump();
     expect(find.textContaining('appear here when the services are running'), findsOneWidget);
 
     await tester.pumpWidget(hub(const [
       AgentWorkerItem(role: 'file_agent', label: 'File Agent', state: 'working', currentTaskTitle: 'Sorting PDFs'),
     ]));
-    expect(find.text('WORKING'), findsOneWidget);
+    expect(find.text('Working'), findsOneWidget);
     expect(find.text('Sorting PDFs'), findsOneWidget);
   });
 
@@ -146,7 +151,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('ACTIVITY'));
+    await tester.tap(find.text('Activity'));
     await tester.pump();
     expect(find.textContaining('Screen Agent  Completed — Looked at the screen'), findsOneWidget);
   });
@@ -214,7 +219,7 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
-    expect(find.byTooltip('Quick Actions'), findsNWidgets(3));
+    expect(find.byTooltip('More actions'), findsNWidgets(3));
     expect(tester.getSize(find.text('Applicant_CV_final.pdf')).width, greaterThan(100));
   }, skip: !hasFonts);
 
@@ -227,20 +232,70 @@ void main() {
       await tester.pumpWidget(const JarvisAssistantApp());
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.takeException(), isNull);
-      if (size.width < 750) return;
-
-      for (final page in ['CHAT', 'TASKS', 'NOTES', 'AGENTS', 'FILES', 'SYSTEM', 'TOOLS', 'HOME']) {
-        await tester.tap(find.text(page).first);
-        await tester.pump(const Duration(milliseconds: 100));
+      final isPhone = size.width < 750;
+      for (final page in ['Chat', 'Tasks', 'Notes', 'Memory', 'Agents', 'Skills', 'Tools', 'Files', 'System', 'Settings', 'Home']) {
+        if (isPhone) {
+          await tester.tap(find.text('More'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+        // In a low window the menu scrolls; it has to rest before it can be pressed.
+        final menu = find.descendant(of: find.byType(AppSidebar), matching: find.byType(Scrollable));
+        await tester.drag(menu, const Offset(0, 600));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        final button = find.descendant(of: find.byType(AppSidebar), matching: find.text(page));
+        await tester.scrollUntilVisible(button, 80, scrollable: menu);
+        await tester.tap(button);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
         expect(tester.takeException(), isNull, reason: page);
-      }
-      for (final node in ['MEMORY', 'SKILLS', 'SETTINGS']) {
-        await tester.tap(find.text(node));
-        await tester.pump(const Duration(milliseconds: 100));
-        expect(tester.takeException(), isNull, reason: node);
-        await tester.tap(find.text('HOME'));
-        await tester.pump(const Duration(milliseconds: 100));
       }
     }, skip: !hasFonts);
   }
+
+  testWidgets('Screen control changes only to the mode that was picked', (tester) async {
+    final picked = <ComputerUseModeUi>[];
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: ScreenModeMenu(mode: ComputerUseModeUi.dryRun, onSelected: picked.add))),
+    );
+    await tester.tap(find.byType(ScreenModeMenu));
+    await tester.pumpAndSettle();
+    expect(picked, isEmpty, reason: 'opening the menu changes nothing');
+    for (final mode in ComputerUseModeUi.values) {
+      expect(find.text(mode.meaning), findsOneWidget);
+    }
+    await tester.tap(find.text(ComputerUseModeUi.guide.meaning));
+    await tester.pumpAndSettle();
+    expect(picked, [ComputerUseModeUi.guide]);
+  });
+
+  testWidgets('The security log shows a refusal as refused', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SystemIntegrationView(
+            clusterHealth: const {
+              'services': {
+                'web-research': {'status': 'unhealthy'},
+              },
+            },
+            pairedDevices: const [],
+            auditLogs: const [
+              {'status': 'SUCCESS', 'action': 'APPROVE_TASK', 'actor': 'desktop'},
+              {'status': 'REJECTED', 'action': 'DELETE_FILE', 'actor': 'phone'},
+            ],
+            onRefreshCluster: () {},
+            onOpenSync: () {},
+            onDispatchCommand: (_) {},
+          ),
+        ),
+      ),
+    );
+    Color? colorOf(String text) => tester.widget<Text>(find.text(text)).style?.color;
+    expect(colorOf('Has a problem'), HudColors.amber);
+    expect(find.text('Approve task'), findsOneWidget);
+    expect(colorOf('Done'), HudColors.green);
+    expect(colorOf('Refused'), HudColors.amber);
+  });
 }

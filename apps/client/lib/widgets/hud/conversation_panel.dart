@@ -44,9 +44,9 @@ class _ConversationPanelState extends State<ConversationPanel> {
             padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
             child: Row(
               children: [
-                HudTab(label: 'CHAT', selected: !_showReminders, onTap: () => setState(() => _showReminders = false)),
+                HudTab(label: 'Chat', selected: !_showReminders, onTap: () => setState(() => _showReminders = false)),
                 HudTab(
-                  label: 'REMINDERS',
+                  label: 'Reminders',
                   badge: open.length,
                   selected: _showReminders,
                   onTap: () => setState(() => _showReminders = true),
@@ -62,7 +62,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
               ],
             ),
           ),
-          Container(height: 1, color: HudColors.lineSoft),
+          const Divider(),
           Expanded(child: _showReminders ? _buildReminders(open) : widget.messages),
           widget.input,
         ],
@@ -72,14 +72,12 @@ class _ConversationPanelState extends State<ConversationPanel> {
 
   Widget _buildReminders(List<ReminderItem> open) {
     if (open.isEmpty) {
-      return const Center(
-        child: Text('No reminders yet.', style: TextStyle(color: HudColors.textDim, fontSize: 12.5)),
-      );
+      return const HudEmpty(icon: Icons.alarm_rounded, message: 'No reminders yet.');
     }
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       itemCount: open.length,
-      separatorBuilder: (_, _) => Container(height: 1, color: HudColors.lineSoft),
+      separatorBuilder: (_, _) => const Divider(),
       itemBuilder: (context, i) {
         final reminder = open[i];
         final time = reminder.triggerAt.toLocal();
@@ -96,12 +94,12 @@ class _ConversationPanelState extends State<ConversationPanel> {
                       reminder.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: HudColors.text, fontSize: 12.5, fontWeight: FontWeight.w600),
+                      style: const TextStyle(color: HudColors.text, fontSize: 13, fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       reminder.isDue ? 'Due now' : '${time.day}/${time.month} at $clock',
-                      style: TextStyle(color: reminder.isDue ? HudColors.amber : HudColors.textDim, fontSize: 11.5),
+                      style: TextStyle(color: reminder.isDue ? HudColors.amber : HudColors.textDim, fontSize: 12),
                     ),
                   ],
                 ),

@@ -71,9 +71,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
         final inVoice = widget.voice.isLiveSession || state != VoiceSessionState.idle;
         final note = widget.voice.statusMessage;
         return HudPanel(
-          cut: 20,
-          glow: inVoice ? 0.7 : 0.45,
-          accent: widget.isOnline ? HudColors.teal : HudColors.red,
+          border: inVoice ? HudColors.teal.withValues(alpha: 0.5) : null,
           child: Stack(
             children: [
               Positioned.fill(
@@ -99,8 +97,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 top: 13,
                 child: IgnorePointer(
                   child: Text(
-                    '${widget.name} • ${widget.mood}'.toUpperCase(),
-                    style: HudText.label(size: 10, color: HudColors.textDim),
+                    'Mood: ${widget.mood}',
+                    style: HudText.dim,
                   ),
                 ),
               ),
@@ -128,7 +126,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: HudColors.textDim, fontSize: 11.5),
+                        style: const TextStyle(color: HudColors.textDim, fontSize: 12),
                       ),
                       const SizedBox(height: 6),
                     ],
@@ -183,7 +181,7 @@ class _StatusPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
       decoration: BoxDecoration(
         color: HudColors.background.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: HudRadius.pill,
         border: Border.all(color: inVoice ? HudColors.line : HudColors.lineSoft),
       ),
       child: Row(
@@ -209,7 +207,7 @@ class _StatusPill extends StatelessWidget {
             child: Text.rich(
               TextSpan(
                 children: [
-                  TextSpan(text: name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  TextSpan(text: name, style: const TextStyle(fontWeight: FontWeight.w600)),
                   TextSpan(text: ' $activity'),
                 ],
               ),

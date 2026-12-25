@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
+import 'package:personal_ai_assistant_apps/widgets/app_header.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
 import 'package:personal_ai_assistant_apps/widgets/screen_companion_overlay.dart';
 
@@ -58,30 +59,17 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment(0, -0.2),
-          radius: 1.0,
-          colors: [HudColors.panel, HudColors.background],
-        ),
-      ),
+    return ColoredBox(
+      color: HudColors.background,
       child: Center(
         child: Container(
           constraints: const BoxConstraints(maxWidth: 520),
           margin: const EdgeInsets.all(20),
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: HudColors.bar.withValues(alpha: 0.94),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: HudColors.tealDeep.withValues(alpha: 0.45)),
-            boxShadow: [
-              BoxShadow(
-                color: HudColors.tealDeep.withValues(alpha: 0.22),
-                blurRadius: 28,
-                spreadRadius: 2,
-              ),
-            ],
+            color: HudColors.panel,
+            borderRadius: HudRadius.large,
+            border: Border.all(color: HudColors.line),
           ),
           child: ListenableBuilder(
             listenable: voiceController,
@@ -90,7 +78,7 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
               final listening = vs == VoiceSessionState.listening;
               final speaking = vs == VoiceSessionState.speaking;
               final dotColor = !widget.isOnline
-                  ? Colors.redAccent
+                  ? HudColors.red
                   : (listening
                       ? HudColors.teal
                       : (speaking ? HudColors.tealSoft : HudColors.green));
@@ -106,13 +94,12 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: dotColor,
-                          boxShadow: [BoxShadow(color: dotColor.withValues(alpha: 0.7), blurRadius: 8)],
                         ),
                       ),
                       const SizedBox(width: 10),
                       Text(
                         widget.characterName,
-                        style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                        style: const TextStyle(color: HudColors.text, fontSize: 14, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(width: 8),
                       Text(
@@ -124,48 +111,25 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                         _microChip('CPU ${widget.cpuPercent!.round()}%'),
                       if (widget.ramPercent != null) ...[
                         const SizedBox(width: 5),
-                        _microChip('RAM ${widget.ramPercent!.round()}%'),
+                        _microChip('Memory ${widget.ramPercent!.round()}%'),
                       ],
                       const SizedBox(width: 5),
-                      _microChip('${widget.activeAgents} active'),
+                      _microChip('${widget.activeAgents} working'),
                       const SizedBox(width: 6),
                       IconButton(
-                        tooltip: 'Expand full view',
+                        tooltip: 'Back to the full window',
                         onPressed: widget.onExpand,
-                        icon: const Icon(Icons.open_in_full_rounded, color: Colors.white70, size: 18),
+                        icon: const Icon(Icons.open_in_full_rounded, color: HudColors.steel, size: 18),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      for (final m in ComputerUseModeUi.values) ...[
-                        InkWell(
-                          onTap: () => widget.onScreenModeChanged?.call(m),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: widget.screenMode == m ? m.color.withValues(alpha: 0.22) : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: widget.screenMode == m
-                                    ? m.color.withValues(alpha: 0.8)
-                                    : Colors.white.withValues(alpha: 0.08),
-                              ),
-                            ),
-                            child: Text(
-                              m.label,
-                              style: TextStyle(
-                                color: widget.screenMode == m ? m.color : Colors.grey.shade400,
-                                fontSize: 10.5,
-                                fontWeight: widget.screenMode == m ? FontWeight.w700 : FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
+                      ScreenModeMenu(
+                        mode: widget.screenMode,
+                        onSelected: (mode) => widget.onScreenModeChanged?.call(mode),
+                      ),
                       const Spacer(),
                       TextButton.icon(
                         onPressed: widget.onToggleScreenWatch,
@@ -173,21 +137,21 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                         icon: Icon(
                           widget.screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
                           size: 14,
-                          color: widget.screenWatchEnabled ? HudColors.teal : Colors.grey.shade400,
+                          color: widget.screenWatchEnabled ? HudColors.teal : HudColors.textDim,
                         ),
                         label: Text(
-                          widget.screenWatchEnabled ? 'Watch On' : 'Watch',
+                          widget.screenWatchEnabled ? 'Sharing screen' : 'Share screen',
                           style: TextStyle(
-                            color: widget.screenWatchEnabled ? HudColors.teal : Colors.grey.shade400,
-                            fontSize: 10.5,
+                            color: widget.screenWatchEnabled ? HudColors.teal : HudColors.textDim,
+                            fontSize: 12,
                           ),
                         ),
                       ),
                       if (widget.onPanicStop != null)
                         IconButton(
-                          tooltip: 'Stop (Esc ×2)',
+                          tooltip: 'Stop (or press Esc twice)',
                           onPressed: widget.onPanicStop,
-                          icon: const Icon(Icons.stop_circle_rounded, color: Colors.redAccent, size: 20),
+                          icon: const Icon(Icons.stop_circle_rounded, color: HudColors.red, size: 20),
                         ),
                     ],
                   ),
@@ -197,27 +161,16 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                       Expanded(
                         child: TextField(
                           controller: _inputCtrl,
-                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                          style: const TextStyle(color: HudColors.text, fontSize: 13),
                           onSubmitted: (_) => _send(),
                           decoration: InputDecoration(
-                            hintText: 'Quick command to ${widget.characterName}...',
-                            hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
-                            filled: true,
-                            fillColor: HudColors.background,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-                            ),
+                            hintText: 'Ask ${widget.characterName}',
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       IconButton.filled(
+                        tooltip: listening ? 'Stop listening' : 'Speak',
                         onPressed: () {
                           if (listening) {
                             voiceController.stopLiveSession();
@@ -228,13 +181,13 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
                         style: IconButton.styleFrom(
                           backgroundColor: listening ? HudColors.tealDeep : HudColors.raised,
                         ),
-                        icon: Icon(listening ? Icons.mic_rounded : Icons.mic_none_rounded, color: Colors.white, size: 20),
+                        icon: Icon(listening ? Icons.mic_rounded : Icons.mic_none_rounded, color: HudColors.text, size: 20),
                       ),
                       const SizedBox(width: 6),
                       IconButton.filled(
+                        tooltip: 'Send',
                         onPressed: _send,
-                        style: IconButton.styleFrom(backgroundColor: HudColors.tealDeep),
-                        icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 20),
+                        icon: const Icon(Icons.arrow_upward_rounded, size: 20, color: HudColors.background),
                       ),
                     ],
                   ),
@@ -251,10 +204,10 @@ class _MiniHudOverlayState extends State<MiniHudOverlay> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.07),
+        color: HudColors.lineSoft,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Text(text, style: TextStyle(color: Colors.grey.shade300, fontSize: 10.5)),
+      child: Text(text, style: const TextStyle(color: HudColors.steel, fontSize: 12)),
     );
   }
 }

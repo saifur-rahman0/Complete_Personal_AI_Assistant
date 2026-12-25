@@ -142,7 +142,7 @@ class _BoxPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final outline = chamferedPath((Offset.zero & size).deflate(0.6), topLeft: 7, bottomRight: 7);
+    final outline = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(0.6), const Radius.circular(8)));
     final (fill, stroke) = switch (style) {
       VisualBoxStyle.root => (const Color(0xFF0F5E5B), HudColors.teal),
       VisualBoxStyle.branch => (const Color(0xFF0C3B41), HudColors.teal.withValues(alpha: 0.8)),
@@ -314,7 +314,7 @@ Future<void> showVisualDialog(BuildContext context, VisualDiagram visual) {
                         visual.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: HudColors.text, fontSize: 18, fontWeight: FontWeight.w700),
+                        style: const TextStyle(color: HudColors.text, fontSize: 18, fontWeight: FontWeight.w600),
                       ),
                     ),
                     HudIconButton(

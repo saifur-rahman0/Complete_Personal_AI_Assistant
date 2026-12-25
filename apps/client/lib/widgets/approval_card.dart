@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/approval.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
 
 class ApprovalCard extends StatelessWidget {
   final ApprovalItem approval;
@@ -16,128 +17,69 @@ class ApprovalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 4,
-      margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: Colors.amber, width: 1.5),
-      ),
-      color: HudColors.raised,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.shield_outlined, color: Colors.amber, size: 16),
-                      const SizedBox(width: 6),
-                      Text(
-                        approval.actionType.toUpperCase(),
-                        style: const TextStyle(
-                          color: Colors.amber,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Spacer(),
-                const Text(
-                  'ACTION REQUIRED',
-                  style: TextStyle(
-                    color: Colors.amberAccent,
-                    fontSize: 11,
-                    letterSpacing: 1.1,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              approval.description,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: Colors.white,
-              ),
-            ),
-            if (approval.details.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.black26,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  _formatDetails(approval.details),
-                  style: TextStyle(
-                    color: Colors.grey.shade300,
-                    fontSize: 13,
-                    fontFamily: 'monospace',
-                  ),
+    final details = approval.details.isEmpty ? '' : _formatDetails(approval.details);
+    return HudCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(16),
+      border: HudColors.amber.withValues(alpha: 0.5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.shield_outlined, color: HudColors.amber, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(approval.description, style: HudText.section),
+                    const SizedBox(height: 2),
+                    Text('${_words(approval.actionType)}. Nothing happens until you answer.', style: HudText.dim),
+                  ],
                 ),
               ),
             ],
-            const SizedBox(height: 16),
-            if (isResolving)
-              const Center(
-                child: SizedBox(
-                  height: 24,
-                  width: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.amber),
-                ),
-              )
-            else
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.redAccent,
-                        side: const BorderSide(color: Colors.redAccent),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      onPressed: () => onResolve(false),
-                      icon: const Icon(Icons.close, size: 18),
-                      label: const Text('Reject', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.tealAccent.shade700,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      ),
-                      onPressed: () => onResolve(true),
-                      icon: const Icon(Icons.check, size: 18),
-                      label: const Text('Approve', style: TextStyle(fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-                ],
-              ),
+          ),
+          if (details.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: const BoxDecoration(color: HudColors.field, borderRadius: HudRadius.medium),
+              child: SelectableText(details, style: HudText.body),
+            ),
           ],
-        ),
+          const SizedBox(height: 14),
+          if (isResolving)
+            const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))
+          else
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => onResolve(true),
+                  icon: const Icon(Icons.check_rounded, size: 18),
+                  label: const Text('Approve'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => onResolve(false),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  label: const Text('Reject'),
+                ),
+              ],
+            ),
+        ],
       ),
     );
+  }
+
+  /// `move_file` reads as `Move file`.
+  static String _words(String code) {
+    final words = code.replaceAll('_', ' ').trim();
+    return words.isEmpty ? 'Action' : words[0].toUpperCase() + words.substring(1);
   }
 
   String _formatDetails(Map<String, dynamic> details) {
@@ -147,7 +89,8 @@ class ApprovalCard extends StatelessWidget {
       return 'Plan: Move $total files into [${categories.keys.join(", ")}]';
     }
     if (details.containsKey('destination')) {
-      return 'Destination: ${details["destination"]}';
+      final source = details['source'] ?? details['source_path'];
+      return ['From: $source', 'To: ${details['destination']}'].skip(source == null ? 1 : 0).join('\n');
     }
     return details.entries.map((e) => '${e.key}: ${e.value}').take(3).join('\n');
   }

@@ -7,7 +7,7 @@ import 'package:personal_ai_assistant_apps/widgets/notes/note_text.dart';
 /// The text itself stays Markdown. Every character of it is still drawn, as something else or too small to see,
 /// so that the cursor and the selection fit.
 class NoteTextController extends TextEditingController {
-  static const _unseen = TextStyle(fontSize: 0.01, letterSpacing: 0, color: Colors.transparent);
+  static const _unseen = TextStyle(fontSize: 0.01, color: Colors.transparent);
   static const _dim = TextStyle(color: HudColors.textDim);
   static const _code = TextStyle(color: HudColors.tealSoft, fontFamily: HudText.fontFamily, fontFamilyFallback: HudText.fontFallback);
   static const _headingSizes = [21.0, 18.0, 16.0];
@@ -42,36 +42,36 @@ class NoteTextController extends TextEditingController {
       if (text.isNotEmpty) spans.add(TextSpan(text: text, style: style));
     }
 
-    if (_rule.hasMatch(line)) return add(line.replaceAll(RegExp('[-*]'), '\u2500'), const TextStyle(color: HudColors.line, letterSpacing: 0));
+    if (_rule.hasMatch(line)) return add(line.replaceAll(RegExp('[-*]'), '\u2500'), const TextStyle(color: HudColors.line));
     final mark = LineMark.of(line);
     if (mark == null) return _addWords(spans, line, start, null);
 
-    add(line.substring(0, mark.indent), const TextStyle(letterSpacing: 6));
+    add(line.substring(0, mark.indent), const TextStyle());
     final sign = line.substring(mark.indent, mark.length);
     TextStyle? words;
     switch (mark.kind) {
       case LineKind.heading:
         add(sign, _unseen);
-        words = TextStyle(fontSize: _headingSizes[(mark.level - 1).clamp(0, 2)], fontWeight: FontWeight.w700, height: 1.6);
+        words = TextStyle(fontSize: _headingSizes[(mark.level - 1).clamp(0, 2)], fontWeight: FontWeight.w600, height: 1.6);
       case LineKind.step:
         final box = mark.done ? Icons.check_box : Icons.check_box_outline_blank;
         add(
           String.fromCharCode(box.codePoint),
           TextStyle(fontFamily: box.fontFamily, fontSize: 16, height: 1, color: mark.done ? HudColors.teal : HudColors.steel),
         );
-        add(' ', const TextStyle(letterSpacing: 4));
+        add(' ', const TextStyle());
         add(sign.substring(2), _unseen);
         if (mark.done) {
           words = const TextStyle(color: HudColors.textDim, decoration: TextDecoration.lineThrough, decorationColor: HudColors.textDim);
         }
       case LineKind.bullet:
-        add('\u2022', const TextStyle(color: HudColors.teal, fontWeight: FontWeight.w700, letterSpacing: 6));
-        add(' ', const TextStyle(letterSpacing: 4));
+        add('\u2022', const TextStyle(color: HudColors.teal, fontWeight: FontWeight.w600));
+        add(' ', const TextStyle());
       case LineKind.number:
         add(sign, const TextStyle(color: HudColors.teal));
       case LineKind.quote:
         add('\u258E', const TextStyle(color: HudColors.tealDeep));
-        add(' ', const TextStyle(letterSpacing: 4));
+        add(' ', const TextStyle());
         words = const TextStyle(color: HudColors.steel, fontStyle: FontStyle.italic);
     }
     _addWords(spans, line.substring(mark.length), start + mark.length, words);
@@ -90,7 +90,7 @@ class NoteTextController extends TextEditingController {
         final isTouched = selection.isValid && selection.start <= start + m.end && selection.end >= start + m.start;
         final signs = isTouched ? on(_dim) : _unseen;
         final look = m[1] != null
-            ? const TextStyle(fontWeight: FontWeight.w700)
+            ? const TextStyle(fontWeight: FontWeight.w600)
             : m[2] != null
                 ? _code
                 : m[3] != null

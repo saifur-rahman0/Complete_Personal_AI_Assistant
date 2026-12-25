@@ -24,7 +24,7 @@ class HudNavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = selected ? HudColors.tealSoft : HudColors.text;
+    final color = selected ? HudColors.text : HudColors.steel;
     final name = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: 13));
     return Semantics(
       button: true,
@@ -32,17 +32,17 @@ class HudNavButton extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         onSecondaryTap: onSecondaryTap,
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: HudRadius.medium,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
           decoration: BoxDecoration(
-            color: selected ? HudColors.teal.withValues(alpha: 0.14) : null,
-            borderRadius: BorderRadius.circular(5),
+            color: selected ? HudColors.raised : null,
+            borderRadius: HudRadius.medium,
           ),
           child: Row(
             mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
             children: [
-              Icon(icon, size: 16, color: selected ? HudColors.teal : HudColors.textDim),
+              Icon(icon, size: 18, color: selected ? HudColors.teal : HudColors.textDim),
               const SizedBox(width: 9),
               if (compact) name else Expanded(child: name),
               if (count > 0) ...[

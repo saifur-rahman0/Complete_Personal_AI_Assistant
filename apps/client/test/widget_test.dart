@@ -168,19 +168,19 @@ void main() {
     await tester.pumpWidget(const JarvisAssistantApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('JARVIS'), findsOneWidget);
-    expect(find.text('JARVIS • CALM'), findsOneWidget);
-    expect(find.text('YOUR WORLD'), findsOneWidget);
-    expect(find.textContaining('COMMAND HUB'), findsOneWidget);
+    expect(find.text('Jarvis'), findsNWidgets(2), reason: 'in the menu and as the page title');
+    expect(find.text('Mood: calm'), findsOneWidget);
+    expect(find.textContaining('Good '), findsOneWidget);
+    expect(find.text('What do you want to do?'), findsOneWidget);
     expect(find.text('Type a message...'), findsOneWidget);
 
-    await tester.tap(find.text('REMINDERS'));
+    await tester.tap(find.text('Reminders'));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('No reminders yet.'), findsOneWidget);
 
-    await tester.tap(find.text('MEMORY'));
+    await tester.tap(find.text('Memory').first);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Add Memory'), findsOneWidget);
+    expect(find.text('Add memory'), findsOneWidget);
     expect(find.text('Search memories...'), findsOneWidget);
   });
 
@@ -190,7 +190,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const JarvisAssistantApp());
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('TASKS').first);
+    await tester.tap(find.text('Tasks').first);
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('New task'), findsOneWidget);
     expect(find.text('New reminder'), findsOneWidget);
@@ -203,8 +203,8 @@ void main() {
         body: DeviceSyncDialog(onSyncCompleted: _noop),
       ),
     ));
-    expect(find.text('Cross-Device Connect & Sync'), findsOneWidget);
-    expect(find.text('GATEWAY SERVER ADDRESS'), findsOneWidget);
+    expect(find.text('Connect your devices'), findsOneWidget);
+    expect(find.text('Server address'), findsOneWidget);
   });
 
   test('VoiceSettings and VoiceSynthesisResult serialization test', () {
@@ -250,10 +250,10 @@ void main() {
       ),
     ));
     expect(find.text('Speak'), findsOneWidget);
-    expect(find.text('Voice Ready'), findsOneWidget);
-    expect(find.text('AI Voice & Personality Controls'), findsOneWidget);
-    expect(find.text('Speaking Speed'), findsOneWidget);
-    expect(find.text('Emotional Intensity'), findsOneWidget);
+    expect(find.text('Ready'), findsOneWidget);
+    expect(find.text('Voice settings'), findsOneWidget);
+    expect(find.text('Speed'), findsOneWidget);
+    expect(find.text('Emotion'), findsOneWidget);
   });
 
   testWidgets('DynamicChatBubble displays Messenger-style timestamps and Chat view reverses list', (WidgetTester tester) async {
@@ -295,7 +295,7 @@ void main() {
 
     await tester.pumpWidget(const JarvisAssistantApp());
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('CHAT').first);
+    await tester.tap(find.text('Chat').first);
     await tester.pump(const Duration(milliseconds: 100));
 
     final chatListFinder = find.ancestor(
@@ -329,7 +329,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: VoiceControlsSheet(controller: controller)),
     ));
-    expect(find.text('Gemini 4 Live Voice (Real-time emotional audio)'), findsOneWidget);
+    expect(find.text('Live voice'), findsOneWidget);
   });
 
   test('An interruption keeps the voice session listening to later events', () {
@@ -411,9 +411,9 @@ void main() {
     ));
 
     expect(find.text('Working (1)'), findsOneWidget);
-    expect(find.text('Long-Term (1)'), findsOneWidget);
+    expect(find.text('Long-term (1)'), findsOneWidget);
     expect(find.text('User prefers concise Bangla-English replies'), findsOneWidget);
-    expect(find.text('Add Memory'), findsOneWidget);
+    expect(find.text('Add memory'), findsOneWidget);
     expect(find.text('Search memories...'), findsOneWidget);
     expect(find.byTooltip('Refresh Memories'), findsOneWidget);
   });
@@ -461,18 +461,17 @@ void main() {
           deviceActivity: const DeviceActivityItem(activeAppCategory: 'coding', continuousActiveMinutes: 35),
           isResolvingApproval: false,
           onResolveApproval: (_, _) {},
-          onDispatchCommand: (_) {},
           onPromoteTask: (_) {},
           onCancelTask: (_) {},
         ),
       ),
     ));
 
-    expect(find.text('MULTI-AGENT SWARM STATUS'), findsOneWidget);
+    expect(find.text('Agents'), findsOneWidget);
     expect(find.text('File & Workspace Agent'), findsOneWidget);
-    expect(find.text('PRIORITY QUEUE & TASKS (1)'), findsOneWidget);
-    expect(find.text('HIGH'), findsOneWidget);
-    expect(find.text('DESKTOP AGENT'), findsOneWidget);
+    expect(find.text('Tasks (1)'), findsOneWidget);
+    expect(find.text('High priority'), findsOneWidget);
+    expect(find.text('Desktop agent on this PC'), findsOneWidget);
     expect(find.text('Prioritize'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
   });
@@ -521,9 +520,9 @@ void main() {
       ),
     ));
 
-    expect(find.text('Cold File Indexer & Drives'), findsOneWidget);
-    expect(find.text('Files: 1240'), findsOneWidget);
-    expect(find.text('Pending: 190'), findsOneWidget);
+    expect(find.text('File search'), findsOneWidget);
+    expect(find.text('1240'), findsOneWidget);
+    expect(find.text('190'), findsOneWidget);
     expect(find.text('D:\\Media'), findsOneWidget);
     expect(find.text('D:\\Backups'), findsOneWidget);
   });
@@ -585,21 +584,19 @@ void main() {
           agentMessages: messages,
           isResolvingApproval: false,
           onResolveApproval: (_, _) {},
-          onDispatchCommand: (_) {},
         ),
       ),
     ));
 
-    expect(find.text('LIVE AGENT BRAIN & INTER-AGENT STREAM'), findsOneWidget);
-    expect(find.text('THINK'), findsOneWidget);
-    expect(find.text('TALK →'), findsOneWidget);
-    expect(find.text('1 msgs • 2 thoughts'), findsOneWidget);
+    expect(find.text('What the agents are doing'), findsOneWidget);
+    expect(find.text('Thought'), findsOneWidget);
+    expect(find.text('Message'), findsOneWidget);
 
     await tester.tap(find.text('Supervisor (Decision 2)'));
     await tester.pumpAndSettle();
-    expect(find.text('Supervisor (Decision 2) — Brain'), findsOneWidget);
-    expect(find.text('THOUGHT & TOOL TIMELINE'), findsOneWidget);
-    expect(find.text('INTER-AGENT MESSAGES'), findsOneWidget);
+    expect(find.text('Last result: Checking D drive and memory'), findsOneWidget);
+    expect(find.text('Thoughts and tools'), findsOneWidget);
+    expect(find.text('Messages between agents'), findsOneWidget);
   });
 
   test('VoiceController self-echo transcript guard filters speaker bleed', () {
@@ -629,10 +626,10 @@ void main() {
 
     await tester.tap(find.text('Open Consent'));
     await tester.pumpAndSettle();
-    expect(find.text('Screen Privacy Consent'), findsOneWidget);
-    expect(find.text('Single-App Private Mode'), findsOneWidget);
+    expect(find.text('Share your screen?'), findsOneWidget);
+    expect(find.text('Only one app'), findsOneWidget);
     expect(find.text('bitwarden'), findsOneWidget);
-    await tester.tap(find.text('Allow Screen Watch'));
+    await tester.tap(find.text('Share screen'));
     await tester.pumpAndSettle();
     expect(consentResult?.granted, isTrue);
 
@@ -660,11 +657,10 @@ void main() {
         ),
       ),
     ));
-    expect(find.text('Screen Agent • Acting'), findsOneWidget);
-    expect(find.text('Ctrl+Space'), findsOneWidget);
+    expect(find.text('Screen agent: Acting, watching'), findsOneWidget);
     expect(find.text('Guide target: Settings Button (420, 180)'), findsOneWidget);
     expect(find.text('Allow'), findsOneWidget);
-    await tester.tap(find.text('Stop (Esc ×2)'));
+    await tester.tap(find.text('Stop'));
     expect(panicClicked, isTrue);
   });
 }

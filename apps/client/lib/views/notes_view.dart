@@ -143,17 +143,17 @@ class _NotesViewState extends State<NotesView> {
         );
     Widget heading(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
-          child: Text(text, style: HudText.label(color: HudColors.textDim, size: 10)),
+          child: Text(text, style: HudText.dim),
         );
     return [
       button('all', Icons.sticky_note_2_outlined, 'All notes', overview.active),
-      if (!compact && overview.notebooks.isNotEmpty) heading('NOTEBOOKS'),
+      if (!compact && overview.notebooks.isNotEmpty) heading('Notebooks'),
       for (final book in overview.notebooks)
         if (compact)
           button('book-${book.name}', Icons.book_outlined, book.name, book.count, notebook: book.name)
         else
           Tooltip(message: 'Right-click to rename', child: button('book-${book.name}', Icons.book_outlined, book.name, book.count, notebook: book.name)),
-      if (!compact && overview.tags.isNotEmpty) heading('TAGS'),
+      if (!compact && overview.tags.isNotEmpty) heading('Tags'),
       for (final tag in overview.tags) button('tag-${tag.name}', Icons.tag_rounded, tag.name, tag.count, tag: tag.name),
       if (!compact) const SizedBox(height: 14),
       button('archive', Icons.archive_outlined, 'Archive', overview.archived, state: NoteState.archived),
@@ -174,11 +174,8 @@ class _NotesViewState extends State<NotesView> {
                   key: const Key('notes-search'),
                   controller: _search,
                   focusNode: _searchFocus,
-                  style: const TextStyle(color: HudColors.text, fontSize: 13.5),
+                  style: const TextStyle(color: HudColors.text, fontSize: 13),
                   decoration: InputDecoration(
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                    border: const OutlineInputBorder(),
                     hintText: 'Search notes',
                     prefixIcon: const Icon(Icons.search_rounded, size: 16, color: HudColors.textDim),
                     prefixIconConstraints: const BoxConstraints(minWidth: 32),
@@ -194,7 +191,6 @@ class _NotesViewState extends State<NotesView> {
                 message: 'New note (Ctrl+N)',
                 child: FilledButton(
                   key: const Key('notes-new'),
-                  style: FilledButton.styleFrom(minimumSize: const Size(40, 40), padding: EdgeInsets.zero),
                   onPressed: _notes.startNew,
                   child: const Icon(Icons.add_rounded, size: 20),
                 ),
@@ -288,7 +284,7 @@ class _NoteTile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 5),
       child: Material(
         color: selected ? HudColors.teal.withValues(alpha: 0.12) : HudColors.panel,
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(6),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -305,7 +301,7 @@ class _NoteTile extends StatelessWidget {
                     Expanded(
                       child: Text(
                         note.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: HudColors.text, fontSize: 13.5, fontWeight: FontWeight.w600),
+                        style: const TextStyle(color: HudColors.text, fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                     ),
                     if (note.isPrivate) const Icon(Icons.lock_rounded, size: 12, color: HudColors.amber),
@@ -315,7 +311,7 @@ class _NoteTile extends StatelessWidget {
                 if (body.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 3),
-                    child: Text(body, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 12.5, height: 1.35)),
+                    child: Text(body, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 13, height: 1.35)),
                   ),
                 for (final (icon, label) in links.take(_shownLinks))
                   Padding(
@@ -336,7 +332,7 @@ class _NoteTile extends StatelessWidget {
                     child: Text('${links.length - _shownLinks} more linked', style: const TextStyle(color: HudColors.textDim, fontSize: 12)),
                   ),
                 const SizedBox(height: 5),
-                Text(details.join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.steel, fontSize: 11.5)),
+                Text(details.join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.steel, fontSize: 12)),
               ],
             ),
           ),

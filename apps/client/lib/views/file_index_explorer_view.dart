@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/models/companion.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
 
 class FileIndexExplorerView extends StatefulWidget {
   final ValueChanged<String>? onDispatchCommand;
@@ -26,15 +27,15 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
   bool _loading = false;
   String? _error;
 
-  static const List<String> _mediaKinds = [
-    'all',
-    'document',
-    'code',
-    'video',
-    'audio',
-    'image',
-    'archive',
-  ];
+  static const _kinds = {
+    'all': 'All kinds',
+    'document': 'Documents',
+    'code': 'Code',
+    'video': 'Videos',
+    'audio': 'Music',
+    'image': 'Pictures',
+    'archive': 'Archives',
+  };
 
   @override
   void initState() {
@@ -92,11 +93,11 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
           _loading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Failed to load file index: $e';
+        _error = 'The files could not be loaded. Are the services running?';
       });
     }
   }
@@ -108,9 +109,9 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
       setState(() => _stats = updated);
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Background prioritized rescan requested.'),
-        duration: Duration(seconds: 2),
+      SnackBar(
+        content: Text(updated == null ? 'The scan could not be started. Are the services running?' : 'New and changed files are being read now.'),
+        duration: const Duration(seconds: 2),
       ),
     );
   }
@@ -132,8 +133,6 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: HudColors.field,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
             const Icon(Icons.description_outlined, color: HudColors.teal, size: 20),
@@ -141,94 +140,64 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
             Expanded(
               child: Text(
                 fileName,
-                style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                style: const TextStyle(color: HudColors.text, fontSize: 14, fontWeight: FontWeight.w600),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
         ),
-        content: SizedBox(
+        content: Container(
           width: 640,
-          height: 420,
+          constraints: const BoxConstraints(maxHeight: 420),
           child: ListView(
+            shrinkWrap: true,
             children: [
               SelectableText(
                 filePath,
-                style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
+                style: const TextStyle(color: HudColors.textDim, fontSize: 12),
               ),
               for (final (name, value) in _describeMetadata(file['metadata']))
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: SelectableText.rich(TextSpan(
-                    style: const TextStyle(color: HudColors.text, fontSize: 12.5),
+                    style: const TextStyle(color: HudColors.text, fontSize: 13),
                     children: [TextSpan(text: '$name  ', style: const TextStyle(color: HudColors.textDim)), TextSpan(text: value)],
                   )),
                 ),
               const SizedBox(height: 12),
               if (loadErr != null)
-                Text('Error loading chunks: $loadErr', style: const TextStyle(color: Colors.redAccent))
+                Text('The text could not be loaded: $loadErr', style: HudText.body.copyWith(color: HudColors.red))
               else if (chunks.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: HudColors.panel,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    file['matched_chunk'] != null
-                        ? file['matched_chunk'].toString()
-                        : 'Metadata-only entry (no extracted text chunks stored for this file type).',
-                    style: TextStyle(color: Colors.grey.shade300, fontSize: 12.5),
-                  ),
+                Text(
+                  file['matched_chunk'] != null
+                      ? file['matched_chunk'].toString()
+                      : 'No text was read from this file. It can be found by its name and folder.',
+                  style: HudText.body,
                 )
               else
-                ...chunks.map((c) {
-                  final embStatus = (c['embedding_status'] ?? 'local_only').toString();
-                  final isReady = embStatus == 'ready';
-                  final isPending = embStatus == 'pending_cloud';
-                  final badgeColor = isReady
-                      ? HudColors.green
-                      : (isPending ? Colors.amberAccent : Colors.grey.shade400);
-                  return Container(
+                for (final chunk in chunks)
+                  HudCard(
                     margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: HudColors.panel,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            Text(
-                              'Chunk #${c['chunk_index'] ?? 0}',
-                              style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                            Expanded(
+                              child: Text('Part ${((chunk['chunk_index'] as num?)?.toInt() ?? 0) + 1}', style: HudText.dim),
                             ),
-                            const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: badgeColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '${c['embedding_provider'] ?? 'local'} • $embStatus',
-                                style: TextStyle(color: badgeColor, fontSize: 10, fontWeight: FontWeight.w600),
-                              ),
-                            ),
+                            switch ((chunk['embedding_status'] ?? '').toString()) {
+                              'ready' => HudBadge('Read by ${chunk['embedding_provider'] ?? 'AI'}', color: HudColors.green),
+                              'pending_cloud' => const HudBadge('Waiting', color: HudColors.amber),
+                              _ => const HudBadge('Only on this PC'),
+                            },
                           ],
                         ),
                         const SizedBox(height: 6),
-                        SelectableText(
-                          (c['chunk_text'] ?? '').toString(),
-                          style: TextStyle(color: Colors.grey.shade300, fontSize: 12, height: 1.4),
-                        ),
+                        SelectableText((chunk['chunk_text'] ?? '').toString(), style: HudText.body),
                       ],
                     ),
-                  );
-                }),
+                  ),
             ],
           ),
         ),
@@ -266,6 +235,9 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
     ];
   }
 
+  /// `48211` reads as `48,211`.
+  static String _grouped(int count) => '$count'.replaceAllMapped(RegExp(r'(?<=\d)(?=(\d{3})+$)'), (_) => ',');
+
   String _formatSize(int bytes) {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
@@ -294,288 +266,149 @@ class _FileIndexExplorerViewState extends State<FileIndexExplorerView> {
 
   @override
   Widget build(BuildContext context) {
-    final s = _stats;
-    final drives = s?.drives ?? const <String>[];
+    final stats = _stats;
+    final drives = stats?.drives ?? const <String>[];
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Stats header strip
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: HudColors.panel,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _StatChip(label: 'Files', value: '${s?.totalFiles ?? 0}', color: HudColors.teal),
-                _StatChip(label: 'Chunks', value: '${s?.totalChunks ?? 0}', color: HudColors.tealSoft),
-                _StatChip(label: 'Vectors', value: '${s?.cloudEmbeddedChunks ?? 0}', color: HudColors.green),
-                _StatChip(label: 'Pending', value: '${s?.pendingCloudChunks ?? 0}', color: Colors.amberAccent),
-                _StatChip(label: 'Pictures with text', value: '${s?.imageTextFiles ?? 0}', color: HudColors.green),
-                _StatChip(label: 'Still to read', value: '${s?.unreadFiles ?? 0}', color: Colors.amberAccent),
-                _StatChip(
-                  label: 'Drives',
-                  value: drives.isEmpty ? '—' : drives.join(', '),
-                  color: HudColors.sky,
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: _loading ? null : _loadAll,
-                  icon: const Icon(Icons.refresh_rounded, size: 15),
-                  label: const Text('Refresh', style: TextStyle(fontSize: 12)),
-                ),
-                ElevatedButton.icon(
-                  onPressed: _triggerRescan,
-                  icon: const Icon(Icons.radar_rounded, size: 15),
-                  label: const Text('Rescan', style: TextStyle(fontSize: 12)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0E7490),
-                    foregroundColor: Colors.white,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // Search + Mode toggle
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _searchController,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: HudText.body,
                   onSubmitted: (_) => _loadAll(),
                   decoration: InputDecoration(
-                    hintText: _hybridMode
-                        ? 'Hybrid search across names, folders, FTS5 & vectors...'
-                        : 'Filter indexed files by name or folder...',
-                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
-                    prefixIcon: const Icon(Icons.search_rounded, size: 18, color: HudColors.teal),
-                    filled: true,
-                    fillColor: HudColors.bar,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-                    ),
+                    hintText: _hybridMode ? 'Describe the file, for example "tax form of last year"' : 'Name or folder of a file',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
-              ChoiceChip(
-                label: Text(_hybridMode ? 'Hybrid Search' : 'Browse', style: const TextStyle(fontSize: 11.5)),
-                selected: _hybridMode,
-                selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
-                onSelected: (val) {
-                  setState(() => _hybridMode = val);
-                  _loadAll();
-                },
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: _loading ? null : _loadAll,
-                style: FilledButton.styleFrom(backgroundColor: HudColors.tealDeep),
-                child: const Text('Go'),
-              ),
+              FilledButton(onPressed: _loading ? null : _loadAll, child: const Text('Search')),
+              const SizedBox(width: 4),
+              HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh', onTap: _loading ? null : _loadAll),
+              HudIconButton(icon: Icons.manage_search_rounded, tooltip: 'Scan the PC for new files', onTap: _triggerRescan),
             ],
           ),
           const SizedBox(height: 10),
-
-          // Filter chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                if (!_hybridMode) ...[
-                  ..._mediaKinds.map((kind) => Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(kind.toUpperCase(), style: const TextStyle(fontSize: 10.5)),
-                          selected: _selectedKind == kind,
-                          selectedColor: HudColors.teal.withValues(alpha: 0.25),
-                          onSelected: (_) {
-                            setState(() => _selectedKind = kind);
-                            _loadAll();
-                          },
-                        ),
-                      )),
-                  if (drives.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('All Drives', style: TextStyle(fontSize: 10.5)),
-                      selected: _selectedDrive.isEmpty,
-                      onSelected: (_) {
-                        setState(() => _selectedDrive = '');
-                        _loadAll();
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    ...drives.map((d) => Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text('$d:\\', style: const TextStyle(fontSize: 10.5)),
-                            selected: _selectedDrive == d,
-                            onSelected: (_) {
-                              setState(() => _selectedDrive = d);
-                              _loadAll();
-                            },
-                          ),
-                        )),
-                  ],
-                ],
-                const SizedBox(width: 10),
-                Text(
-                  '$_total match(es)',
-                  style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                label: const Text('Search inside files'),
+                tooltip: 'Also looks at the text and the meaning, not only at names',
+                selected: _hybridMode,
+                onSelected: (value) {
+                  setState(() => _hybridMode = value);
+                  _loadAll();
+                },
+              ),
+              if (!_hybridMode) ...[
+                _buildFilter(
+                  value: _selectedKind,
+                  options: _kinds,
+                  onChanged: (kind) => setState(() => _selectedKind = kind),
                 ),
+                if (drives.isNotEmpty)
+                  _buildFilter(
+                    value: _selectedDrive,
+                    options: {'': 'All drives', for (final drive in drives) drive: 'Drive $drive:'},
+                    onChanged: (drive) => setState(() => _selectedDrive = drive),
+                  ),
               ],
-            ),
+              Text(_total == 1 ? '1 file found' : '${_grouped(_total)} files found', style: HudText.dim),
+            ],
           ),
-          const SizedBox(height: 10),
-
+          const SizedBox(height: 12),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Text(_error!, style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+              child: Text(_error!, style: HudText.body.copyWith(color: HudColors.red)),
             ),
-
-          // Results list
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _items.isEmpty
-                    ? Center(
-                        child: Text(
-                          'No indexed files match this filter yet.',
-                          style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-                        ),
-                      )
+                    ? const HudEmpty(icon: Icons.search_off_rounded, message: 'No file was found. Try another word or another kind.')
                     : ListView.separated(
+                        padding: const EdgeInsets.only(bottom: 12),
                         itemCount: _items.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (context, idx) {
-                          final item = _items[idx];
-                          final name = (item['file_name'] ?? '').toString();
-                          final parent = (item['parent_dir'] ?? '').toString();
-                          final kind = (item['media_kind'] ?? 'other').toString();
-                          final sizeBytes = (item['size_bytes'] as num?)?.toInt() ?? 0;
-                          final chunkCount = (item['chunk_count'] as num?)?.toInt() ?? 0;
-                          final vecCount = (item['vector_count'] as num?)?.toInt() ?? 0;
-                          final score = item['score'];
-                          final reasons = (item['match_reasons'] as List<dynamic>?)?.join(', ');
-
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(11),
-                            onTap: () => _openChunksDialog(item),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: HudColors.panel,
-                                borderRadius: BorderRadius.circular(11),
-                                border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(_iconForKind(kind), color: HudColors.tealSoft, size: 20),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          name,
-                                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '$parent • ${_formatSize(sizeBytes)}'
-                                          '${reasons != null && reasons.isNotEmpty ? ' • [$reasons]' : ''}',
-                                          style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (score != null)
-                                    Container(
-                                      margin: const EdgeInsets.only(right: 6),
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: HudColors.tealDeep.withValues(alpha: 0.2),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        'score ${(score as num).toStringAsFixed(2)}',
-                                        style: const TextStyle(color: HudColors.tealSoft, fontSize: 10),
-                                      ),
-                                    ),
-                                  if (chunkCount > 0)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: (vecCount > 0 ? HudColors.green : Colors.amberAccent)
-                                            .withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        '$chunkCount ch • $vecCount vec',
-                                        style: TextStyle(
-                                          color: vecCount > 0 ? HudColors.green : Colors.amberAccent,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+                        separatorBuilder: (_, _) => const Divider(),
+                        itemBuilder: (_, i) => _buildFileRow(_items[i]),
                       ),
+          ),
+          const Divider(),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Text(
+              '${_grouped(stats?.totalFiles ?? 0)} files known, ${_grouped(stats?.unreadFiles ?? 0)} still to read, '
+              '${_grouped(stats?.imageTextFiles ?? 0)} pictures with text',
+              style: HudText.dim,
+            ),
           ),
         ],
       ),
     );
   }
-}
 
-class _StatChip extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
+  Widget _buildFilter({
+    required String value,
+    required Map<String, String> options,
+    required ValueChanged<String> onChanged,
+  }) {
+    return DropdownButton<String>(
+      value: value,
+      underline: const SizedBox.shrink(),
+      borderRadius: HudRadius.medium,
+      dropdownColor: HudColors.raised,
+      style: Theme.of(context).textTheme.bodyMedium?.merge(HudText.strong),
+      items: [
+        for (final MapEntry(key: id, value: label) in options.entries) DropdownMenuItem(value: id, child: Text(label)),
+      ],
+      onChanged: (picked) {
+        if (picked == null) return;
+        onChanged(picked);
+        _loadAll();
+      },
+    );
+  }
 
-  const _StatChip({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Text(
-        '$label: $value',
-        style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600),
+  Widget _buildFileRow(Map<String, dynamic> item) {
+    final reasons = (item['match_reasons'] as List<dynamic>?)?.join(', ') ?? '';
+    final size = _formatSize((item['size_bytes'] as num?)?.toInt() ?? 0);
+    return InkWell(
+      borderRadius: HudRadius.medium,
+      onTap: () => _openChunksDialog(item),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        child: Row(
+          children: [
+            Icon(_iconForKind((item['media_kind'] ?? 'other').toString()), color: HudColors.steel, size: 20),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${item['file_name'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.strong),
+                  Text(
+                    reasons.isEmpty ? '${item['parent_dir'] ?? ''}' : '${item['parent_dir'] ?? ''}. Found by: $reasons',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: HudText.dim,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(size, style: HudText.number(color: HudColors.textDim)),
+          ],
+        ),
       ),
     );
   }

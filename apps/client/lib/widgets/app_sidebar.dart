@@ -1,293 +1,117 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 
-class SidebarNavItem {
-  final int index;
+class AppPage {
+  final int tab;
   final IconData icon;
   final String label;
-  final int badgeCount;
 
-  const SidebarNavItem({
-    required this.index,
-    required this.icon,
-    required this.label,
-    this.badgeCount = 0,
-  });
+  const AppPage(this.tab, this.icon, this.label);
 }
 
+/// Every page of the app in the order of the menu. A group without a name stands on its own.
+const appPageGroups = <(String, List<AppPage>)>[
+  ('', [AppPage(0, Icons.home_outlined, 'Home'), AppPage(1, Icons.chat_bubble_outline_rounded, 'Chat')]),
+  (
+    'My things',
+    [
+      AppPage(9, Icons.check_circle_outline_rounded, 'Tasks'),
+      AppPage(10, Icons.sticky_note_2_outlined, 'Notes'),
+      AppPage(3, Icons.psychology_outlined, 'Memory'),
+    ],
+  ),
+  (
+    'Assistant',
+    [
+      AppPage(2, Icons.groups_2_outlined, 'Agents'),
+      AppPage(8, Icons.auto_awesome_outlined, 'Skills'),
+      AppPage(5, Icons.bolt_outlined, 'Tools'),
+    ],
+  ),
+  (
+    'This PC',
+    [
+      AppPage(7, Icons.folder_outlined, 'Files'),
+      AppPage(4, Icons.monitor_heart_outlined, 'System'),
+      AppPage(6, Icons.settings_outlined, 'Settings'),
+    ],
+  ),
+];
+
+/// The menu with every page. A small window gets a narrow strip with the names under the icons.
 class AppSidebar extends StatelessWidget {
-  final int selectedIndex;
+  static const width = 208.0;
+  static const compactWidth = 76.0;
+
+  final String title;
+  final int selectedTab;
   final ValueChanged<int> onSelectTab;
-  final bool isBackendOnline;
-  final bool isPaired;
-  final bool isQuietMode;
-  final bool isSleepMode;
-  final VoidCallback onToggleQuiet;
-  final VoidCallback onToggleSleep;
-  final VoidCallback onOpenSync;
-  final int pendingApprovalsCount;
-  final int activeTasksCount;
+  final bool compact;
+
+  /// Number shown next to a page, by tab.
+  final Map<int, int> badges;
 
   const AppSidebar({
     super.key,
-    required this.selectedIndex,
+    required this.title,
+    required this.selectedTab,
     required this.onSelectTab,
-    required this.isBackendOnline,
-    required this.isPaired,
-    required this.isQuietMode,
-    required this.isSleepMode,
-    required this.onToggleQuiet,
-    required this.onToggleSleep,
-    required this.onOpenSync,
-    this.pendingApprovalsCount = 0,
-    this.activeTasksCount = 0,
+    this.compact = false,
+    this.badges = const {},
   });
 
   @override
   Widget build(BuildContext context) {
-    final items = [
-      const SidebarNavItem(index: 0, icon: Icons.home_rounded, label: 'Home'),
-      const SidebarNavItem(index: 1, icon: Icons.chat_bubble_outline_rounded, label: 'Chat & Voice'),
-      const SidebarNavItem(index: 9, icon: Icons.checklist_rounded, label: 'Tasks & Reminders'),
-      SidebarNavItem(
-        index: 2,
-        icon: Icons.folder_copy_outlined,
-        label: 'Agents',
-        badgeCount: pendingApprovalsCount > 0 ? pendingApprovalsCount : activeTasksCount,
-      ),
-      const SidebarNavItem(index: 3, icon: Icons.psychology_outlined, label: 'Memory & Knowledge'),
-      const SidebarNavItem(index: 7, icon: Icons.manage_search_rounded, label: 'File Index'),
-      const SidebarNavItem(index: 4, icon: Icons.hub_outlined, label: 'System Integration'),
-      const SidebarNavItem(index: 5, icon: Icons.auto_awesome_mosaic_outlined, label: 'Market & Tools'),
-      const SidebarNavItem(index: 8, icon: Icons.extension_outlined, label: 'Skills & Undo'),
-      const SidebarNavItem(index: 6, icon: Icons.settings_outlined, label: 'Settings'),
-    ];
-
     return Container(
-      width: 235,
-      decoration: BoxDecoration(
+      width: compact ? compactWidth : width,
+      decoration: const BoxDecoration(
         color: HudColors.bar,
-        border: Border(right: BorderSide(color: Colors.white.withValues(alpha: 0.07))),
+        border: Border(right: BorderSide(color: HudColors.lineSoft)),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Brand Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 20, 16, 18),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: const LinearGradient(
-                      colors: [HudColors.teal, HudColors.tealDeep, HudColors.sky],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: HudColors.tealDeep.withValues(alpha: 0.45),
-                        blurRadius: 12,
-                      ),
-                    ],
-                  ),
-                  child: const Icon(Icons.blur_on_rounded, color: Colors.white, size: 20),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: ShaderMask(
-                    shaderCallback: (bounds) => const LinearGradient(
-                      colors: [HudColors.tealSoft, HudColors.tealSoft],
-                    ).createShader(bounds),
-                    child: const Text(
-                      'Jarvis AI',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Navigation Menu
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              itemCount: items.length,
-              itemBuilder: (context, idx) {
-                final item = items[idx];
-                final isSelected = selectedIndex == item.index;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(11),
-                      onTap: () => onSelectTab(item.index),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? HudColors.tealDeep.withValues(alpha: 0.16)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(11),
-                          border: Border.all(
-                            color: isSelected
-                                ? HudColors.tealDeep.withValues(alpha: 0.45)
-                                : Colors.transparent,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              item.icon,
-                              size: 18,
-                              color: isSelected ? HudColors.tealSoft : Colors.grey.shade400,
-                            ),
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Text(
-                                item.label,
-                                style: TextStyle(
-                                  color: isSelected ? Colors.white : Colors.grey.shade300,
-                                  fontSize: 13,
-                                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            if (item.badgeCount > 0)
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: pendingApprovalsCount > 0 && item.index == 2
-                                      ? Colors.amber.withValues(alpha: 0.22)
-                                      : HudColors.teal.withValues(alpha: 0.18),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(
-                                  '${item.badgeCount}',
-                                  style: TextStyle(
-                                    color: pendingApprovalsCount > 0 && item.index == 2
-                                        ? Colors.amberAccent
-                                        : HudColors.tealSoft,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-
-          // Bottom Profile + Quick Toggles
-          Container(
-            margin: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: HudColors.panel,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: Column(
-              children: [
-                InkWell(
-                  onTap: onOpenSync,
-                  borderRadius: BorderRadius.circular(10),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-                    child: Row(
-                      children: [
-                        Stack(
-                          children: [
-                            CircleAvatar(
-                              radius: 15,
-                              backgroundColor: HudColors.tealDeep.withValues(alpha: 0.25),
-                              child: const Icon(Icons.person_outline, size: 17, color: HudColors.tealSoft),
-                            ),
-                            Positioned(
-                              right: 0,
-                              bottom: 0,
-                              child: Container(
-                                width: 9,
-                                height: 9,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isBackendOnline ? Colors.greenAccent : Colors.redAccent,
-                                  border: Border.all(color: HudColors.panel, width: 1.5),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Workstation User',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              Text(
-                                isBackendOnline
-                                    ? (isPaired ? 'Synced & Connected' : 'Gateway Online')
-                                    : 'Gateway Offline',
-                                style: TextStyle(
-                                  color: isBackendOnline ? Colors.tealAccent : Colors.redAccent,
-                                  fontSize: 10,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Icon(Icons.chevron_right_rounded, size: 17, color: Colors.grey.shade500),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
+          SizedBox(
+            height: 56,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 20),
+              child: Row(
+                mainAxisAlignment: compact ? MainAxisAlignment.center : MainAxisAlignment.start,
+                children: [
+                  const Icon(Icons.blur_on_rounded, color: HudColors.teal, size: 24),
+                  if (!compact) ...[
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: _BottomToggleBtn(
-                        icon: isQuietMode ? Icons.notifications_off_outlined : Icons.mic_none_rounded,
-                        label: isQuietMode ? 'Muted' : 'Quiet',
-                        active: isQuietMode,
-                        onTap: onToggleQuiet,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: _BottomToggleBtn(
-                        icon: Icons.bedtime_outlined,
-                        label: isSleepMode ? 'Wake' : 'Sleep',
-                        active: isSleepMode,
-                        onTap: onToggleSleep,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: HudColors.text, fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ],
-                ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(compact ? 6 : 10, 4, compact ? 6 : 10, 12),
+              children: [
+                for (final (name, pages) in appPageGroups) ...[
+                  if (name.isNotEmpty)
+                    compact
+                        ? const Padding(padding: EdgeInsets.symmetric(horizontal: 14, vertical: 5), child: Divider())
+                        : Padding(padding: const EdgeInsets.fromLTRB(12, 18, 12, 6), child: Text(name, style: HudText.dim)),
+                  for (final page in pages)
+                    _PageButton(
+                      page: page,
+                      compact: compact,
+                      selected: page.tab == selectedTab,
+                      badge: badges[page.tab] ?? 0,
+                      onTap: () => onSelectTab(page.tab),
+                    ),
+                ],
               ],
             ),
           ),
@@ -297,54 +121,68 @@ class AppSidebar extends StatelessWidget {
   }
 }
 
-class _BottomToggleBtn extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool active;
+class _PageButton extends StatelessWidget {
+  final AppPage page;
+  final bool compact;
+  final bool selected;
+  final int badge;
   final VoidCallback onTap;
 
-  const _BottomToggleBtn({
-    required this.icon,
-    required this.label,
-    required this.active,
+  const _PageButton({
+    required this.page,
+    required this.compact,
+    required this.selected,
+    required this.badge,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-        decoration: BoxDecoration(
-          color: active
-              ? HudColors.tealDeep.withValues(alpha: 0.25)
-              : Colors.white.withValues(alpha: 0.04),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: active
-                ? HudColors.tealDeep.withValues(alpha: 0.5)
-                : Colors.white.withValues(alpha: 0.08),
+    final icon = Icon(page.icon, size: 20, color: selected ? HudColors.teal : HudColors.textDim);
+    final name = Text(
+      page.label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: selected ? HudColors.text : HudColors.steel,
+        fontSize: compact ? 11 : 13,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: Material(
+          color: selected ? HudColors.raised : Colors.transparent,
+          borderRadius: HudRadius.medium,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: HudRadius.medium,
+            child: compact
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      children: [
+                        Badge(isLabelVisible: badge > 0, label: Text('$badge'), child: icon),
+                        const SizedBox(height: 2),
+                        name,
+                      ],
+                    ),
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    child: Row(
+                      children: [
+                        icon,
+                        const SizedBox(width: 12),
+                        Expanded(child: name),
+                        if (badge > 0) Text('$badge', style: HudText.number(color: HudColors.amber)),
+                      ],
+                    ),
+                  ),
           ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 13, color: active ? HudColors.tealSoft : Colors.grey.shade400),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: active ? Colors.white : Colors.grey.shade300,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
         ),
       ),
     );

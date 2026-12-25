@@ -71,7 +71,7 @@ class NoteLinks extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (todos.isNotEmpty || reminders.isNotEmpty)
-                  const Text('Linked:', style: TextStyle(color: HudColors.textDim, fontSize: 12.5)),
+                  const Text('Linked:', style: TextStyle(color: HudColors.textDim, fontSize: 13)),
                 for (final t in todos)
                   _chip(
                     key: Key('note-link-${t.id}'),
@@ -112,7 +112,7 @@ class NoteLinks extends StatelessWidget {
                       children: [
                         Icon(Icons.add_link_rounded, size: 15, color: HudColors.textDim),
                         SizedBox(width: 5),
-                        Text('Task or reminder', style: TextStyle(color: HudColors.textDim, fontSize: 12.5)),
+                        Text('Task or reminder', style: TextStyle(color: HudColors.textDim, fontSize: 13)),
                       ],
                     ),
                   ),
@@ -136,7 +136,7 @@ class NoteLinks extends StatelessWidget {
         avatar: Icon(icon, size: 15, color: color),
         label: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 260),
-          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.text, fontSize: 12.5)),
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.text, fontSize: 13)),
         ),
         visualDensity: VisualDensity.compact,
         onPressed: onTap,

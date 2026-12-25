@@ -84,14 +84,11 @@ class _CommandInputState extends State<CommandInput> {
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ActionChip(
-                    avatar: Icon(s['icon'] as IconData, size: 14, color: HudColors.tealSoft),
+                    avatar: Icon(s['icon'] as IconData, size: 16, color: HudColors.tealSoft),
                     label: Text(
                       s['label'] as String,
-                      style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      style: const TextStyle(fontSize: 12, color: HudColors.steel),
                     ),
-                    backgroundColor: HudColors.panel,
-                    side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
                     onPressed: () => widget.onSubmitted(s['cmd'] as String),
                   ),
                 );
@@ -99,26 +96,13 @@ class _CommandInputState extends State<CommandInput> {
             ),
           ),
 
-        // Glassmorphic Prompt Container
         Container(
-          margin: widget.compact ? const EdgeInsets.fromLTRB(10, 0, 10, 12) : const EdgeInsets.fromLTRB(16, 0, 16, 14),
-          padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
+          margin: widget.compact ? const EdgeInsets.fromLTRB(12, 0, 12, 12) : const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          padding: const EdgeInsets.fromLTRB(12, 6, 8, 8),
           decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: _deepThinkMode
-                  ? HudColors.tealDeep.withValues(alpha: 0.7)
-                  : HudColors.tealDeep.withValues(alpha: 0.30),
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: HudColors.tealDeep.withValues(alpha: 0.12),
-                blurRadius: 18,
-                offset: const Offset(0, 4),
-              ),
-            ],
+            color: HudColors.field,
+            borderRadius: HudRadius.large,
+            border: Border.all(color: _deepThinkMode ? HudColors.teal : HudColors.line),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -129,13 +113,16 @@ class _CommandInputState extends State<CommandInput> {
                     child: TextField(
                       controller: _controller,
                       enabled: !widget.isLoading,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      style: const TextStyle(color: HudColors.text, fontSize: 14),
                       decoration: InputDecoration(
                         hintText: _deepThinkMode
-                            ? 'Ask Jarvis for deep web research...'
-                            : (widget.compact ? 'Type a message...' : 'Ask Jarvis anything or run a file command...'),
-                        hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+                            ? 'What should be researched on the web?'
+                            : (widget.compact ? 'Type a message...' : 'Ask anything, or say what to do with your files'),
+                        filled: false,
                         border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                       ),
@@ -145,9 +132,8 @@ class _CommandInputState extends State<CommandInput> {
                   const SizedBox(width: 6),
                   if (!widget.compact)
                     PopupMenuButton<String>(
-                      tooltip: 'Quick command templates',
-                      color: HudColors.raised,
-                      icon: Icon(Icons.auto_fix_high_rounded, size: 19, color: Colors.grey.shade300),
+                      tooltip: 'Examples',
+                      icon: Icon(Icons.auto_fix_high_rounded, size: 19, color: HudColors.steel),
                       onSelected: (value) {
                         _controller.text = value;
                         _controller.selection = TextSelection.fromPosition(
@@ -157,48 +143,31 @@ class _CommandInputState extends State<CommandInput> {
                       itemBuilder: (_) => const [
                         PopupMenuItem(
                           value: 'Show all pdf of Downloads',
-                          child: Text('Show all PDFs in Downloads', style: TextStyle(color: Colors.white)),
+                          child: Text('Show all PDFs in Downloads', style: TextStyle(color: HudColors.text)),
                         ),
                         PopupMenuItem(
                           value: 'What is inside Documents folder',
-                          child: Text('List Documents folder', style: TextStyle(color: Colors.white)),
+                          child: Text('Show what is in Documents', style: TextStyle(color: HudColors.text)),
                         ),
                         PopupMenuItem(
                           value: 'Show system telemetry',
-                          child: Text('Check CPU, RAM & Battery', style: TextStyle(color: Colors.white)),
+                          child: Text('Check how the PC is doing', style: TextStyle(color: HudColors.text)),
                         ),
                         PopupMenuItem(
                           value: 'Launch notepad',
-                          child: Text('Launch Notepad', style: TextStyle(color: Colors.white)),
+                          child: Text('Open Notepad', style: TextStyle(color: HudColors.text)),
                         ),
                       ],
                     ),
                   const SizedBox(width: 4),
                   if (widget.onMicPressed != null) ...[
-                    InkWell(
-                      onTap: widget.onMicPressed,
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: widget.isListening
-                              ? HudColors.teal.withValues(alpha: 0.28)
-                              : (widget.isSpeaking
-                                  ? HudColors.tealDeep.withValues(alpha: 0.28)
-                                  : Colors.white.withValues(alpha: 0.06)),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: widget.isListening
-                                ? HudColors.teal
-                                : (widget.isSpeaking ? HudColors.tealSoft : Colors.transparent),
-                          ),
-                        ),
-                        child: Icon(
-                          widget.isListening ? Icons.stop_rounded : Icons.mic_none_rounded,
-                          size: 18,
-                          color: widget.isListening ? HudColors.teal : Colors.white,
-                        ),
+                    IconButton(
+                      tooltip: widget.isListening ? 'Stop listening' : 'Speak',
+                      onPressed: widget.onMicPressed,
+                      icon: Icon(
+                        widget.isListening ? Icons.stop_rounded : Icons.mic_none_rounded,
+                        size: 20,
+                        color: widget.isListening || widget.isSpeaking ? HudColors.teal : HudColors.steel,
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -215,51 +184,39 @@ class _CommandInputState extends State<CommandInput> {
                             ),
                           ),
                         )
-                      : Container(
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [HudColors.tealDeep, HudColors.tealDeep, HudColors.teal],
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: IconButton(
-                            onPressed: _submit,
-                            constraints: const BoxConstraints(minWidth: 40, minHeight: 36),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            icon: const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 19),
-                          ),
+                      : IconButton.filled(
+                          tooltip: 'Send',
+                          onPressed: _submit,
+                          icon: const Icon(Icons.arrow_upward_rounded, size: 20, color: HudColors.background),
                         ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Divider(height: 1, color: Colors.white.withValues(alpha: 0.06)),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   Expanded(
                     child: Row(
                       children: [
                         PopupMenuButton<String>(
-                          tooltip: 'Insert target folder',
-                          color: HudColors.raised,
+                          tooltip: 'Add a folder to the message',
                           onSelected: _insertText,
                           itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'in Downloads', child: Text('Downloads', style: TextStyle(color: Colors.white))),
-                            PopupMenuItem(value: 'in Documents', child: Text('Documents', style: TextStyle(color: Colors.white))),
-                            PopupMenuItem(value: 'in Desktop', child: Text('Desktop', style: TextStyle(color: Colors.white))),
+                            PopupMenuItem(value: 'in Downloads', child: Text('Downloads', style: TextStyle(color: HudColors.text))),
+                            PopupMenuItem(value: 'in Documents', child: Text('Documents', style: TextStyle(color: HudColors.text))),
+                            PopupMenuItem(value: 'in Desktop', child: Text('Desktop', style: TextStyle(color: HudColors.text))),
                           ],
                           child: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.05),
+                              color: HudColors.lineSoft,
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.attach_file_rounded, size: 13, color: Colors.grey.shade400),
+                                Icon(Icons.folder_open_rounded, size: 16, color: HudColors.textDim),
                                 const SizedBox(width: 4),
-                                Text('Folder', style: TextStyle(color: Colors.grey.shade300, fontSize: 11)),
+                                Text('Folder', style: const TextStyle(color: HudColors.steel, fontSize: 12)),
                               ],
                             ),
                           ),
@@ -274,7 +231,7 @@ class _CommandInputState extends State<CommandInput> {
                               decoration: BoxDecoration(
                                 color: _deepThinkMode
                                     ? HudColors.tealDeep.withValues(alpha: 0.28)
-                                    : Colors.white.withValues(alpha: 0.05),
+                                    : HudColors.lineSoft,
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(
                                   color: _deepThinkMode
@@ -287,18 +244,18 @@ class _CommandInputState extends State<CommandInput> {
                                 children: [
                                   Icon(
                                     Icons.psychology_alt_outlined,
-                                    size: 13,
-                                    color: _deepThinkMode ? HudColors.tealSoft : Colors.grey.shade400,
+                                    size: 16,
+                                    color: _deepThinkMode ? HudColors.tealSoft : HudColors.textDim,
                                   ),
                                   const SizedBox(width: 5),
                                   Flexible(
                                     child: Text(
-                                      'Deep Web Research',
+                                      'Web research',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        color: _deepThinkMode ? Colors.white : Colors.grey.shade300,
-                                        fontSize: 11,
+                                        color: _deepThinkMode ? HudColors.text : HudColors.steel,
+                                        fontSize: 12,
                                         fontWeight: _deepThinkMode ? FontWeight.w600 : FontWeight.normal,
                                       ),
                                     ),
@@ -320,18 +277,19 @@ class _CommandInputState extends State<CommandInput> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.graphic_eq_rounded, size: 13, color: HudColors.tealSoft),
+                            const Icon(Icons.graphic_eq_rounded, size: 16, color: HudColors.tealSoft),
                             const SizedBox(width: 4),
-                            Text('Voice', style: TextStyle(color: Colors.grey.shade300, fontSize: 11)),
+                            Text('Voice', style: const TextStyle(color: HudColors.steel, fontSize: 12)),
                           ],
                         ),
                       ),
                     ),
                   const SizedBox(width: 8),
-                  if (!widget.compact)
+                  // A phone has no Enter key to press.
+                  if (!widget.compact && MediaQuery.sizeOf(context).width >= 750)
                     Text(
                       'Enter to send',
-                      style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                      style: const TextStyle(color: HudColors.textDim, fontSize: 12),
                     ),
                 ],
               ),

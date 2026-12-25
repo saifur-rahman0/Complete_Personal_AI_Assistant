@@ -20,16 +20,15 @@ import 'package:personal_ai_assistant_apps/widgets/planner/reminder_alerts.dart'
 import 'package:personal_ai_assistant_apps/views/file_index_explorer_view.dart';
 import 'package:personal_ai_assistant_apps/views/skills_plugins_view.dart';
 import 'package:personal_ai_assistant_apps/views/workspace_views.dart';
+import 'package:personal_ai_assistant_apps/widgets/app_header.dart';
 import 'package:personal_ai_assistant_apps/widgets/app_sidebar.dart';
 import 'package:personal_ai_assistant_apps/widgets/command_input.dart';
 import 'package:personal_ai_assistant_apps/widgets/device_sync_dialog.dart';
 import 'package:personal_ai_assistant_apps/widgets/dynamic_chat_bubble.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/assistant_panel.dart';
-import 'package:personal_ai_assistant_apps/widgets/hud/circuit_nav.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/command_hub.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/conversation_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
-import 'package:personal_ai_assistant_apps/widgets/hud/hud_top_bar.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/today_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/visual_view.dart';
 import 'package:personal_ai_assistant_apps/widgets/mini_hud_overlay.dart';
@@ -68,7 +67,7 @@ class _HomeViewState extends State<HomeView> {
   final List<Map<String, String>> _messages = [
     {
       'role': 'assistant',
-      'text': 'Hello! I am Jarvis, your personal AI assistant. Give me file commands, ask questions, or check system telemetry.',
+      'text': 'Hello! I am Jarvis, your personal AI assistant. Ask me something, or tell me what to do with your files.',
       'created_at': DateTime.now().toIso8601String(),
     }
   ];
@@ -803,7 +802,7 @@ class _HomeViewState extends State<HomeView> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(approved ? 'Action approved. Resuming execution...' : 'Action rejected.'),
-        backgroundColor: approved ? Colors.teal : Colors.redAccent,
+        backgroundColor: approved ? HudColors.teal : HudColors.redDeep,
         duration: const Duration(seconds: 2),
       ),
     );
@@ -827,14 +826,13 @@ class _HomeViewState extends State<HomeView> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: HudColors.panel,
-        title: const Text('SSRF-Safe Web Research', style: TextStyle(color: Colors.white)),
+        title: const Text('Research on the web'),
         content: TextField(
           controller: queryController,
           autofocus: true,
-          style: const TextStyle(color: Colors.white),
+          style: const TextStyle(color: HudColors.text),
           decoration: const InputDecoration(
-            hintText: 'Enter topic to research online...',
+            hintText: 'What should be looked up?',
           ),
           onSubmitted: (val) {
             if (val.trim().isNotEmpty) {
@@ -859,42 +857,21 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
-  String _formattedClock() {
-    final h12 = _now.hour % 12 == 0 ? 12 : _now.hour % 12;
-    final min = _now.minute.toString().padLeft(2, '0');
-    final ampm = _now.hour >= 12 ? 'PM' : 'AM';
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '$h12:$min $ampm • ${months[_now.month - 1]} ${_now.day}';
+  String _tabTitle() {
+    for (final (_, pages) in appPageGroups) {
+      for (final page in pages) {
+        if (page.tab == _selectedTab) return page.tab == 0 ? _character.name : page.label;
+      }
+    }
+    return _character.name;
   }
 
-  String _tabTitle() {
-    switch (_selectedTab) {
-      case 0:
-        return 'Jarvis AI — Desktop Companion';
-      case 1:
-        return 'Chat & Interactive Actions';
-      case 2:
-        return 'Agents & Their Work';
-      case 3:
-        return 'Memory & Knowledge';
-      case 4:
-        return 'System Integration & Telemetry';
-      case 5:
-        return 'Market & Quick Tools';
-      case 6:
-        return 'Settings';
-      case 7:
-        return 'Cold File Index Explorer';
-      case 8:
-        return 'Skills, Plugins & Undo Stack';
-      case _plannerTab:
-        return 'Tasks & Reminders';
-      case _notesTab:
-        return 'Notes';
-      default:
-        return 'Jarvis AI';
-    }
-  }
+  Map<int, int> get _pageBadges => {
+        2: _pendingApprovals.isNotEmpty
+            ? _pendingApprovals.length
+            : _tasks.where((t) => t.isRunning || t.isPending).length,
+        _plannerTab: _planner.openReminders.where((r) => r.isDue).length,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -946,92 +923,118 @@ class _HomeViewState extends State<HomeView> {
               ? null
               : Drawer(
                   backgroundColor: HudColors.bar,
+                  width: 280,
                   child: SafeArea(
-                    child: AppSidebar(
-                      selectedIndex: _selectedTab,
-                      onSelectTab: (idx) {
-                        _selectTab(idx);
-                        Navigator.pop(context);
-                      },
-                      isBackendOnline: _isBackendOnline,
-                      isPaired: apiService.isPaired,
-                      isQuietMode: _isQuietMode,
-                      isSleepMode: _isSleepMode,
-                      onToggleQuiet: () => setState(() => _isQuietMode = !_isQuietMode),
-                      onToggleSleep: () => setState(() => _isSleepMode = !_isSleepMode),
-                      onOpenSync: _showSyncDialog,
-                      pendingApprovalsCount: _pendingApprovals.length,
-                      activeTasksCount: _tasks.where((t) => t.isRunning || t.isPending).length,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: AppSidebar(
+                            title: _character.name,
+                            selectedTab: _selectedTab,
+                            badges: _pageBadges,
+                            onSelectTab: (tab) {
+                              _selectTab(tab);
+                              Navigator.pop(context);
+                            },
+                          ),
+                        ),
+                        const Divider(),
+                        SwitchListTile(
+                          title: const Text('Quiet'),
+                          subtitle: const Text('No sounds and less movement'),
+                          value: _isQuietMode,
+                          onChanged: (value) => setState(() => _isQuietMode = value),
+                        ),
+                        SwitchListTile(
+                          title: const Text('Sleep'),
+                          subtitle: const Text('Does not speak first'),
+                          value: _isSleepMode,
+                          onChanged: (value) => setState(() => _isSleepMode = value),
+                        ),
+                      ],
                     ),
                   ),
                 ),
           appBar: isMedium
               ? null
               : AppBar(
-                  backgroundColor: HudColors.bar,
-                  title: Text(_tabTitle(), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                  title: Text(_tabTitle()),
                   actions: [
-                    _StatusBadgePill(
-                      dotColor: _isBackendOnline ? Colors.greenAccent : Colors.redAccent,
-                      label: _isBackendOnline ? (apiService.isPaired ? 'Synced' : 'Online') : 'Offline',
-                      onTap: _showSyncDialog,
-                    ),
-                    const SizedBox(width: 10),
+                    ConnectionButton(isOnline: _isBackendOnline, isPaired: apiService.isPaired, onTap: _showSyncDialog),
+                    const SizedBox(width: 12),
                   ],
                 ),
-          body: Column(
+          body: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (isMedium) _buildTopBar(),
+              if (isMedium)
+                AppSidebar(
+                  title: _character.name,
+                  compact: constraints.maxWidth < 1320,
+                  selectedTab: _selectedTab,
+                  badges: _pageBadges,
+                  onSelectTab: _selectTab,
+                ),
               Expanded(
-                child: Padding(
-                  padding: EdgeInsets.all(isMedium ? 10 : 0),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: Column(
+                child: Column(
+                  children: [
+                    if (isMedium) _buildHeader(),
+                    Expanded(
+                      child: Padding(
+                        padding: isMedium ? const EdgeInsets.fromLTRB(14, 0, 14, 14) : EdgeInsets.zero,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (_screenWatchEnabled || _screenSteps.isNotEmpty || _guideTargetLabel != null)
-                              _buildScreenOverlay(),
-                            if (_pendingApprovals.isNotEmpty && _selectedTab != 2) _buildApprovalBanner(),
-                            Expanded(child: _buildPage(isWide: isWideDesktop, isMedium: isMedium)),
+                            Expanded(
+                              child: Column(
+                                children: [
+                                  if (_screenWatchEnabled || _screenSteps.isNotEmpty || _guideTargetLabel != null)
+                                    _buildScreenOverlay(),
+                                  if (_pendingApprovals.isNotEmpty && _selectedTab != 2) _buildApprovalBanner(isMedium),
+                                  Expanded(child: _buildPage(isWide: isWideDesktop, isMedium: isMedium)),
+                                ],
+                              ),
+                            ),
+                            if (isWideDesktop && _selectedTab != 1) ...[
+                              const SizedBox(width: 12),
+                              SizedBox(
+                                width: (constraints.maxWidth * 0.25).clamp(320.0, 440.0),
+                                child: _buildConversationPanel(),
+                              ),
+                            ],
                           ],
                         ),
                       ),
-                      if (isWideDesktop && _selectedTab != 1) ...[
-                        const SizedBox(width: 10),
-                        SizedBox(
-                          width: (constraints.maxWidth * 0.27).clamp(330.0, 480.0),
-                          child: _buildConversationPanel(),
-                        ),
-                      ],
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
           bottomNavigationBar: isMedium
               ? null
-              : NavigationBar(
-                  backgroundColor: HudColors.bar,
-                  selectedIndex: switch (_selectedTab) { _plannerTab => 4, _notesTab => 5, < 4 => _selectedTab, _ => 0 },
-                  onDestinationSelected: (i) => _selectTab(switch (i) { 4 => _plannerTab, 5 => _notesTab, _ => i }),
-                  destinations: [
-                    const NavigationDestination(icon: Icon(Icons.home_rounded), label: 'Home'),
-                    const NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: 'Chat'),
-                    NavigationDestination(
-                      icon: Badge(
-                        isLabelVisible: _pendingApprovals.isNotEmpty,
-                        label: Text('${_pendingApprovals.length}'),
-                        child: const Icon(Icons.folder_copy_outlined),
+              : Builder(
+                  builder: (context) => NavigationBar(
+                    selectedIndex: switch (_selectedTab) { 0 => 0, 1 => 1, _plannerTab => 2, _notesTab => 3, _ => 4 },
+                    onDestinationSelected: (i) => i == 4
+                        ? Scaffold.of(context).openDrawer()
+                        : _selectTab(switch (i) { 2 => _plannerTab, 3 => _notesTab, _ => i }),
+                    destinations: [
+                      const NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
+                      const NavigationDestination(icon: Icon(Icons.chat_bubble_outline_rounded), label: 'Chat'),
+                      const NavigationDestination(icon: Icon(Icons.check_circle_outline_rounded), label: 'Tasks'),
+                      const NavigationDestination(icon: Icon(Icons.sticky_note_2_outlined), label: 'Notes'),
+                      NavigationDestination(
+                        icon: Badge(
+                          isLabelVisible: _pendingApprovals.isNotEmpty,
+                          label: Text('${_pendingApprovals.length}'),
+                          child: const Icon(Icons.menu_rounded),
+                        ),
+                        label: 'More',
                       ),
-                      label: 'Agents',
-                    ),
-                    const NavigationDestination(icon: Icon(Icons.psychology_outlined), label: 'Memory'),
-                    const NavigationDestination(icon: Icon(Icons.checklist_rounded), label: 'Tasks'),
-                    const NavigationDestination(icon: Icon(Icons.sticky_note_2_outlined), label: 'Notes'),
-                  ],
+                    ],
+                  ),
                 ),
         );
       },
@@ -1054,69 +1057,44 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
-  Widget _buildTopBar() {
-    final openWork = _pendingApprovals.isNotEmpty
-        ? _pendingApprovals.length
-        : _tasks.where((t) => t.isRunning || t.isPending).length;
-    return HudTopBar(
-      title: _character.name,
-      clock: _formattedClock(),
-      selectedTab: _selectedTab,
-      onSelectTab: _selectTab,
-      destinations: [
-        const HudDestination(0, 'HOME'),
-        const HudDestination(1, 'CHAT'),
-        HudDestination(_plannerTab, 'TASKS', badge: _planner.openReminders.where((r) => r.isDue).length),
-        const HudDestination(_notesTab, 'NOTES'),
-        HudDestination(2, 'AGENTS', badge: openWork),
-        const HudDestination(7, 'FILES'),
-        const HudDestination(4, 'SYSTEM'),
-        const HudDestination(5, 'TOOLS'),
-      ],
-      statuses: [
-        HudStatus(
-          icon: _isBackendOnline ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
-          label: _isBackendOnline ? (apiService.isPaired ? 'Synced' : 'Online') : 'Offline',
-          tooltip: 'Connection and device sync',
-          color: _isBackendOnline ? HudColors.green : HudColors.red,
-          onTap: _showSyncDialog,
-        ),
-        HudStatus(
-          icon: Icons.visibility_outlined,
-          label: 'Awareness',
-          tooltip: _character.awarenessEnabled ? 'Awareness is on' : 'Awareness is off',
-          color: _character.awarenessEnabled ? HudColors.green : HudColors.textDim,
-          onTap: _toggleAwareness,
-        ),
-        HudStatus(
-          icon: _screenMode.icon,
-          label: _screenMode.label,
-          tooltip: 'Screen control: ${_screenMode.label}. Click to change.',
-          color: _screenMode.color,
-          onTap: () => _setScreenMode(
-            ComputerUseModeUi.values[(_screenMode.index + 1) % ComputerUseModeUi.values.length],
-          ),
-        ),
-        HudStatus(
-          icon: _screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
-          label: 'Screen',
-          tooltip: _screenWatchEnabled ? 'Screen sharing is on' : 'Screen sharing is off',
-          color: _screenWatchEnabled ? HudColors.teal : HudColors.textDim,
-          onTap: _toggleScreenWatch,
-        ),
-        HudStatus(
-          icon: _isQuietMode ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-          label: 'Quiet',
-          tooltip: _isQuietMode ? 'Quiet mode is on' : 'Quiet mode is off',
-          color: _isQuietMode ? HudColors.amber : HudColors.textDim,
-          onTap: () => setState(() => _isQuietMode = !_isQuietMode),
-        ),
-        HudStatus(
+  Widget _buildHeader() {
+    return AppHeader(
+      title: _tabTitle(),
+      isOnline: _isBackendOnline,
+      isPaired: apiService.isPaired,
+      onOpenSync: _showSyncDialog,
+      screenMode: _screenMode,
+      onScreenMode: _setScreenMode,
+      switches: [
+        HeaderSwitch(
           icon: Icons.picture_in_picture_alt_rounded,
           label: 'Mini',
           tooltip: 'Mini window',
-          color: HudColors.textDim,
+          isOn: false,
           onTap: () => setState(() => _isMiniHudMode = true),
+        ),
+        HeaderSwitch(
+          icon: _isQuietMode ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+          label: 'Quiet',
+          tooltip: _isQuietMode ? 'Quiet mode is on' : 'Quiet mode is off',
+          isOn: _isQuietMode,
+          onTap: () => setState(() => _isQuietMode = !_isQuietMode),
+        ),
+        HeaderSwitch(
+          icon: Icons.visibility_outlined,
+          label: 'Awareness',
+          tooltip: _character.awarenessEnabled
+              ? 'Awareness is on: ${_character.name} knows which app you use and for how long'
+              : 'Awareness is off',
+          isOn: _character.awarenessEnabled,
+          onTap: _toggleAwareness,
+        ),
+        HeaderSwitch(
+          icon: _screenWatchEnabled ? Icons.screen_share_rounded : Icons.stop_screen_share_outlined,
+          label: 'Screen',
+          tooltip: _screenWatchEnabled ? 'Screen sharing is on' : 'Screen sharing is off',
+          isOn: _screenWatchEnabled,
+          onTap: _toggleScreenWatch,
         ),
       ],
     );
@@ -1240,46 +1218,36 @@ class _HomeViewState extends State<HomeView> {
     });
   }
 
-  Widget _buildApprovalBanner() {
-    return InkWell(
+  Widget _buildApprovalBanner(bool isMedium) {
+    final count = _pendingApprovals.length;
+    return HudCard(
       onTap: () => _selectTab(2),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-        color: Colors.amber.withValues(alpha: 0.14),
-        child: Row(
-          children: [
-            const Icon(Icons.shield_outlined, color: Colors.amberAccent, size: 17),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${_pendingApprovals.length} pending action approval(s) waiting for your authorization.',
-                style: const TextStyle(color: Colors.amberAccent, fontSize: 12.5, fontWeight: FontWeight.w500),
-              ),
+      margin: isMedium ? const EdgeInsets.only(bottom: 12) : const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      border: HudColors.amber.withValues(alpha: 0.45),
+      child: Row(
+        children: [
+          const Icon(Icons.shield_outlined, color: HudColors.amber, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              count == 1 ? '1 action is waiting for your OK' : '$count actions are waiting for your OK',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: HudText.strong,
             ),
-            const Text('Review →', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 12)),
-          ],
-        ),
+          ),
+          Text('Review', style: HudText.strong.copyWith(color: HudColors.amber)),
+          const Icon(Icons.chevron_right_rounded, size: 18, color: HudColors.amber),
+        ],
       ),
     );
   }
 
-  /// The dashboard draws its own panels; every other page gets one panel with a heading.
+  /// The dashboard draws its own panels; every other page gets one panel.
   Widget _buildPage({required bool isWide, required bool isMedium}) {
     if (_selectedTab == 0) return _buildDashboard(isWide: isWide, isMedium: isMedium);
-    if (!isMedium) return _buildActiveCenterView();
-    return HudPanel(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 13, 14, 11),
-            child: HudHeading(title: _tabTitle().toUpperCase()),
-          ),
-          Container(height: 1, color: HudColors.lineSoft),
-          Expanded(child: _buildActiveCenterView()),
-        ],
-      ),
-    );
+    return isMedium ? HudPanel(child: _buildActiveCenterView()) : _buildActiveCenterView();
   }
 
   Widget _buildActiveCenterView() {
@@ -1296,7 +1264,6 @@ class _HomeViewState extends State<HomeView> {
           deviceActivity: _deviceActivity,
           isResolvingApproval: _isResolvingApproval,
           onResolveApproval: _handleResolveApproval,
-          onDispatchCommand: (cmd) => _handleCommand(cmd),
           onRefresh: () => _refreshData(forceMemories: true),
           onPromoteTask: (t) async {
             final nextPrio = t.priority == 'high' ? 'critical' : 'high';
@@ -1402,22 +1369,52 @@ class _HomeViewState extends State<HomeView> {
   }
 
   Widget _buildDashboard({required bool isWide, required bool isMedium}) {
+    final animate = !_isSleepMode && !_isQuietMode;
+    Widget today({required bool compact}) => TodayPanel(
+          now: _now,
+          compact: compact,
+          items: pickTodayItems(
+            now: _now,
+            approvals: _pendingApprovals,
+            reminders: _planner.reminders,
+            todos: _planner.openTodos,
+            tasks: _tasks,
+            memories: _memories,
+          ),
+          isOnline: _isBackendOnline,
+          animate: animate,
+          cpuPercent: _cpuPercent,
+          ramPercent: _ramPercent,
+          batteryPercent: _batteryPercent,
+          latencyMs: apiService.lastLatencyMs,
+          onRefresh: () => _refreshData(forceMemories: true),
+          onAddReminder: _openNewReminderDialog,
+          onOpenItem: (kind) => _selectTab(switch (kind) {
+            TodayItemKind.memory => 3,
+            TodayItemKind.reminder || TodayItemKind.todo => _plannerTab,
+            _ => 2,
+          }),
+        );
+
     if (!isMedium) {
-      return Column(
-        children: [
-          Expanded(child: Padding(padding: const EdgeInsets.all(12), child: _buildAssistantPanel())),
-          _buildCommandInput(switchToChat: true),
-        ],
+      return LayoutBuilder(
+        builder: (context, box) => Column(
+          children: [
+            Expanded(
+              flex: 3,
+              child: Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 12), child: _buildAssistantPanel()),
+            ),
+            if (box.maxHeight > 560)
+              Expanded(
+                flex: 2,
+                child: Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 12), child: today(compact: true)),
+              ),
+            _buildCommandInput(switchToChat: true),
+          ],
+        ),
       );
     }
 
-    final animate = !_isSleepMode && !_isQuietMode;
-    final nodes = [
-      CircuitNode(icon: Icons.psychology_outlined, label: 'MEMORY', color: HudColors.teal, onTap: () => _selectTab(3)),
-      CircuitNode(icon: Icons.menu_book_rounded, label: 'SKILLS', color: HudColors.green, onTap: () => _selectTab(8)),
-      CircuitNode(icon: Icons.theater_comedy_outlined, label: 'CHARACTER', color: HudColors.red, onTap: _openVoiceSettings),
-      CircuitNode(icon: Icons.settings_outlined, label: 'SETTINGS', color: HudColors.steel, onTap: () => _selectTab(6)),
-    ];
     final hub = CommandHub(
       isOnline: _isBackendOnline,
       animate: animate,
@@ -1425,10 +1422,10 @@ class _HomeViewState extends State<HomeView> {
       traces: _agentTraces,
       onOpenTasks: () => _selectTab(2),
       suggestions: [
-        HubSuggestion(label: 'Check how the PC is doing', onTap: () => _handleCommand('Show system telemetry')),
-        HubSuggestion(label: 'Find PDFs in Downloads', onTap: () => _handleCommand('Find all PDF files in Downloads')),
-        HubSuggestion(label: 'Preview a tidy Downloads folder', onTap: () => _handleCommand('Preview organizing Downloads')),
-        HubSuggestion(label: 'Research a topic on the web', onTap: _openResearchDialog),
+        HubSuggestion(icon: Icons.monitor_heart_outlined, label: 'Check how the PC is doing', onTap: () => _handleCommand('Show system telemetry')),
+        HubSuggestion(icon: Icons.picture_as_pdf_outlined, label: 'Find PDFs in Downloads', onTap: () => _handleCommand('Find all PDF files in Downloads')),
+        HubSuggestion(icon: Icons.cleaning_services_outlined, label: 'Preview a tidy Downloads folder', onTap: () => _handleCommand('Preview organizing Downloads')),
+        HubSuggestion(icon: Icons.public_rounded, label: 'Research a topic on the web', onTap: _openResearchDialog),
       ],
       visuals: _visuals,
       freshVisualId: _freshVisualId,
@@ -1448,34 +1445,8 @@ class _HomeViewState extends State<HomeView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (isWide) ...[
-          SizedBox(
-            width: 250,
-            child: TodayPanel(
-              now: _now,
-              items: pickTodayItems(
-                now: _now,
-                approvals: _pendingApprovals,
-                reminders: _planner.reminders,
-                todos: _planner.openTodos,
-                tasks: _tasks,
-                memories: _memories,
-              ),
-              isOnline: _isBackendOnline,
-              animate: animate,
-              cpuPercent: _cpuPercent,
-              ramPercent: _ramPercent,
-              batteryPercent: _batteryPercent,
-              latencyMs: apiService.lastLatencyMs,
-              onRefresh: () => _refreshData(forceMemories: true),
-              onAddReminder: _openNewReminderDialog,
-              onOpenItem: (kind) => _selectTab(switch (kind) {
-                TodayItemKind.memory => 3,
-                TodayItemKind.reminder || TodayItemKind.todo => _plannerTab,
-                _ => 2,
-              }),
-            ),
-          ),
-          const SizedBox(width: 10),
+          SizedBox(width: 256, child: today(compact: false)),
+          const SizedBox(width: 12),
         ],
         Expanded(
           child: LayoutBuilder(
@@ -1486,19 +1457,21 @@ class _HomeViewState extends State<HomeView> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const SizedBox(width: 8),
-                      Expanded(flex: 9, child: CircuitNav(nodes: nodes, active: animate)),
-                      Expanded(flex: 10, child: _buildAssistantPanel()),
+                      Expanded(child: _buildAssistantPanel()),
+                      if (!isWide) ...[
+                        const SizedBox(width: 12),
+                        Expanded(child: today(compact: true)),
+                      ],
                     ],
                   ),
                 ),
                 // A low window keeps the assistant and drops the hub.
                 if (box.maxHeight > 430) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Expanded(flex: 9, child: hub),
                 ],
                 if (!isWide) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   _buildCommandInput(switchToChat: true),
                 ],
               ],
@@ -1526,7 +1499,7 @@ class _HomeViewState extends State<HomeView> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Clear the whole chat?', style: TextStyle(color: HudColors.text, fontSize: 17)),
+        title: const Text('Clear the whole chat?'),
         content: const Text(
           'All messages are deleted and cannot be brought back.',
           style: TextStyle(color: HudColors.textDim),
@@ -1569,7 +1542,7 @@ class _HomeViewState extends State<HomeView> {
   }
 
   Widget _buildChatView() {
-    return Column(
+    final chat = Column(
       children: [
         VoiceBarWidget(
           controller: voiceController,
@@ -1580,50 +1553,35 @@ class _HomeViewState extends State<HomeView> {
           child: Row(
             children: [
               Expanded(
-                child: SizedBox(
-                  height: 34,
-                  child: TextField(
-                    controller: _historySearchController,
-                    onSubmitted: _searchChatHistory,
-                    style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                    decoration: InputDecoration(
-                      hintText: 'Search chat history...',
-                      hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
-                      prefixIcon: Icon(Icons.search_rounded, size: 16, color: Colors.grey.shade400),
-                      suffixIcon: _chatSearchQuery.isNotEmpty
-                          ? IconButton(
-                              padding: EdgeInsets.zero,
-                              icon: const Icon(Icons.close_rounded, size: 15, color: Colors.white60),
-                              onPressed: () {
-                                _historySearchController.clear();
-                                _searchChatHistory('');
-                              },
-                            )
-                          : null,
-                      filled: true,
-                      fillColor: HudColors.field,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-                      ),
-                    ),
+                child: TextField(
+                  controller: _historySearchController,
+                  onSubmitted: _searchChatHistory,
+                  style: HudText.body,
+                  decoration: InputDecoration(
+                    hintText: 'Search chat history...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                    suffixIcon: _chatSearchQuery.isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                            onPressed: () {
+                              _historySearchController.clear();
+                              _searchChatHistory('');
+                            },
+                          )
+                        : null,
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Text(
-                '${_messages.length} msgs',
-                style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
+                _messages.length == 1 ? '1 message' : '${_messages.length} messages',
+                style: const TextStyle(color: HudColors.textDim, fontSize: 12),
               ),
               const SizedBox(width: 4),
               IconButton(
                 tooltip: 'Clear Chat History',
-                icon: const Icon(Icons.delete_sweep_outlined, size: 18, color: Colors.white54),
+                icon: const Icon(Icons.delete_sweep_outlined, size: 18, color: HudColors.textDim),
                 constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                 padding: EdgeInsets.zero,
                 onPressed: _confirmClearChatHistory,
@@ -1635,6 +1593,8 @@ class _HomeViewState extends State<HomeView> {
         _buildCommandInput(switchToChat: false),
       ],
     );
+    // Wider than this, questions and answers are too far apart to follow.
+    return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 920), child: chat));
   }
 
   Widget _buildMessageList({required EdgeInsets padding}) {
@@ -1655,57 +1615,14 @@ class _HomeViewState extends State<HomeView> {
             if (!mounted) return;
             messenger.showSnackBar(
               SnackBar(
-                content: Text(ok ? 'Launched on workstation' : 'Failed to open path: $path'),
-                backgroundColor: ok ? Colors.teal : Colors.redAccent,
+                content: Text(ok ? 'Opened on your PC' : 'This could not be opened: $path'),
+                backgroundColor: ok ? null : HudColors.redDeep,
                 duration: const Duration(seconds: 2),
               ),
             );
           },
         );
       },
-    );
-  }
-}
-
-class _StatusBadgePill extends StatelessWidget {
-  final Color dotColor;
-  final String label;
-  final VoidCallback onTap;
-
-  const _StatusBadgePill({
-    required this.dotColor,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: HudColors.panel,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: dotColor),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(color: Colors.grey.shade200, fontSize: 11.5, fontWeight: FontWeight.w500),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

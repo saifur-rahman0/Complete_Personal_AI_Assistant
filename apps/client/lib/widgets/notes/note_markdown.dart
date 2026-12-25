@@ -45,7 +45,7 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
     for (final m in inlineMarkup.allMatches(text)) {
       if (m.start > at) spans.add(TextSpan(text: text.substring(at, m.start)));
       if (m[1] != null) {
-        spans.add(TextSpan(text: m[1], style: const TextStyle(fontWeight: FontWeight.w700)));
+        spans.add(TextSpan(text: m[1], style: const TextStyle(fontWeight: FontWeight.w600)));
       } else if (m[2] != null) {
         spans.add(TextSpan(text: m[2], style: const TextStyle(color: HudColors.tealSoft, fontFamily: HudText.fontFamily, fontFamilyFallback: HudText.fontFallback)));
       } else if (m[3] != null) {
@@ -85,7 +85,7 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
         child: InkWell(
           key: Key('note-step-$line'),
           onTap: onTap,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(6),
           child: _item(
             m[1]!,
             Padding(
@@ -108,7 +108,7 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
       final size = const [21.0, 18.0, 16.0][(m[1]!.length - 1).clamp(0, 2)];
       return Padding(
         padding: const EdgeInsets.only(top: 10, bottom: 4),
-        child: Text.rich(_spans(m[2]!, _body.copyWith(fontSize: size, fontWeight: FontWeight.w700, height: 1.3))),
+        child: Text.rich(_spans(m[2]!, _body.copyWith(fontSize: size, fontWeight: FontWeight.w600, height: 1.3))),
       );
     }
     if (_bullet.firstMatch(line) case final m?) {
@@ -137,8 +137,8 @@ class _NoteMarkdownState extends State<NoteMarkdown> {
         width: double.infinity,
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(color: HudColors.field, borderRadius: BorderRadius.circular(5)),
-        child: Text(code!.join('\n'), style: _body.copyWith(fontFamily: HudText.fontFamily, fontFamilyFallback: HudText.fontFallback, fontSize: 12.5)),
+        decoration: BoxDecoration(color: HudColors.field, borderRadius: BorderRadius.circular(6)),
+        child: Text(code!.join('\n'), style: _body.copyWith(fontFamily: HudText.fontFamily, fontFamilyFallback: HudText.fontFallback, fontSize: 13)),
       ));
       code = null;
     }

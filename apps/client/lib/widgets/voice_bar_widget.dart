@@ -29,30 +29,22 @@ class VoiceBarWidget extends StatelessWidget {
             : (isSpeaking
                 ? HudColors.tealSoft
                 : (isPaused
-                    ? Colors.amberAccent
-                    : (isBusy ? HudColors.sky : Colors.grey.shade400)));
+                    ? HudColors.amber
+                    : (isBusy ? HudColors.sky : HudColors.textDim)));
 
-        final statusLabel = _stateLabel(state, controller.currentEmotion, isMuted);
+        final statusLabel = _stateLabel(state, isMuted);
 
         return Container(
           margin: const EdgeInsets.fromLTRB(16, 10, 16, 6),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(16),
+            color: HudColors.field,
+            borderRadius: HudRadius.large,
             border: Border.all(
               color: (isListening || isSpeaking)
                   ? statusColor.withValues(alpha: 0.55)
-                  : Colors.white.withValues(alpha: 0.08),
+                  : HudColors.lineSoft,
             ),
-            boxShadow: (isListening || isSpeaking)
-                ? [
-                    BoxShadow(
-                      color: statusColor.withValues(alpha: 0.14),
-                      blurRadius: 14,
-                    ),
-                  ]
-                : null,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -75,17 +67,12 @@ class VoiceBarWidget extends StatelessWidget {
                         controller.startListening();
                       }
                     },
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(999),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
-                        gradient: (isListening || controller.isLiveSession)
-                            ? const LinearGradient(colors: [HudColors.teal, HudColors.tealDeep])
-                            : (isSpeaking
-                                ? const LinearGradient(colors: [HudColors.tealDeep, HudColors.sky])
-                                : null),
-                        color: (isListening || isSpeaking || controller.isLiveSession) ? null : HudColors.raised,
-                        borderRadius: BorderRadius.circular(20),
+                        color: (isListening || isSpeaking || controller.isLiveSession) ? HudColors.tealDeep : HudColors.raised,
+                        borderRadius: BorderRadius.circular(999),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -97,17 +84,17 @@ class VoiceBarWidget extends StatelessWidget {
                                     ? Icons.stop_rounded
                                     : (isSpeaking ? Icons.record_voice_over_rounded : Icons.mic_rounded)),
                             size: 16,
-                            color: Colors.white,
+                            color: HudColors.text,
                           ),
                           const SizedBox(width: 6),
                           Text(
                             controller.isLiveSession
-                                ? 'End Live'
+                                ? 'End call'
                                 : (isListening
-                                    ? 'Send Voice'
+                                    ? 'Send'
                                     : (isSpeaking ? 'Interrupt' : 'Speak')),
                             style: const TextStyle(
-                              color: Colors.white,
+                              color: HudColors.text,
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                             ),
@@ -121,19 +108,19 @@ class VoiceBarWidget extends StatelessWidget {
                     const SizedBox(width: 8),
                     InkWell(
                       onTap: controller.flushLiveTurn,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(12),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         decoration: BoxDecoration(
                           color: HudColors.raised,
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: HudColors.teal.withValues(alpha: 0.4)),
                         ),
                         child: const Text(
-                          'Send Turn',
+                          'Send now',
                           style: TextStyle(
                             color: HudColors.tealSoft,
-                            fontSize: 11.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -142,9 +129,14 @@ class VoiceBarWidget extends StatelessWidget {
                   ],
                   const SizedBox(width: 12),
 
-                  // Animated Audio Waveform
+                  Text(statusLabel, style: HudText.dim.copyWith(color: statusColor)),
+                  const SizedBox(width: 12),
+
+                  // The bars mean sound, so they are only there while someone speaks.
                   Expanded(
-                    child: SizedBox(
+                    child: !(isListening || isSpeaking)
+                        ? const SizedBox.shrink()
+                        : SizedBox(
                       height: 28,
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -155,9 +147,7 @@ class VoiceBarWidget extends StatelessWidget {
                             width: 3,
                             height: (val * 26).clamp(3.0, 26.0),
                             decoration: BoxDecoration(
-                              color: (isListening || isSpeaking)
-                                  ? statusColor
-                                  : Colors.white.withValues(alpha: 0.16),
+                              color: statusColor,
                               borderRadius: BorderRadius.circular(2),
                             ),
                           );
@@ -167,27 +157,13 @@ class VoiceBarWidget extends StatelessWidget {
                   ),
                   const SizedBox(width: 10),
 
-                  // State Badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      statusLabel,
-                      style: TextStyle(color: statusColor, fontSize: 11, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-
                   // Pause / Resume
                   if (isSpeaking || isPaused)
                     IconButton(
-                      tooltip: isPaused ? 'Resume Speaking' : 'Pause Speaking',
+                      tooltip: isPaused ? 'Go on' : 'Pause',
                       icon: Icon(
                         isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                        color: Colors.white,
+                        color: HudColors.text,
                         size: 20,
                       ),
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -198,8 +174,8 @@ class VoiceBarWidget extends StatelessWidget {
                   // Stop Speaking / Cancel Listening
                   if (isSpeaking || isPaused || isListening)
                     IconButton(
-                      tooltip: 'Stop Voice',
-                      icon: const Icon(Icons.close_rounded, color: Colors.redAccent, size: 19),
+                      tooltip: 'Stop',
+                      icon: const Icon(Icons.close_rounded, color: HudColors.red, size: 19),
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       padding: EdgeInsets.zero,
                       onPressed: () {
@@ -215,10 +191,10 @@ class VoiceBarWidget extends StatelessWidget {
 
                   // Repeat Previous Response
                   IconButton(
-                    tooltip: 'Repeat Previous Response',
+                    tooltip: 'Say it again',
                     icon: Icon(
                       Icons.replay_rounded,
-                      color: controller.lastSpokenText.isNotEmpty ? Colors.white70 : Colors.white24,
+                      color: controller.lastSpokenText.isNotEmpty ? HudColors.steel : HudColors.textDim,
                       size: 19,
                     ),
                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -230,10 +206,10 @@ class VoiceBarWidget extends StatelessWidget {
 
                   // Mute / Unmute
                   IconButton(
-                    tooltip: isMuted ? 'Unmute Voice' : 'Mute Voice',
+                    tooltip: isMuted ? 'Turn the voice on' : 'Turn the voice off',
                     icon: Icon(
                       isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                      color: isMuted ? Colors.amberAccent : Colors.white70,
+                      color: isMuted ? HudColors.amber : HudColors.steel,
                       size: 19,
                     ),
                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -243,7 +219,7 @@ class VoiceBarWidget extends StatelessWidget {
 
                   // Voice Personality & Controls
                   IconButton(
-                    tooltip: 'Voice Personality & Controls',
+                    tooltip: 'Voice settings',
                     icon: const Icon(Icons.tune_rounded, color: HudColors.tealSoft, size: 19),
                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                     padding: EdgeInsets.zero,
@@ -258,8 +234,8 @@ class VoiceBarWidget extends StatelessWidget {
                       ? '"${controller.currentSpokenSentence}"'
                       : (controller.statusMessage ?? ''),
                   style: TextStyle(
-                    color: Colors.grey.shade300,
-                    fontSize: 11.5,
+                    color: HudColors.steel,
+                    fontSize: 12,
                     fontStyle: FontStyle.italic,
                   ),
                   maxLines: 1,
@@ -273,21 +249,21 @@ class VoiceBarWidget extends StatelessWidget {
     );
   }
 
-  String _stateLabel(VoiceSessionState state, String emotion, bool isMuted) {
+  String _stateLabel(VoiceSessionState state, bool isMuted) {
     if (isMuted && state != VoiceSessionState.listening) return 'Muted';
     switch (state) {
       case VoiceSessionState.listening:
         return 'Listening...';
       case VoiceSessionState.transcribing:
-        return 'Transcribing...';
+        return 'Writing it down...';
       case VoiceSessionState.thinking:
         return 'Thinking...';
       case VoiceSessionState.speaking:
-        return 'Speaking • ${emotion.replaceAll('_', ' ')}';
+        return 'Speaking';
       case VoiceSessionState.paused:
         return 'Paused';
       case VoiceSessionState.idle:
-        return 'Voice Ready';
+        return 'Ready';
     }
   }
 }

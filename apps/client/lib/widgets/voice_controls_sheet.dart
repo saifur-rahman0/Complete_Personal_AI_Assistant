@@ -12,8 +12,6 @@ class VoiceControlsSheet extends StatelessWidget {
     return showDialog(
       context: context,
       builder: (_) => Dialog(
-        backgroundColor: const Color(0xFF151928),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
           child: VoiceControlsSheet(controller: controller),
@@ -39,12 +37,13 @@ class VoiceControlsSheet extends StatelessWidget {
                   const SizedBox(width: 10),
                   const Expanded(
                     child: Text(
-                      'AI Voice & Personality Controls',
-                      style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                      'Voice settings',
+                      style: TextStyle(color: HudColors.text, fontSize: 16, fontWeight: FontWeight.w600),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Colors.white60),
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close_rounded, color: HudColors.steel),
                     onPressed: () {
                       Navigator.pop(context);
                       controller.applyLiveSettingsIfNeeded();
@@ -58,8 +57,8 @@ class VoiceControlsSheet extends StatelessWidget {
                   children: [
                     // Voice Selector
                     Text(
-                      'COMPANION VOICE & ACCENT',
-                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11, fontWeight: FontWeight.bold),
+                      'Voice',
+                      style: HudText.strong,
                     ),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
@@ -67,12 +66,8 @@ class VoiceControlsSheet extends StatelessWidget {
                           ? s.voiceId
                           : controller.voices.first.id,
                       dropdownColor: HudColors.raised,
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: HudColors.panel,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                      ),
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      decoration: const InputDecoration(),
+                      style: Theme.of(context).textTheme.bodyMedium?.merge(HudText.body),
                       items: controller.voices
                           .map((v) => DropdownMenuItem(value: v.id, child: Text(v.label, overflow: TextOverflow.ellipsis)))
                           .toList(),
@@ -86,15 +81,15 @@ class VoiceControlsSheet extends StatelessWidget {
 
                     // Language Mix Selector
                     Text(
-                      'BANGLA + ENGLISH LANGUAGE STYLE',
-                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11, fontWeight: FontWeight.bold),
+                      'Language',
+                      style: HudText.strong,
                     ),
                     const SizedBox(height: 6),
                     SegmentedButton<String>(
                       segments: const [
-                        ButtonSegment(value: 'bangla_mixed', label: Text('Bangla + EN Mix', style: TextStyle(fontSize: 11.5))),
-                        ButtonSegment(value: 'english', label: Text('English', style: TextStyle(fontSize: 11.5))),
-                        ButtonSegment(value: 'auto', label: Text('Auto', style: TextStyle(fontSize: 11.5))),
+                        ButtonSegment(value: 'bangla_mixed', label: Text('Bangla and English', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: 'english', label: Text('English', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: 'auto', label: Text('Auto', style: TextStyle(fontSize: 12))),
                       ],
                       selected: {s.languageMode},
                       onSelectionChanged: (sel) {
@@ -105,15 +100,15 @@ class VoiceControlsSheet extends StatelessWidget {
 
                     // Live Voice Model Selector
                     Text(
-                      'LIVE VOICE MODEL',
-                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11, fontWeight: FontWeight.bold),
+                      'Live voice model',
+                      style: HudText.strong,
                     ),
                     const SizedBox(height: 6),
                     SegmentedButton<String>(
                       segments: const [
-                        ButtonSegment(value: 'auto', label: Text('Auto (4 + 1)', style: TextStyle(fontSize: 11.5))),
-                        ButtonSegment(value: 'gemini-4-live', label: Text('Gemini 4 Live', style: TextStyle(fontSize: 11.5))),
-                        ButtonSegment(value: 'gemini-live-1', label: Text('Gemini Live 1', style: TextStyle(fontSize: 11.5))),
+                        ButtonSegment(value: 'auto', label: Text('Auto', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: 'gemini-4-live', label: Text('Gemini 4 Live', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: 'gemini-live-1', label: Text('Gemini Live 1', style: TextStyle(fontSize: 12))),
                       ],
                       selected: {s.liveModel},
                       onSelectionChanged: (sel) {
@@ -124,7 +119,7 @@ class VoiceControlsSheet extends StatelessWidget {
 
                     // Sliders
                     _SliderControl(
-                      label: 'Speaking Speed',
+                      label: 'Speed',
                       valueText: '${s.speed.toStringAsFixed(2)}x',
                       value: s.speed,
                       min: 0.7,
@@ -142,7 +137,7 @@ class VoiceControlsSheet extends StatelessWidget {
                       onChanged: (v) => controller.updateSettings(s.copyWith(pitch: v.round())),
                     ),
                     _SliderControl(
-                      label: 'Voice Volume',
+                      label: 'Volume',
                       valueText: '${(s.volume * 100).round()}%',
                       value: s.volume,
                       min: 0.0,
@@ -151,7 +146,7 @@ class VoiceControlsSheet extends StatelessWidget {
                       onChanged: (v) => controller.updateSettings(s.copyWith(volume: v)),
                     ),
                     _SliderControl(
-                      label: 'Pause Between Sentences',
+                      label: 'Pause between sentences',
                       valueText: '${s.pauseMs} ms',
                       value: s.pauseMs.toDouble(),
                       min: 100,
@@ -169,7 +164,7 @@ class VoiceControlsSheet extends StatelessWidget {
                       onChanged: (v) => controller.updateSettings(s.copyWith(expressiveness: v)),
                     ),
                     _SliderControl(
-                      label: 'Emotional Intensity',
+                      label: 'Emotion',
                       valueText: '${(s.emotionalIntensity * 100).round()}%',
                       value: s.emotionalIntensity,
                       min: 0.0,
@@ -178,39 +173,39 @@ class VoiceControlsSheet extends StatelessWidget {
                       onChanged: (v) => controller.updateSettings(s.copyWith(emotionalIntensity: v)),
                     ),
 
-                    const Divider(color: Colors.white12),
+                    const Divider(),
                     SwitchListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Gemini 4 Live Voice (Real-time emotional audio)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      title: const Text('Live voice'),
                       value: s.geminiLiveMode,
                       onChanged: (v) => controller.updateSettings(s.copyWith(geminiLiveMode: v)),
                     ),
                     SwitchListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Speak AI replies automatically', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      title: const Text('Read answers out loud'),
                       value: s.autoSpeakReplies,
                       onChanged: (v) => controller.updateSettings(s.copyWith(autoSpeakReplies: v)),
                     ),
                     SwitchListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Hands-free continuous listening (VAD)', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      title: const Text('Keep listening after an answer'),
                       value: s.handsFreeLoop,
                       onChanged: (v) => controller.updateSettings(s.copyWith(handsFreeLoop: v)),
                     ),
                     SwitchListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Interrupt AI speech when I start talking', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      title: const Text('Stop talking when I start'),
                       value: s.bargeInEnabled,
                       onChanged: (v) => controller.updateSettings(s.copyWith(bargeInEnabled: v)),
                     ),
                     SwitchListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Auto-switch Bangla & English accents smoothly', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      title: const Text('Change accent between Bangla and English'),
                       value: s.mixBanglaEnglish,
                       onChanged: (v) => controller.updateSettings(s.copyWith(mixBanglaEnglish: v)),
                     ),
@@ -224,15 +219,11 @@ class VoiceControlsSheet extends StatelessWidget {
                     child: OutlinedButton.icon(
                       onPressed: controller.testVoiceSettings,
                       icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
-                      label: Text(s.languageMode == 'english' ? 'Test English Voice' : 'Test Bangla + EN Voice'),
+                      label: const Text('Test the voice'),
                     ),
                   ),
                   const SizedBox(width: 10),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: HudColors.tealDeep,
-                      foregroundColor: Colors.white,
-                    ),
+                  FilledButton(
                     onPressed: () {
                       Navigator.pop(context);
                       controller.applyLiveSettingsIfNeeded();
@@ -274,7 +265,7 @@ class _SliderControl extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12.5))),
+            Expanded(child: Text(label, style: const TextStyle(color: HudColors.steel, fontSize: 13))),
             Text(valueText, style: const TextStyle(color: HudColors.teal, fontSize: 12, fontWeight: FontWeight.w600)),
           ],
         ),

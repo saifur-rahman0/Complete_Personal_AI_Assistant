@@ -195,10 +195,10 @@ void main() {
     final bars = _diagram(VisualKind.bars, 3, id: 'bars');
 
     await tester.pumpWidget(hub(const [], null));
-    await tester.tap(find.text('VISUAL'));
+    await tester.tap(find.text('Drawings'));
     await tester.pump();
     expect(find.text('Draw something'), findsOneWidget);
-    await tester.tap(find.text('HUB'));
+    await tester.tap(find.text('Ideas'));
     await tester.pump();
 
     // Drawings loaded from earlier do not take over the hub.

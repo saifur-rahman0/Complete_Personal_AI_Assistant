@@ -43,19 +43,8 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         margin: const EdgeInsets.symmetric(vertical: 6),
         constraints: const BoxConstraints(maxWidth: 680),
         decoration: BoxDecoration(
-          color: isUser ? HudColors.tealDeep.withValues(alpha: 0.45) : HudColors.raised.withValues(alpha: 0.75),
-          borderRadius: BorderRadius.circular(8).copyWith(
-            bottomRight: isUser ? const Radius.circular(0) : const Radius.circular(8),
-            bottomLeft: !isUser ? const Radius.circular(0) : const Radius.circular(8),
-          ),
-          border: Border.all(color: isUser ? HudColors.line : HudColors.lineSoft),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.2),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
-            ),
-          ],
+          color: isUser ? HudColors.tealDeep.withValues(alpha: 0.4) : HudColors.raised,
+          borderRadius: HudRadius.large,
         ),
         padding: const EdgeInsets.all(14),
         child: isUser
@@ -78,7 +67,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                       timestamp,
                       style: const TextStyle(
                         color: HudColors.textDim,
-                        fontSize: 10,
+                        fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -98,7 +87,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                         if (timestamp.isNotEmpty)
                           Text(
                             timestamp,
-                            style: TextStyle(color: Colors.grey.shade500, fontSize: 10.5),
+                            style: const TextStyle(color: HudColors.textDim, fontSize: 12),
                           )
                         else
                           const SizedBox.shrink(),
@@ -111,11 +100,11 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.volume_up_outlined, size: 13, color: Colors.grey.shade400),
+                                  Icon(Icons.volume_up_outlined, size: 16, color: HudColors.textDim),
                                   const SizedBox(width: 4),
                                   Text(
                                     'Listen',
-                                    style: TextStyle(color: Colors.grey.shade400, fontSize: 10.5),
+                                    style: const TextStyle(color: HudColors.textDim, fontSize: 12),
                                   ),
                                 ],
                               ),
@@ -221,75 +210,47 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             Container(
               padding: const EdgeInsets.all(6),
               decoration: BoxDecoration(
-                color: Colors.cyanAccent.withValues(alpha: 0.15),
+                color: HudColors.teal.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.folder_open, color: Colors.cyanAccent, size: 18),
+              child: const Icon(Icons.folder_open, color: HudColors.teal, size: 18),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
                 cleanHeader,
                 style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
+                  color: HudColors.text,
+                  fontWeight: FontWeight.w600,
                   fontSize: 14,
                 ),
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                _filterQuery.isEmpty
-                    ? '${files.length} items'
-                    : '${displayedFiles.length} of ${files.length}',
-                style: const TextStyle(color: Colors.cyanAccent, fontSize: 11, fontWeight: FontWeight.bold),
-              ),
-            ),
+            // The title already says how many there are.
+            if (_filterQuery.isNotEmpty) Text('${displayedFiles.length} of ${files.length}', style: HudText.dim),
           ],
         ),
         const SizedBox(height: 10),
 
         // Real-time Search / Filter bar inside the card
         if (files.length > 2) ...[
-          Container(
-            height: 36,
-            decoration: BoxDecoration(
-              color: HudColors.bar,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-            ),
-            child: TextField(
-              controller: _filterController,
-              onChanged: (val) {
-                setState(() {
-                  _filterQuery = val.trim().toLowerCase();
-                });
-              },
-              style: const TextStyle(color: Colors.white, fontSize: 12),
-              decoration: InputDecoration(
-                hintText: 'Filter specific files (e.g. resume, pdf, sheet)...',
-                hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
-                prefixIcon: const Icon(Icons.search, size: 16, color: Colors.cyanAccent),
-                suffixIcon: _filterQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 14, color: Colors.grey),
-                        padding: EdgeInsets.zero,
-                        onPressed: () {
-                          _filterController.clear();
-                          setState(() {
-                            _filterQuery = '';
-                          });
-                        },
-                      )
-                    : null,
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              ),
+          TextField(
+            controller: _filterController,
+            onChanged: (value) => setState(() => _filterQuery = value.trim().toLowerCase()),
+            style: HudText.body,
+            decoration: InputDecoration(
+              hintText: 'Filter these files',
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              suffixIcon: _filterQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear',
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () {
+                        _filterController.clear();
+                        setState(() => _filterQuery = '');
+                      },
+                    ),
             ),
           ),
           const SizedBox(height: 8),
@@ -302,7 +263,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             child: Center(
               child: Text(
                 'No files matching "$_filterQuery"',
-                style: TextStyle(color: Colors.grey.shade500, fontSize: 12),
+                style: const TextStyle(color: HudColors.textDim, fontSize: 12),
               ),
             ),
           )
@@ -324,12 +285,12 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         // Tip footer
         Row(
           children: [
-            Icon(Icons.touch_app, size: 13, color: Colors.grey.shade500),
+            Icon(Icons.touch_app, size: 16, color: HudColors.textDim),
             const SizedBox(width: 4),
             Expanded(
               child: Text(
-                'Click item or Open button to launch on your workstation.',
-                style: TextStyle(color: Colors.grey.shade500, fontSize: 11, fontStyle: FontStyle.italic),
+                'Click a file to open it on this PC.',
+                style: const TextStyle(color: HudColors.textDim, fontSize: 12, fontStyle: FontStyle.italic),
               ),
             ),
           ],
@@ -351,13 +312,13 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
     return InkWell(
       onTap: () => _openFile(context, file.path, reveal: false),
       borderRadius: BorderRadius.circular(8),
-      hoverColor: Colors.white.withValues(alpha: 0.04),
+      hoverColor: HudColors.lineSoft,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           color: HudColors.bar,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+          border: Border.all(color: HudColors.lineSoft),
         ),
         child: Row(
           children: [
@@ -370,7 +331,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   Text(
                     file.name,
                     style: const TextStyle(
-                      color: Colors.white,
+                      color: HudColors.text,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
@@ -379,10 +340,10 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   ),
                   if (file.path != file.name)
                     Text(
-                      file.path,
+                      _readablePath(file.path),
                       style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontSize: 11,
+                        color: HudColors.textDim,
+                        fontSize: 12,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -391,7 +352,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   if (file.sizeLabel.isNotEmpty)
                     Text(
                       file.sizeLabel,
-                      style: TextStyle(color: Colors.grey.shade400, fontSize: 10.5),
+                      style: const TextStyle(color: HudColors.textDim, fontSize: 12),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -400,8 +361,8 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                     Text(
                       file.snippet,
                       style: TextStyle(
-                        color: Colors.cyanAccent.withValues(alpha: 0.85),
-                        fontSize: 11,
+                        color: HudColors.teal.withValues(alpha: 0.85),
+                        fontSize: 12,
                         fontStyle: FontStyle.italic,
                       ),
                       maxLines: 2,
@@ -415,7 +376,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             // Open Button
             IconButton(
               style: _tileButtonStyle,
-              icon: const Icon(Icons.open_in_new, size: 16, color: Colors.cyanAccent),
+              icon: const Icon(Icons.open_in_new, size: 16, color: HudColors.teal),
               tooltip: 'Open file',
               constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
               padding: EdgeInsets.zero,
@@ -424,7 +385,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             // Reveal in Folder Button
             IconButton(
               style: _tileButtonStyle,
-              icon: Icon(Icons.folder_shared_outlined, size: 16, color: Colors.grey.shade400),
+              icon: Icon(Icons.folder_open_rounded, size: 16, color: HudColors.textDim),
               tooltip: 'Show in Explorer',
               constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
               padding: EdgeInsets.zero,
@@ -433,13 +394,12 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
             // Quick Actions Menu
             PopupMenuButton<String>(
               style: _tileButtonStyle,
-              icon: const Icon(Icons.more_vert, size: 16, color: Colors.grey),
-              tooltip: 'Quick Actions',
-              color: HudColors.panel,
+              icon: const Icon(Icons.more_vert, size: 16, color: HudColors.textDim),
+              tooltip: 'More actions',
               elevation: 8,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                side: BorderSide(color: HudColors.lineSoft),
               ),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
@@ -450,9 +410,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   height: 36,
                   child: Row(
                     children: [
-                      Icon(Icons.visibility, size: 16, color: Colors.cyanAccent),
+                      Icon(Icons.visibility, size: 16, color: HudColors.teal),
                       SizedBox(width: 8),
-                      Text('Preview Content', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      Text('Preview', style: TextStyle(color: HudColors.text, fontSize: 13)),
                     ],
                   ),
                 ),
@@ -461,9 +421,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   height: 36,
                   child: Row(
                     children: [
-                      Icon(Icons.copy, size: 16, color: Colors.tealAccent),
+                      Icon(Icons.copy, size: 16, color: HudColors.teal),
                       SizedBox(width: 8),
-                      Text('Copy Path', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      Text('Copy path', style: TextStyle(color: HudColors.text, fontSize: 13)),
                     ],
                   ),
                 ),
@@ -473,9 +433,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   height: 36,
                   child: Row(
                     children: [
-                      Icon(Icons.edit_outlined, size: 16, color: Colors.amberAccent),
+                      Icon(Icons.edit_outlined, size: 16, color: HudColors.amber),
                       SizedBox(width: 8),
-                      Text('Rename', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      Text('Rename', style: TextStyle(color: HudColors.text, fontSize: 13)),
                     ],
                   ),
                 ),
@@ -484,9 +444,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   height: 36,
                   child: Row(
                     children: [
-                      Icon(Icons.drive_file_move_outlined, size: 16, color: Colors.lightBlueAccent),
+                      Icon(Icons.drive_file_move_outlined, size: 16, color: HudColors.sky),
                       SizedBox(width: 8),
-                      Text('Move To...', style: TextStyle(color: Colors.white, fontSize: 13)),
+                      Text('Move to...', style: TextStyle(color: HudColors.text, fontSize: 13)),
                     ],
                   ),
                 ),
@@ -496,9 +456,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   height: 36,
                   child: Row(
                     children: [
-                      Icon(Icons.delete_outline, size: 16, color: Colors.redAccent),
+                      Icon(Icons.delete_outline, size: 16, color: HudColors.red),
                       SizedBox(width: 8),
-                      Text('Delete / Recycle', style: TextStyle(color: Colors.redAccent, fontSize: 13)),
+                      Text('Move to Recycle Bin', style: TextStyle(color: HudColors.red, fontSize: 13)),
                     ],
                   ),
                 ),
@@ -519,11 +479,11 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       children: [
         Row(
           children: [
-            const Icon(Icons.speed, color: Colors.tealAccent, size: 20),
+            const Icon(Icons.speed, color: HudColors.teal, size: 20),
             const SizedBox(width: 8),
             const Text(
-              'System Workstation Telemetry',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+              'How the PC is doing',
+              style: TextStyle(color: HudColors.text, fontWeight: FontWeight.w600, fontSize: 14),
             ),
           ],
         ),
@@ -534,11 +494,11 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           decoration: BoxDecoration(
             color: HudColors.bar,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: Colors.tealAccent.withValues(alpha: 0.3)),
+            border: Border.all(color: HudColors.teal.withValues(alpha: 0.3)),
           ),
           child: Text(
             text,
-            style: const TextStyle(color: Colors.tealAccent, fontSize: 13, height: 1.4),
+            style: const TextStyle(color: HudColors.teal, fontSize: 13, height: 1.4),
           ),
         ),
       ],
@@ -560,7 +520,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
               decoration: BoxDecoration(
                 color: HudColors.background,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+                border: Border.all(color: HudColors.lineSoft),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -568,18 +528,18 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.05),
+                      color: HudColors.lineSoft,
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text(
-                          'CONTENT',
-                          style: TextStyle(color: Colors.grey, fontSize: 11, fontWeight: FontWeight.bold),
+                          'Text',
+                          style: TextStyle(color: HudColors.textDim, fontSize: 12, fontWeight: FontWeight.w600),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.copy, size: 14, color: Colors.cyanAccent),
+                          icon: const Icon(Icons.copy, size: 14, color: HudColors.teal),
                           tooltip: 'Copy',
                           constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
                           padding: EdgeInsets.zero,
@@ -598,8 +558,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                     child: SelectableText(
                       parts[i].trim(),
                       style: const TextStyle(
-                        fontFamily: 'monospace',
-                        color: Colors.tealAccent,
+                        fontFamily: HudText.fontFamily,
+                        fontFamilyFallback: HudText.fontFallback,
+                        color: HudColors.teal,
                         fontSize: 12,
                         height: 1.4,
                       ),
@@ -620,7 +581,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
     return SelectableText(
       text,
       style: const TextStyle(
-        color: Colors.white,
+        color: HudColors.text,
         fontSize: 14,
         height: 1.45,
       ),
@@ -628,6 +589,16 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
   }
 
   // --- Helper Methods ---
+
+  /// `file:///C:/Users/me/CV%20new.pdf` reads as `C:/Users/me/CV new.pdf`.
+  static String _readablePath(String path) {
+    final plain = path.replaceFirst(RegExp(r'^file:/+(?=[A-Za-z]:)'), '');
+    try {
+      return Uri.decodeFull(plain);
+    } on ArgumentError {
+      return plain;
+    }
+  }
 
   void _openFile(BuildContext context, String path, {bool reveal = true}) {
     if (widget.onOpenFile != null) {
@@ -640,7 +611,6 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       SnackBar(
         content: Text(reveal ? 'Revealing $name in Explorer...' : 'Opening $name...'),
         duration: const Duration(seconds: 2),
-        backgroundColor: HudColors.panel,
       ),
     );
 
@@ -658,7 +628,6 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           SnackBar(
             content: Text('Copied path: ${file.path}'),
             duration: const Duration(seconds: 2),
-            backgroundColor: HudColors.panel,
           ),
         );
         break;
@@ -681,8 +650,8 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         return Dialog(
           backgroundColor: HudColors.bar,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: HudColors.lineSoft),
           ),
           child: Container(
             width: 700,
@@ -696,9 +665,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CircularProgressIndicator(color: Colors.cyanAccent),
+                        CircularProgressIndicator(color: HudColors.teal),
                         SizedBox(height: 12),
-                        Text('Reading file content...', style: TextStyle(color: Colors.grey)),
+                        Text('Reading file content...', style: TextStyle(color: HudColors.textDim)),
                       ],
                     ),
                   );
@@ -709,16 +678,16 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.error_outline, color: Colors.redAccent, size: 36),
+                        const Icon(Icons.error_outline, color: HudColors.red, size: 36),
                         const SizedBox(height: 10),
                         Text(
                           'Could not preview "${file.name}".',
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                          style: const TextStyle(color: HudColors.text, fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 6),
                         const Text(
                           'File might be binary (e.g. PDF/EXE) or access was denied.',
-                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                          style: TextStyle(color: HudColors.textDim, fontSize: 12),
                         ),
                         const SizedBox(height: 16),
                         ElevatedButton.icon(
@@ -744,7 +713,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                     // Header
                     Row(
                       children: [
-                        const Icon(Icons.article_outlined, color: Colors.cyanAccent, size: 20),
+                        const Icon(Icons.article_outlined, color: HudColors.teal, size: 20),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -752,13 +721,13 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                             children: [
                               Text(
                                 file.name,
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                style: const TextStyle(color: HudColors.text, fontWeight: FontWeight.w600, fontSize: 14),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                               Text(
                                 file.path,
-                                style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
+                                style: const TextStyle(color: HudColors.textDim, fontSize: 12),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -766,7 +735,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                           ),
                         ),
                         IconButton(
-                          icon: const Icon(Icons.copy, size: 16, color: Colors.cyanAccent),
+                          icon: const Icon(Icons.copy, size: 16, color: HudColors.teal),
                           tooltip: 'Copy Content',
                           onPressed: () {
                             Clipboard.setData(ClipboardData(text: content));
@@ -776,12 +745,12 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                           },
                         ),
                         IconButton(
-                          icon: const Icon(Icons.close, size: 18, color: Colors.grey),
+                          icon: const Icon(Icons.close, size: 18, color: HudColors.textDim),
                           onPressed: () => Navigator.pop(dialogCtx),
                         ),
                       ],
                     ),
-                    const Divider(color: Colors.white12, height: 16),
+                    const Divider(color: HudColors.textDim, height: 16),
                     // Content
                     Expanded(
                       child: Container(
@@ -790,16 +759,17 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                         decoration: BoxDecoration(
                           color: HudColors.background,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+                          border: Border.all(color: HudColors.lineSoft),
                         ),
                         child: content.isEmpty
-                            ? const Center(child: Text('(File is empty)', style: TextStyle(color: Colors.grey)))
+                            ? const Center(child: Text('(File is empty)', style: TextStyle(color: HudColors.textDim)))
                             : SingleChildScrollView(
                                 child: SelectableText(
                                   content,
                                   style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    color: Colors.tealAccent,
+                                    fontFamily: HudText.fontFamily,
+                        fontFamilyFallback: HudText.fontFallback,
+                                    color: HudColors.teal,
                                     fontSize: 12,
                                     height: 1.45,
                                   ),
@@ -811,7 +781,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                       const SizedBox(height: 6),
                       Text(
                         'Preview truncated for performance. Total size: ${file.sizeLabel}',
-                        style: TextStyle(color: Colors.amber.shade400, fontSize: 11, fontStyle: FontStyle.italic),
+                        style: const TextStyle(color: HudColors.amber, fontSize: 12, fontStyle: FontStyle.italic),
                       ),
                     ],
                   ],
@@ -830,31 +800,22 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       context: context,
       builder: (dialogCtx) {
         return AlertDialog(
-          backgroundColor: HudColors.panel,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-          ),
-          title: const Text('Rename File', style: TextStyle(color: Colors.white, fontSize: 16)),
+          title: const Text('Rename File'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 'Original: ${file.name}',
-                style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                style: const TextStyle(color: HudColors.textDim, fontSize: 12),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: controller,
                 autofocus: true,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
+                style: const TextStyle(color: HudColors.text, fontSize: 13),
                 decoration: InputDecoration(
                   labelText: 'New file name',
-                  labelStyle: const TextStyle(color: Colors.cyanAccent),
-                  filled: true,
-                  fillColor: HudColors.bar,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                 ),
               ),
             ],
@@ -862,10 +823,9 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+              child: const Text('Cancel', style: TextStyle(color: HudColors.textDim)),
             ),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.cyanAccent.shade700),
               onPressed: () async {
                 final newName = controller.text.trim();
                 if (newName.isEmpty || newName == file.name) {
@@ -879,19 +839,18 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text('Renamed to "$newName" successfully!'),
-                      backgroundColor: Colors.teal.shade800,
                     ),
                   );
                 } else {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('Failed to rename file. Check filename or permissions.'),
-                      backgroundColor: Colors.redAccent,
+                      backgroundColor: HudColors.redDeep,
                     ),
                   );
                 }
               },
-              child: const Text('Rename', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+              child: const Text('Rename', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w600)),
             ),
           ],
         );
@@ -904,17 +863,12 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
       context: context,
       builder: (dialogCtx) {
         return AlertDialog(
-          backgroundColor: HudColors.panel,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-          ),
-          title: Text('Move "${file.name}"', style: const TextStyle(color: Colors.white, fontSize: 16)),
+          title: Text('Move "${file.name}"', style: const TextStyle(color: HudColors.text, fontSize: 16)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Select destination folder:', style: TextStyle(color: Colors.grey, fontSize: 12)),
+              const Text('Select destination folder:', style: TextStyle(color: HudColors.textDim, fontSize: 12)),
               const SizedBox(height: 12),
               _buildMoveFolderOption(dialogCtx, context, file, 'Documents', 'Documents'),
               const SizedBox(height: 6),
@@ -926,7 +880,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+              child: const Text('Cancel', style: TextStyle(color: HudColors.textDim)),
             ),
           ],
         );
@@ -952,14 +906,13 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
           ScaffoldMessenger.of(scaffoldCtx).showSnackBar(
             SnackBar(
               content: Text('Moved "${file.name}" to $folderName!'),
-              backgroundColor: Colors.teal.shade800,
             ),
           );
         } else {
           ScaffoldMessenger.of(scaffoldCtx).showSnackBar(
             SnackBar(
               content: Text('Failed to move "${file.name}".'),
-              backgroundColor: Colors.redAccent,
+              backgroundColor: HudColors.redDeep,
             ),
           );
         }
@@ -970,15 +923,15 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         decoration: BoxDecoration(
           color: HudColors.bar,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          border: Border.all(color: HudColors.lineSoft),
         ),
         child: Row(
           children: [
-            const Icon(Icons.folder, color: Colors.amber, size: 18),
+            const Icon(Icons.folder, color: HudColors.amber, size: 18),
             const SizedBox(width: 10),
-            Text(label, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500)),
+            Text(label, style: const TextStyle(color: HudColors.text, fontSize: 13, fontWeight: FontWeight.w500)),
             const Spacer(),
-            const Icon(Icons.arrow_forward_ios, color: Colors.grey, size: 12),
+            const Icon(Icons.arrow_forward_ios, color: HudColors.textDim, size: 12),
           ],
         ),
       ),
@@ -993,16 +946,11 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              backgroundColor: HudColors.panel,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.3)),
-              ),
               title: const Row(
                 children: [
-                  Icon(Icons.warning_amber_rounded, color: Colors.redAccent, size: 22),
+                  Icon(Icons.warning_amber_rounded, color: HudColors.red, size: 22),
                   SizedBox(width: 8),
-                  Text('Confirm Delete', style: TextStyle(color: Colors.white, fontSize: 16)),
+                  Text('Confirm Delete', style: TextStyle(color: HudColors.text, fontSize: 16)),
                 ],
               ),
               content: Column(
@@ -1011,19 +959,19 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                 children: [
                   Text(
                     'Are you sure you want to delete "${file.name}"?',
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    style: const TextStyle(color: HudColors.text, fontSize: 13),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     file.path,
-                    style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
+                    style: const TextStyle(color: HudColors.textDim, fontSize: 12),
                   ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
                       Checkbox(
                         value: permanent,
-                        activeColor: Colors.redAccent,
+                        activeColor: HudColors.red,
                         onChanged: (val) {
                           setDialogState(() {
                             permanent = val ?? false;
@@ -1032,7 +980,7 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                       ),
                       const Text(
                         'Permanent delete (skip Recycle Bin)',
-                        style: TextStyle(color: Colors.grey, fontSize: 12),
+                        style: TextStyle(color: HudColors.textDim, fontSize: 12),
                       ),
                     ],
                   ),
@@ -1041,10 +989,10 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(dialogCtx),
-                  child: const Text('Cancel', style: TextStyle(color: Colors.grey)),
+                  child: const Text('Cancel', style: TextStyle(color: HudColors.textDim)),
                 ),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent.shade700),
+                  style: ElevatedButton.styleFrom(backgroundColor: HudColors.redDeep, foregroundColor: HudColors.text),
                   onPressed: () async {
                     Navigator.pop(dialogCtx);
                     final ok = await apiService.deleteFile(file.path, permanent: permanent);
@@ -1053,19 +1001,18 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(permanent ? 'Permanently deleted "${file.name}"' : 'Moved "${file.name}" to Recycle Bin'),
-                          backgroundColor: Colors.teal.shade800,
                         ),
                       );
                     } else {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text('Failed to delete "${file.name}".'),
-                          backgroundColor: Colors.redAccent,
+                          backgroundColor: HudColors.redDeep,
                         ),
                       );
                     }
                   },
-                  child: const Text('Delete', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  child: const Text('Delete', style: TextStyle(color: HudColors.text, fontWeight: FontWeight.w600)),
                 ),
               ],
             );
@@ -1121,14 +1068,14 @@ class _DynamicChatBubbleState extends State<DynamicChatBubble> {
   }
 
   Color _getColorForFile(String name, bool isDir) {
-    if (isDir) return Colors.amber;
+    if (isDir) return HudColors.amber;
     final lower = name.toLowerCase();
-    if (lower.endsWith('.pdf')) return Colors.redAccent;
-    if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return Colors.purpleAccent;
-    if (lower.endsWith('.zip') || lower.endsWith('.rar') || lower.endsWith('.7z')) return Colors.orangeAccent;
-    if (lower.endsWith('.exe') || lower.endsWith('.msi')) return Colors.cyanAccent;
-    if (lower.endsWith('.py') || lower.endsWith('.dart') || lower.endsWith('.json')) return Colors.tealAccent;
-    return Colors.lightBlueAccent;
+    if (lower.endsWith('.pdf')) return HudColors.red;
+    if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return HudColors.sky;
+    if (lower.endsWith('.zip') || lower.endsWith('.rar') || lower.endsWith('.7z')) return HudColors.amber;
+    if (lower.endsWith('.exe') || lower.endsWith('.msi')) return HudColors.teal;
+    if (lower.endsWith('.py') || lower.endsWith('.dart') || lower.endsWith('.json')) return HudColors.teal;
+    return HudColors.sky;
   }
 }
 

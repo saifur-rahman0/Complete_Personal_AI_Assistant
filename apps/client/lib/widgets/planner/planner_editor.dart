@@ -299,7 +299,7 @@ class _PlannerEditorState extends State<PlannerEditor> {
 
   Widget _heading(String text) => Padding(
         padding: const EdgeInsets.only(bottom: 6),
-        child: Text(text, style: const TextStyle(color: HudColors.textDim, fontSize: 12.5)),
+        child: Text(text, style: const TextStyle(color: HudColors.textDim, fontSize: 13)),
       );
 
   List<Widget> _timeSection() {

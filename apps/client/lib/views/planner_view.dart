@@ -51,7 +51,6 @@ class PlannerView extends StatefulWidget {
 
 class _PlannerViewState extends State<PlannerView> {
   static const _fieldText = TextStyle(color: HudColors.text, fontSize: 14);
-  static const _fieldPadding = EdgeInsets.symmetric(horizontal: 12, vertical: 11);
 
   final _quickAdd = TextEditingController();
   final _quickAddFocus = FocusNode();
@@ -259,7 +258,7 @@ class _PlannerViewState extends State<PlannerView> {
       if (!compact)
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
-          child: Text('LISTS', style: HudText.label(color: HudColors.textDim, size: 10)),
+          child: Text('Lists', style: HudText.dim),
         ),
       for (final name in lists)
         HudNavButton(
@@ -288,9 +287,6 @@ class _PlannerViewState extends State<PlannerView> {
                   controller: _search,
                   style: _fieldText,
                   decoration: InputDecoration(
-                    isDense: true,
-                    contentPadding: _fieldPadding,
-                    border: const OutlineInputBorder(),
                     hintText: 'Search ${(_listName ?? _section.label).toLowerCase()}',
                     prefixIcon: const Icon(Icons.search_rounded, size: 18),
                     suffixIcon: _search.text.isEmpty
@@ -339,9 +335,6 @@ class _PlannerViewState extends State<PlannerView> {
               maxLength: 200,
               style: _fieldText,
               decoration: InputDecoration(
-                isDense: true,
-                contentPadding: _fieldPadding,
-                border: const OutlineInputBorder(),
                 counterText: '',
                 hintText: _listName == null && _section == PlannerSection.today
                     ? 'Add a task for today and press Enter'
@@ -377,7 +370,7 @@ class _PlannerViewState extends State<PlannerView> {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
-        child: Text(text, textAlign: TextAlign.center, style: const TextStyle(color: HudColors.textDim, fontSize: 13.5)),
+        child: Text(text, textAlign: TextAlign.center, style: const TextStyle(color: HudColors.textDim, fontSize: 13)),
       ),
     );
   }
@@ -428,7 +421,7 @@ class _GroupHeading extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(2, 14, 2, 6),
         child: Text(
           '$label  $count',
-          style: TextStyle(color: isLate ? HudColors.red : HudColors.textDim, fontSize: 12.5, fontWeight: FontWeight.w600),
+          style: TextStyle(color: isLate ? HudColors.red : HudColors.textDim, fontSize: 13, fontWeight: FontWeight.w600),
         ),
       );
 }
@@ -502,7 +495,7 @@ class _EntryRow extends StatelessWidget {
                         ),
                       ),
                       if (notes.isNotEmpty)
-                        Text(notes, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 12.5)),
+                        Text(notes, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 13)),
                       _details(now, isLate && isOpen),
                       if (todo != null && isOpen)
                         for (final (i, step) in todo.subtasks.indexed) _stepRow(i, step),
@@ -618,7 +611,7 @@ class _EntryRow extends StatelessWidget {
                   step.title,
                   style: TextStyle(
                     color: step.done ? HudColors.textDim : HudColors.text,
-                    fontSize: 12.5,
+                    fontSize: 13,
                     decoration: step.done ? TextDecoration.lineThrough : null,
                   ),
                 ),

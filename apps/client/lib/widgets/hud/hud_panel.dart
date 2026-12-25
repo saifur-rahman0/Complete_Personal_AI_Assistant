@@ -1,147 +1,138 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 
-/// Outline with cut corners, shared by the panels and the navigation nodes.
-Path chamferedPath(Rect r, {double topLeft = 0, double topRight = 0, double bottomRight = 0, double bottomLeft = 0}) {
-  return Path()
-    ..moveTo(r.left + topLeft, r.top)
-    ..lineTo(r.right - topRight, r.top)
-    ..lineTo(r.right, r.top + topRight)
-    ..lineTo(r.right, r.bottom - bottomRight)
-    ..lineTo(r.right - bottomRight, r.bottom)
-    ..lineTo(r.left + bottomLeft, r.bottom)
-    ..lineTo(r.left, r.bottom - bottomLeft)
-    ..lineTo(r.left, r.top + topLeft)
-    ..close();
-}
-
-/// Dark glass panel with cut corners and a glowing edge.
+/// Surface that holds one area of the window.
 class HudPanel extends StatelessWidget {
   final Widget child;
-  final EdgeInsetsGeometry padding;
-  final double cut;
-  final Color accent;
-  final double glow;
+  final Color? border;
 
-  const HudPanel({
+  const HudPanel({super.key, required this.child, this.border});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: HudColors.panel,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: HudRadius.large,
+        side: BorderSide(color: border ?? HudColors.lineSoft),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// One item or group inside a page. It lights up under the pointer when it can be pressed.
+class HudCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry margin;
+  final VoidCallback? onTap;
+  final Color? border;
+
+  const HudCard({
     super.key,
     required this.child,
-    this.padding = EdgeInsets.zero,
-    this.cut = 14,
-    this.accent = HudColors.teal,
-    this.glow = 0.35,
+    this.padding = const EdgeInsets.all(14),
+    this.margin = EdgeInsets.zero,
+    this.onTap,
+    this.border,
   });
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _HudPanelPainter(cut: cut, accent: accent, glow: glow),
-      child: ClipPath(
-        clipper: _ChamferClipper(cut),
-        child: Material(type: MaterialType.transparency, child: Padding(padding: padding, child: child)),
+    final content = Padding(padding: padding, child: child);
+    return Padding(
+      padding: margin,
+      child: Material(
+        color: const Color(0xFF111C23),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: HudRadius.large,
+          side: BorderSide(color: border ?? HudColors.lineSoft),
+        ),
+        child: onTap == null ? content : InkWell(onTap: onTap, child: content),
       ),
     );
   }
 }
 
-class _ChamferClipper extends CustomClipper<Path> {
-  final double cut;
-
-  const _ChamferClipper(this.cut);
-
-  @override
-  Path getClip(Size size) => chamferedPath(Offset.zero & size, topLeft: cut, topRight: cut, bottomRight: cut, bottomLeft: cut);
-
-  @override
-  bool shouldReclip(covariant _ChamferClipper oldClipper) => oldClipper.cut != cut;
-}
-
-class _HudPanelPainter extends CustomPainter {
-  final double cut;
-  final Color accent;
-  final double glow;
-
-  const _HudPanelPainter({required this.cut, required this.accent, required this.glow});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final outline = chamferedPath(rect.deflate(0.5), topLeft: cut, topRight: cut, bottomRight: cut, bottomLeft: cut);
-    canvas.drawPath(
-      outline,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF0C1E29), Color(0xFF071119)],
-        ).createShader(rect),
-    );
-    canvas.drawPath(
-      outline,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = accent.withValues(alpha: glow * 0.7),
-    );
-
-    // Bright cut corners and a short bar on the top edge.
-    final bright = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..color = accent.withValues(alpha: (glow * 2).clamp(0.0, 1.0));
-    final arm = cut + 12;
-    canvas.drawPath(
-      Path()
-        ..moveTo(0.5, arm)
-        ..lineTo(0.5, cut)
-        ..lineTo(cut, 0.5)
-        ..lineTo(arm + 22, 0.5)
-        ..moveTo(size.width - 0.5, size.height - arm)
-        ..lineTo(size.width - 0.5, size.height - cut)
-        ..lineTo(size.width - cut, size.height - 0.5)
-        ..lineTo(size.width - arm - 22, size.height - 0.5),
-      bright,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _HudPanelPainter old) => old.cut != cut || old.accent != accent || old.glow != glow;
-}
-
-/// Panel heading: a small light, a title in capitals and optional controls on the right.
+/// Title of a group, with an optional explanation below and controls on the right.
 class HudHeading extends StatelessWidget {
   final String title;
-  final String? status;
-  final Color color;
+  final String? detail;
   final List<Widget> actions;
 
-  const HudHeading({super.key, required this.title, this.status, this.color = HudColors.teal, this.actions = const []});
+  const HudHeading({super.key, required this.title, this.detail, this.actions = const []});
 
   @override
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Container(width: 5, height: 5, color: color),
-        const SizedBox(width: 8),
         Expanded(
-          child: Text.rich(
-            TextSpan(
-              text: title,
-              style: HudText.label(),
-              children: [
-                if (status != null)
-                  TextSpan(
-                    text: '  $status',
-                    style: HudText.label(color: HudColors.textDim, size: 10, spacing: 0.6, weight: FontWeight.w500),
-                  ),
-              ],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.section),
+              ),
+              if (detail != null) Text(detail!, style: HudText.dim),
+            ],
           ),
         ),
         ...actions,
       ],
+    );
+  }
+}
+
+/// Small coloured word that says how something stands.
+class HudBadge extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const HudBadge(this.label, {super.key, this.color = HudColors.steel});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.13), borderRadius: HudRadius.pill),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600, height: 1.4),
+      ),
+    );
+  }
+}
+
+/// Shown where a list would be: says that there is nothing, and what to do about it.
+class HudEmpty extends StatelessWidget {
+  final IconData icon;
+  final String message;
+
+  const HudEmpty({super.key, this.icon = Icons.inbox_outlined, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 28, color: HudColors.textDim),
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Text(message, textAlign: TextAlign.center, style: HudText.body.copyWith(color: HudColors.textDim)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -160,28 +151,24 @@ class HudTab extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(4),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: selected ? HudColors.teal.withValues(alpha: 0.16) : Colors.transparent,
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: selected ? HudColors.line : Colors.transparent),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                label,
-                style: HudText.label(color: selected ? HudColors.tealSoft : HudColors.textDim, size: 10.5, spacing: 1.2),
-              ),
-              if (badge > 0) ...[
-                const SizedBox(width: 6),
-                Text('$badge', style: HudText.label(color: HudColors.amber, size: 10.5, spacing: 0)),
+      child: Material(
+        color: selected ? HudColors.raised : Colors.transparent,
+        borderRadius: HudRadius.medium,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: HudRadius.medium,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label, style: selected ? HudText.strong : HudText.strong.copyWith(color: HudColors.textDim)),
+                if (badge > 0) ...[
+                  const SizedBox(width: 6),
+                  Text('$badge', style: HudText.number(color: HudColors.tealSoft)),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -208,10 +195,63 @@ class HudIconButton extends StatelessWidget {
     return IconButton(
       tooltip: tooltip,
       onPressed: onTap,
-      icon: Icon(icon, size: 16, color: color),
+      icon: Icon(icon, size: 18, color: onTap == null ? color.withValues(alpha: 0.4) : color),
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-      style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: const RoundedRectangleBorder(borderRadius: HudRadius.medium),
+      ),
+    );
+  }
+}
+
+/// A few numbers side by side, each with its name below.
+class HudStats extends StatelessWidget {
+  final List<(String, String)> items;
+
+  const HudStats(this.items, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 32,
+      runSpacing: 12,
+      children: [
+        for (final (name, value) in items)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(value, style: HudText.number(size: 16, weight: FontWeight.w600)),
+              Text(name, style: HudText.dim),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// Cards of the same width in as many columns as fit, so no gap is left on the right.
+class HudGrid extends StatelessWidget {
+  final double minWidth;
+  final List<Widget> children;
+
+  const HudGrid({super.key, required this.minWidth, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = 10.0;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final columns = ((box.maxWidth + gap) / (minWidth + gap)).floor().clamp(1, 6);
+        final width = (box.maxWidth - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [for (final child in children) SizedBox(width: width, child: child)],
+        );
+      },
     );
   }
 }

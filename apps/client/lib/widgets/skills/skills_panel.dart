@@ -80,8 +80,8 @@ class SkillsPanel extends StatelessWidget {
             children: [
               const Expanded(
                 child: Text(
-                  'Jarvis follows these steps when a request fits. You can also tell him to add or change one.',
-                  style: TextStyle(color: HudColors.textDim, fontSize: 12.5),
+                  'Jarvis follows these steps when a request fits. You can also ask for a new one or a change.',
+                  style: TextStyle(color: HudColors.textDim, fontSize: 13),
                 ),
               ),
               const SizedBox(width: 12),
@@ -143,12 +143,12 @@ class SkillsPanel extends StatelessWidget {
                     skill['description'] as String? ?? '',
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: HudColors.textDim, fontSize: 12.5, height: 1.35),
+                    style: const TextStyle(color: HudColors.textDim, fontSize: 13, height: 1.35),
                   ),
                 ),
               ),
               if (by != null)
-                Text(by == 'jarvis' ? 'Changed by Jarvis' : 'Changed by you', style: const TextStyle(color: HudColors.tealSoft, fontSize: 11.5)),
+                Text(by == 'jarvis' ? 'Changed by Jarvis' : 'Changed by you', style: const TextStyle(color: HudColors.tealSoft, fontSize: 12)),
             ],
           ),
         ),
@@ -227,7 +227,7 @@ class _SkillEditorState extends State<_SkillEditor> {
                   minLines: 8,
                   maxLines: 16,
                   style: const TextStyle(color: HudColors.text, fontSize: 13, height: 1.5),
-                  decoration: const InputDecoration(labelText: 'Steps', alignLabelWithHint: true, border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Steps', alignLabelWithHint: true, ),
                 ),
                 if (_problem != null)
                   Padding(padding: const EdgeInsets.only(top: 12), child: Text(_problem!, style: const TextStyle(color: HudColors.red, fontSize: 13))),

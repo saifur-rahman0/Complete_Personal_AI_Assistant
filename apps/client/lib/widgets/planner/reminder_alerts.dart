@@ -77,9 +77,9 @@ class _ReminderAlertsState extends State<ReminderAlerts> {
           for (final reminder in alerts.take(_maxCards))
             Padding(padding: const EdgeInsets.only(bottom: 10), child: _card(reminder)),
           if (alerts.length > _maxCards)
-            HudPanel(
+            HudCard(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Text('${alerts.length - _maxCards} more waiting', style: const TextStyle(color: HudColors.textDim, fontSize: 12.5)),
+              child: Text('${alerts.length - _maxCards} more waiting', style: HudText.dim),
             ),
         ],
       ),
@@ -92,18 +92,17 @@ class _ReminderAlertsState extends State<ReminderAlerts> {
     final tomorrow = DateTime(now.year, now.month, now.day + 1, 9);
     final note = reminder.description;
     final noteId = planner.noteOf(reminder);
-    return HudPanel(
-      accent: HudColors.amber,
-      glow: 0.9,
-      padding: const EdgeInsets.fromLTRB(14, 8, 8, 10),
+    return HudCard(
+      border: HudColors.amber.withValues(alpha: 0.6),
+      padding: const EdgeInsets.fromLTRB(16, 10, 10, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          HudHeading(
-            title: 'REMINDER',
-            status: whenLabel(reminder.triggerAt, now),
-            color: HudColors.amber,
-            actions: [
+          Row(
+            children: [
+              const Icon(Icons.alarm_rounded, size: 18, color: HudColors.amber),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Reminder, ${whenLabel(reminder.triggerAt, now)}', style: HudText.dim)),
               HudIconButton(icon: Icons.close_rounded, tooltip: 'Hide, keep it as due', onTap: () => planner.hideAlert(reminder)),
             ],
           ),
@@ -115,7 +114,7 @@ class _ReminderAlertsState extends State<ReminderAlerts> {
             style: const TextStyle(color: HudColors.text, fontSize: 16, fontWeight: FontWeight.w600),
           ),
           if (note != null && note.isNotEmpty && note != reminder.title)
-            Text(note, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 12.5)),
+            Text(note, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 13)),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,

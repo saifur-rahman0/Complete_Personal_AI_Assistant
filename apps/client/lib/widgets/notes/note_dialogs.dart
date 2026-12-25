@@ -42,7 +42,7 @@ class _NameDialogState extends State<_NameDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: Text(widget.title, style: const TextStyle(fontSize: 17)),
+        title: Text(widget.title, style: const TextStyle(fontSize: 16)),
         content: SizedBox(
           width: 320,
           child: Column(
@@ -54,7 +54,7 @@ class _NameDialogState extends State<_NameDialog> {
                 controller: _name,
                 autofocus: true,
                 maxLength: 40,
-                decoration: InputDecoration(labelText: widget.label, counterText: '', border: const OutlineInputBorder()),
+                decoration: InputDecoration(labelText: widget.label, counterText: '', ),
                 onSubmitted: (_) => _finish(),
               ),
               if (widget.suggestions.isNotEmpty) ...[
@@ -77,12 +77,12 @@ Future<bool> confirmPurge(BuildContext context, Note note) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete forever?', style: TextStyle(fontSize: 17)),
+        title: const Text('Delete forever?'),
         content: Text('"${note.name}" and its history will be gone. This cannot be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: HudColors.red, foregroundColor: Colors.white),
+            style: FilledButton.styleFrom(backgroundColor: HudColors.redDeep, foregroundColor: HudColors.text),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete forever'),
           ),
@@ -111,7 +111,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Earlier versions', style: TextStyle(fontSize: 17)),
+        title: const Text('Earlier versions'),
         content: SizedBox(
           width: 640,
           height: 400,
@@ -135,8 +135,8 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                           ListTile(
                             dense: true,
                             selected: i == _selected,
-                            title: Text(whenLabel(revision.updatedAt, DateTime.now()), style: const TextStyle(fontSize: 12.5)),
-                            subtitle: Text(revision.byAssistant ? 'by Jarvis' : 'by you', style: const TextStyle(fontSize: 11.5)),
+                            title: Text(whenLabel(revision.updatedAt, DateTime.now()), style: const TextStyle(fontSize: 13)),
+                            subtitle: Text(revision.byAssistant ? 'by Jarvis' : 'by you', style: const TextStyle(fontSize: 12)),
                             onTap: () => setState(() => _selected = i),
                           ),
                       ]),
@@ -147,7 +147,7 @@ class _HistoryDialogState extends State<_HistoryDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (shown.title.isNotEmpty) Text(shown.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                        if (shown.title.isNotEmpty) Text(shown.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 6),
                         Expanded(child: SingleChildScrollView(child: NoteMarkdown(shown.content))),
                         Align(

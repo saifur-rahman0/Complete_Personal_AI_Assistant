@@ -19,7 +19,7 @@ const noteColors = {
   NoteColor.green: HudColors.green,
   NoteColor.amber: HudColors.amber,
   NoteColor.red: HudColors.red,
-  NoteColor.purple: Color(0xFFB48CFF),
+  NoteColor.purple: HudColors.sky,
 };
 
 enum _MenuAction { history, copy, private, archive, delete }
@@ -169,7 +169,7 @@ class _NoteEditorState extends State<NoteEditor> {
             margin: const EdgeInsets.fromLTRB(16, 6, 16, 0),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             color: (_notes.error != null ? HudColors.red : HudColors.amber).withValues(alpha: 0.13),
-            child: Text(_notes.error ?? _notes.notice!, style: const TextStyle(color: HudColors.text, fontSize: 12.5)),
+            child: Text(_notes.error ?? _notes.notice!, style: const TextStyle(color: HudColors.text, fontSize: 13)),
           ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
@@ -179,9 +179,9 @@ class _NoteEditorState extends State<NoteEditor> {
             focusNode: _titleFocus,
             readOnly: !_canEdit,
             maxLength: 200,
-            style: const TextStyle(color: HudColors.text, fontSize: 21, fontWeight: FontWeight.w700),
+            style: const TextStyle(color: HudColors.text, fontSize: 20, fontWeight: FontWeight.w600),
             decoration: const InputDecoration(
-              border: InputBorder.none, isDense: true, counterText: '', hintText: 'Title', hintStyle: TextStyle(color: HudColors.textDim),
+              filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, isDense: true, counterText: '', hintText: 'Title', 
             ),
             onChanged: (text) => _notes.change({'title': text}),
             onSubmitted: (_) => _contentFocus.requestFocus(),
@@ -223,10 +223,9 @@ class _NoteEditorState extends State<NoteEditor> {
             // Lines with a heading are higher than the others.
             strutStyle: const StrutStyle(fontSize: 14, height: 1.6),
             decoration: const InputDecoration(
-              border: InputBorder.none,
+              filled: false, border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
               contentPadding: EdgeInsets.fromLTRB(20, 12, 20, 20),
               hintText: 'Write here. "- " starts a list, "[] " a box to tick off, "# " a heading.',
-              hintStyle: TextStyle(color: HudColors.textDim),
             ),
             onChanged: (text) => _notes.change({'content': text}),
           ),
@@ -276,10 +275,10 @@ class _NoteEditorState extends State<NoteEditor> {
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         foregroundColor: _reading == reading ? HudColors.tealSoft : HudColors.textDim,
                         backgroundColor: _reading == reading ? HudColors.teal.withValues(alpha: 0.14) : null,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                       ),
                       onPressed: () => setState(() => _reading = reading),
-                      child: Text(reading ? 'Read' : 'Write', style: const TextStyle(fontSize: 12.5)),
+                      child: Text(reading ? 'Read' : 'Write', style: const TextStyle(fontSize: 13)),
                     ),
                   ),
                 const SizedBox(width: 6),
@@ -339,7 +338,7 @@ class _NoteEditorState extends State<NoteEditor> {
   static String _capital(String word) => '${word[0].toUpperCase()}${word.substring(1)}';
 
   Widget _buildLabels(Note note) {
-    const small = TextStyle(color: HudColors.textDim, fontSize: 12.5);
+    const small = TextStyle(color: HudColors.textDim, fontSize: 13);
     final names = {for (final book in _notes.overview.notebooks) book.name, note.notebook, Note.defaultNotebook};
     return Wrap(
       spacing: 6,
@@ -385,7 +384,7 @@ class _NoteEditorState extends State<NoteEditor> {
             key: const Key('note-add-tag'),
             style: TextButton.styleFrom(minimumSize: const Size(0, 28), padding: const EdgeInsets.symmetric(horizontal: 8), foregroundColor: HudColors.textDim),
             icon: const Icon(Icons.add_rounded, size: 14),
-            label: const Text('Tag', style: TextStyle(fontSize: 12.5)),
+            label: const Text('Tag'),
             onPressed: () async {
               final name = (await askForName(context, title: 'New tag', label: 'Tag', suggestions: [
                 for (final t in _notes.overview.tags) if (!note.tags.contains(t.name)) t.name,
@@ -398,7 +397,7 @@ class _NoteEditorState extends State<NoteEditor> {
           const Tooltip(
             message: 'Jarvis cannot read this note, and it is never sent to a language model.',
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.lock_rounded, size: 13, color: HudColors.amber), SizedBox(width: 4), Text('Private', style: TextStyle(color: HudColors.amber, fontSize: 12.5)),
+              Icon(Icons.lock_rounded, size: 13, color: HudColors.amber), SizedBox(width: 4), Text('Private', style: TextStyle(color: HudColors.amber, fontSize: 13)),
             ]),
           ),
       ],
@@ -421,8 +420,8 @@ class _NoteEditorState extends State<NoteEditor> {
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
       child: Row(
         children: [
-          Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 11.5))),
-          Text('$words ${words == 1 ? 'word' : 'words'}', style: const TextStyle(color: HudColors.textDim, fontSize: 11.5)),
+          Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: HudColors.textDim, fontSize: 12))),
+          Text('$words ${words == 1 ? 'word' : 'words'}', style: const TextStyle(color: HudColors.textDim, fontSize: 12)),
         ],
       ),
     );

@@ -52,9 +52,9 @@ class VisualTextStyles {
   final TextStyle tag;
 
   VisualTextStyles(TextStyle base)
-      : label = base.copyWith(color: HudColors.text, fontSize: 13.5, height: 1.25, letterSpacing: 0, fontWeight: FontWeight.w600),
-        detail = base.copyWith(color: HudColors.textDim, fontSize: 11.5, height: 1.3, letterSpacing: 0, fontWeight: FontWeight.w400),
-        tag = base.merge(HudText.label(color: HudColors.teal, size: 11, spacing: 0.4)).copyWith(height: 1.3);
+      : label = base.copyWith(color: HudColors.text, fontSize: 13.5, height: 1.25, fontWeight: FontWeight.w600),
+        detail = base.copyWith(color: HudColors.textDim, fontSize: 11.5, height: 1.3, fontWeight: FontWeight.w400),
+        tag = base.merge(const TextStyle(color: HudColors.teal, fontSize: 12, fontWeight: FontWeight.w600)).copyWith(height: 1.3);
 
   double heightOf(String text, TextStyle style, double width) {
     if (text.isEmpty) return 0;

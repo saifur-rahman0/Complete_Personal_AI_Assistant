@@ -6,7 +6,17 @@ import 'package:personal_ai_assistant_apps/models/memory.dart';
 import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/widgets/approval_card.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/task_card.dart';
+
+/// `file_agent` reads as `File agent`.
+String _words(String code) {
+  final words = code.replaceAll('_', ' ').trim();
+  return words.isEmpty ? '' : words[0].toUpperCase() + words.substring(1);
+}
+
+/// Space above every group of a page but the first.
+const _groupGap = SizedBox(height: 24);
 
 class WorkspacesTasksView extends StatefulWidget {
   final List<TaskItem> tasks;
@@ -17,7 +27,6 @@ class WorkspacesTasksView extends StatefulWidget {
   final DeviceActivityItem? deviceActivity;
   final bool isResolvingApproval;
   final Function(ApprovalItem, bool) onResolveApproval;
-  final ValueChanged<String> onDispatchCommand;
   final Future<void> Function()? onRefresh;
   final ValueChanged<TaskItem>? onPromoteTask;
   final ValueChanged<TaskItem>? onCancelTask;
@@ -32,7 +41,6 @@ class WorkspacesTasksView extends StatefulWidget {
     this.deviceActivity,
     required this.isResolvingApproval,
     required this.onResolveApproval,
-    required this.onDispatchCommand,
     this.onRefresh,
     this.onPromoteTask,
     this.onCancelTask,
@@ -47,7 +55,14 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
   String _traceRoleFilter = 'all';
   String _traceKindFilter = 'all';
 
-  void _openAgentBrainDialog(AgentWorkerItem worker) {
+  String _agentName(String role) {
+    for (final worker in widget.agentWorkers) {
+      if (worker.role == role) return worker.label;
+    }
+    return _words(role);
+  }
+
+  void _openAgentDialog(AgentWorkerItem worker) {
     final roleTraces = widget.agentTraces
         .where((t) => t.agentRole == worker.role || t.targetRole == worker.role)
         .toList();
@@ -57,78 +72,45 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: HudColors.field,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Icon(
-              Icons.psychology_rounded,
-              color: worker.isWorking ? HudColors.teal : HudColors.tealSoft,
-              size: 22,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                '${worker.label} — Brain',
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-        content: SizedBox(
+        title: Text(worker.label),
+        content: Container(
           width: 620,
-          height: 420,
+          constraints: const BoxConstraints(maxHeight: 420),
           child: ListView(
+            shrinkWrap: true,
             children: [
               Text(
                 worker.isWorking
-                    ? 'RUNNING: ${worker.currentTaskTitle ?? "Active task"}'
-                    : 'IDLE • Queue: ${worker.queuedCount} • Done: ${worker.completedCount}',
-                style: TextStyle(
-                  color: worker.isWorking ? HudColors.teal : Colors.grey.shade400,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                ),
+                    ? 'Working on: ${worker.currentTaskTitle ?? 'a task'}'
+                    : 'Free now, ${worker.queuedCount} waiting, ${worker.completedCount} done',
+                style: HudText.strong,
               ),
               if ((worker.lastSummary ?? '').trim().isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  'Last: ${worker.lastSummary}',
-                  style: TextStyle(color: Colors.grey.shade300, fontSize: 12),
-                ),
+                const SizedBox(height: 4),
+                Text('Last result: ${worker.lastSummary}', style: HudText.dim),
               ],
-              const SizedBox(height: 14),
-              const Text(
-                'THOUGHT & TOOL TIMELINE',
-                style: TextStyle(color: HudColors.tealSoft, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
-              ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 16),
+              const HudHeading(title: 'Thoughts and tools'),
+              const SizedBox(height: 4),
               if (roleTraces.isEmpty)
-                Text('No thoughts logged yet for this agent.', style: TextStyle(color: Colors.grey.shade500, fontSize: 12))
+                const Text('This agent has not done anything yet.', style: HudText.dim)
               else
-                ...roleTraces.take(40).map((t) => _TraceTimelineRow(trace: t)),
+                ...roleTraces.take(40).map((t) => _TraceRow(trace: t, agent: _agentName(t.agentRole))),
               if (roleMessages.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                const Text(
-                  'INTER-AGENT MESSAGES',
-                  style: TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.0),
-                ),
-                const SizedBox(height: 6),
-                ...roleMessages.take(20).map(
-                      (m) => Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: HudColors.panel,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.25)),
-                        ),
-                        child: Text(
-                          '${m.fromRole} → ${m.toRole} (${m.kind}): ${m.content}',
-                          style: const TextStyle(color: Colors.white70, fontSize: 11.5),
-                        ),
-                      ),
+                const SizedBox(height: 16),
+                const HudHeading(title: 'Messages between agents'),
+                const SizedBox(height: 4),
+                for (final m in roleMessages.take(20))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${_agentName(m.fromRole)} to ${_agentName(m.toRole)}', style: HudText.dim),
+                        Text(m.content, style: HudText.body),
+                      ],
                     ),
+                  ),
               ],
             ],
           ),
@@ -150,36 +132,13 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
       return t.status.toLowerCase() == _statusFilter;
     }).toList();
 
+    final activity = widget.deviceActivity;
     return ListView(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       children: [
-        // Quick Workspace Actions
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            _ActionPillButton(
-              icon: Icons.folder_special_outlined,
-              label: 'Organize Downloads',
-              color: HudColors.tealDeep,
-              onTap: () => widget.onDispatchCommand('Organize my Downloads folder'),
-            ),
-            _ActionPillButton(
-              icon: Icons.picture_as_pdf_outlined,
-              label: 'List PDFs',
-              color: HudColors.teal,
-              onTap: () => widget.onDispatchCommand('Find all PDF files in Downloads'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-
-        // Pending Approvals
         if (widget.pendingApprovals.isNotEmpty) ...[
-          _SectionTitle(
-            title: 'Pending Approvals (${widget.pendingApprovals.length})',
-            color: Colors.amberAccent,
-          ),
+          HudHeading(title: 'Waiting for your OK (${widget.pendingApprovals.length})'),
+          const SizedBox(height: 10),
           ...widget.pendingApprovals.map(
             (appr) => ApprovalCard(
               approval: appr,
@@ -187,133 +146,47 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
               onResolve: (approved) => widget.onResolveApproval(appr, approved),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
         ],
-
-        // Multi-Agent Background Workers Strip
         if (widget.agentWorkers.isNotEmpty) ...[
-          Row(
-            children: [
-              const Expanded(
-                child: _SectionTitle(
-                  title: 'Multi-Agent Swarm Status',
-                  color: HudColors.tealSoft,
-                ),
-              ),
-              if (widget.deviceActivity != null)
-                Text(
-                  '${widget.deviceActivity!.activeAppCategory.toUpperCase()} • ${widget.deviceActivity!.continuousActiveMinutes.toStringAsFixed(0)}m active',
-                  style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
-                ),
-            ],
+          HudHeading(
+            title: 'Agents',
+            detail: activity == null
+                ? null
+                : 'You have been active for ${activity.continuousActiveMinutes.toStringAsFixed(0)} min (${activity.activeAppCategory})',
           ),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: widget.agentWorkers.map((w) {
-              final activeColor = w.isWorking
-                  ? HudColors.teal
-                  : (w.isWaitingApproval ? Colors.amberAccent : HudColors.green);
-              return InkWell(
-                onTap: () => _openAgentBrainDialog(w),
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 220,
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                    color: HudColors.panel,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: w.isWorking
-                          ? HudColors.teal.withValues(alpha: 0.65)
-                          : Colors.white.withValues(alpha: 0.08),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(shape: BoxShape.circle, color: activeColor),
-                          ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              w.label,
-                              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Icon(Icons.psychology_outlined, size: 14, color: Colors.grey.shade500),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        w.isWorking
-                            ? 'Running: ${w.currentTaskTitle ?? 'Active task'}'
-                            : 'Queue: ${w.queuedCount} • Done: ${w.completedCount}',
-                        style: TextStyle(color: w.isWorking ? HudColors.teal : Colors.grey.shade400, fontSize: 11),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if ((w.lastSummary ?? '').trim().isNotEmpty) ...[
-                        const SizedBox(height: 3),
-                        Text(
-                          w.lastSummary!,
-                          style: TextStyle(color: Colors.grey.shade500, fontSize: 10),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 16),
-          _buildLiveBrainStreamPanel(),
-          const SizedBox(height: 18),
+          const SizedBox(height: 10),
+          HudGrid(minWidth: 230, children: [for (final worker in widget.agentWorkers) _buildAgentCard(worker)]),
+          _groupGap,
+          _buildActivity(),
+          _groupGap,
         ],
-
-        // Tasks Header & Filter Chips
-        Row(
-          children: [
-            Expanded(
-              child: _SectionTitle(
-                title: 'Priority Queue & Tasks (${filteredTasks.length})',
-                color: HudColors.teal,
-              ),
-            ),
+        HudHeading(
+          title: 'Tasks (${filteredTasks.length})',
+          actions: [
             if (widget.onRefresh != null)
-              TextButton.icon(
-                onPressed: widget.onRefresh,
-                icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: const Text('Refresh'),
+              HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh', onTap: widget.onRefresh),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final name in const ['all', 'active', 'completed', 'failed'])
+              ChoiceChip(
+                label: Text(_words(name)),
+                selected: _statusFilter == name,
+                onSelected: (_) => setState(() => _statusFilter = name),
               ),
           ],
         ),
-        Wrap(
-          spacing: 8,
-          children: ['all', 'active', 'completed', 'failed'].map((f) {
-            final selected = _statusFilter == f;
-            return ChoiceChip(
-              label: Text(f.toUpperCase(), style: const TextStyle(fontSize: 11)),
-              selected: selected,
-              selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
-              backgroundColor: HudColors.panel,
-              onSelected: (_) => setState(() => _statusFilter = f),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 8),
-
+        const SizedBox(height: 12),
         if (filteredTasks.isEmpty)
-          _EmptyStateBox(message: 'No tasks match this filter.')
+          HudEmpty(
+            icon: Icons.task_alt_rounded,
+            message: _statusFilter == 'all' ? 'The agents have no tasks.' : 'No $_statusFilter tasks.',
+          )
         else
           ...filteredTasks.map((t) => TaskCard(
                 task: t,
@@ -324,7 +197,44 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
     );
   }
 
-  Widget _buildLiveBrainStreamPanel() {
+  Widget _buildAgentCard(AgentWorkerItem worker) {
+    final (state, color) = worker.isWorking
+        ? ('Working', HudColors.teal)
+        : worker.isWaitingApproval
+            ? ('Needs your OK', HudColors.amber)
+            : ('Free', HudColors.steel);
+    final last = (worker.lastSummary ?? '').trim();
+    return HudCard(
+      onTap: () => _openAgentDialog(worker),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(worker.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.strong)),
+              const SizedBox(width: 6),
+              HudBadge(state, color: color),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            worker.isWorking
+                ? (worker.currentTaskTitle ?? 'Working on a task')
+                : last.isEmpty
+                    ? 'Nothing done yet'
+                    : last,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: HudText.body,
+          ),
+          const SizedBox(height: 2),
+          Text('${worker.queuedCount} waiting, ${worker.completedCount} done', style: HudText.dim),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActivity() {
     final traces = widget.agentTraces.where((t) {
       if (_traceRoleFilter != 'all' && t.agentRole != _traceRoleFilter && t.targetRole != _traceRoleFilter) {
         return false;
@@ -335,160 +245,100 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
       return true;
     }).take(25).toList();
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: HudColors.field,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.psychology_rounded, size: 17, color: HudColors.tealSoft),
-              const SizedBox(width: 7),
-              const Expanded(
-                child: Text(
-                  'LIVE AGENT BRAIN & INTER-AGENT STREAM',
-                  style: TextStyle(color: HudColors.tealSoft, fontSize: 11.5, fontWeight: FontWeight.bold, letterSpacing: 1.0),
-                ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const HudHeading(title: 'What the agents are doing', detail: 'Newest first. Press an agent above to see only its own work.'),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final (kind, label) in const [
+              ('all', 'All'),
+              ('thoughts', 'Thoughts'),
+              ('tools', 'Tools'),
+              ('talk', 'Messages'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: _traceKindFilter == kind,
+                onSelected: (_) => setState(() => _traceKindFilter = kind),
               ),
-              Text(
-                '${widget.agentMessages.length} msgs • ${widget.agentTraces.length} thoughts',
-                style: TextStyle(color: Colors.grey.shade500, fontSize: 10.5),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final pair in const [
-                  ('all', 'All'),
-                  ('thoughts', 'Thoughts'),
-                  ('tools', 'Tools'),
-                  ('talk', 'Agent Talk'),
-                ]) ...[
-                  ChoiceChip(
-                    label: Text(pair.$2, style: const TextStyle(fontSize: 10.5)),
-                    selected: _traceKindFilter == pair.$1,
-                    selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
-                    backgroundColor: HudColors.panel,
-                    labelStyle: TextStyle(color: _traceKindFilter == pair.$1 ? Colors.white : Colors.grey.shade400),
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => setState(() => _traceKindFilter = pair.$1),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                const SizedBox(width: 6),
-                for (final pair in const [
-                  ('all', 'All Agents'),
-                  ('supervisor', 'Supervisor'),
-                  ('file_agent', 'File Agent'),
-                  ('desktop_agent', 'Desktop'),
-                  ('screen_agent', 'Screen'),
-                  ('research_agent', 'Research'),
-                  ('scheduler_agent', 'Scheduler'),
-                  ('memory_agent', 'Memory'),
-                ]) ...[
-                  ChoiceChip(
-                    label: Text(pair.$2, style: const TextStyle(fontSize: 10.5)),
-                    selected: _traceRoleFilter == pair.$1,
-                    selectedColor: HudColors.tealDeep.withValues(alpha: 0.35),
-                    backgroundColor: HudColors.panel,
-                    labelStyle: TextStyle(color: _traceRoleFilter == pair.$1 ? Colors.white : Colors.grey.shade400),
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => setState(() => _traceRoleFilter = pair.$1),
-                  ),
-                  const SizedBox(width: 6),
-                ],
+            DropdownButton<String>(
+              value: _traceRoleFilter,
+              underline: const SizedBox.shrink(),
+              borderRadius: HudRadius.medium,
+              dropdownColor: HudColors.raised,
+              style: Theme.of(context).textTheme.bodyMedium?.merge(HudText.strong),
+              items: [
+                const DropdownMenuItem(value: 'all', child: Text('Every agent')),
+                for (final worker in widget.agentWorkers) DropdownMenuItem(value: worker.role, child: Text(worker.label)),
               ],
+              onChanged: (role) => setState(() => _traceRoleFilter = role ?? 'all'),
             ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        HudCard(
+          child: SizedBox(
+            width: double.infinity,
+            child: traces.isEmpty
+                ? const Text('Nothing has happened here yet.', style: HudText.dim)
+                : ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: traces.length,
+                      itemBuilder: (_, i) => _TraceRow(trace: traces[i], agent: _agentName(traces[i].agentRole)),
+                    ),
+                  ),
           ),
-          const SizedBox(height: 8),
-          if (traces.isEmpty)
-            Text(
-              'No live agent thoughts recorded yet. Tap any agent card above to inspect its brain.',
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 11.5),
-            )
-          else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: traces.length,
-                itemBuilder: (ctx, i) => _TraceTimelineRow(trace: traces[i]),
-              ),
-            ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
-class _TraceTimelineRow extends StatelessWidget {
+class _TraceRow extends StatelessWidget {
   final AgentTraceItem trace;
+  final String agent;
 
-  const _TraceTimelineRow({required this.trace});
+  const _TraceRow({required this.trace, required this.agent});
 
   @override
   Widget build(BuildContext context) {
-    final (badge, color) = switch (trace.kind) {
-      'thought' => ('THINK', HudColors.tealSoft),
-      'tool_call' => ('TOOL', HudColors.teal),
-      'tool_result' => ('RESULT', Colors.tealAccent),
-      'handoff' => ('TALK →', Colors.amberAccent),
-      'reply' => ('REPLY', HudColors.green),
-      'error' => ('ERROR', Colors.redAccent),
-      _ => ('STATUS', Colors.lightBlueAccent),
+    final (label, color) = switch (trace.kind) {
+      'thought' => ('Thought', HudColors.steel),
+      'tool_call' => ('Tool', HudColors.teal),
+      'tool_result' => ('Result', HudColors.green),
+      'handoff' => ('Message', HudColors.sky),
+      'reply' => ('Reply', HudColors.sky),
+      'error' => ('Error', HudColors.red),
+      _ => ('Status', HudColors.steel),
     };
-    final local = trace.ts.toLocal();
-    final timeStr =
-        '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}:${local.second.toString().padLeft(2, '0')}';
+    final time = trace.ts.toLocal();
+    final clock = [time.hour, time.minute, time.second].map((n) => n.toString().padLeft(2, '0')).join(':');
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 5),
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-      decoration: BoxDecoration(
-        color: HudColors.panel,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.22)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(badge, style: TextStyle(color: color, fontSize: 9.5, fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(width: 8),
+          SizedBox(width: 76, child: Align(alignment: Alignment.centerLeft, child: HudBadge(label, color: color))),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '[${trace.agentRole}] ${trace.title}',
-                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
-                ),
+                Text('$agent: ${trace.title}', style: HudText.strong),
                 if (trace.detail.trim().isNotEmpty)
-                  Text(
-                    trace.detail,
-                    style: TextStyle(color: Colors.grey.shade400, fontSize: 10.5),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  Text(trace.detail, style: HudText.dim, maxLines: 3, overflow: TextOverflow.ellipsis),
               ],
             ),
           ),
-          const SizedBox(width: 6),
-          Text(timeStr, style: TextStyle(color: Colors.grey.shade600, fontSize: 10)),
+          const SizedBox(width: 8),
+          Text(clock, style: HudText.number(color: HudColors.textDim)),
         ],
       ),
     );
@@ -513,46 +363,40 @@ class _MemoryTierMeta {
   final String key;
   final String title;
   final String shortLabel;
-  final String hint;
-  final Color color;
+  final String meaning;
 
   const _MemoryTierMeta({
     required this.key,
     required this.title,
     required this.shortLabel,
-    required this.hint,
-    required this.color,
+    required this.meaning,
   });
 }
 
 const List<_MemoryTierMeta> _kMemoryTiers = [
   _MemoryTierMeta(
     key: 'long_term',
-    title: 'Long-Term Memory',
-    shortLabel: 'Long-Term',
-    hint: 'All long-term memories (one per line)...',
-    color: HudColors.green,
+    title: 'Long-term memory',
+    shortLabel: 'Long-term',
+    meaning: 'Facts, wishes and rules that stay',
   ),
   _MemoryTierMeta(
     key: 'short_term',
-    title: 'Short-Term Memory',
-    shortLabel: 'Short-Term',
-    hint: 'All short-term memories (one per line)...',
-    color: HudColors.amber,
+    title: 'Short-term memory',
+    shortLabel: 'Short-term',
+    meaning: 'Things that matter for a few days',
   ),
   _MemoryTierMeta(
     key: 'working',
-    title: 'Working Memory',
+    title: 'Working memory',
     shortLabel: 'Working',
-    hint: 'All working memories (one per line)...',
-    color: HudColors.teal,
+    meaning: 'What you are busy with now',
   ),
   _MemoryTierMeta(
     key: 'archival',
-    title: 'Archived Memory',
+    title: 'Archive',
     shortLabel: 'Archived',
-    hint: 'All archived memories (one per line)...',
-    color: Color(0xFF94A3B8),
+    meaning: 'Old notes, used only when you ask for them',
   ),
 ];
 
@@ -722,14 +566,13 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Added to ${_tierLabel(created.tier, created.archived)}.'),
-          backgroundColor: Colors.teal,
         ),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Failed to save memory. Is automation-service running?'),
-          backgroundColor: Colors.redAccent,
+          content: Text('This could not be saved. Are the services running?'),
+          backgroundColor: HudColors.redDeep,
         ),
       );
     }
@@ -766,15 +609,14 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
           content: Text(
             customSuccessMessage ?? 'Saved ${_tierLabel(tierKey, tierKey == 'archival')} (${_countLines(normalized)} lines).',
           ),
-          backgroundColor: Colors.teal,
           duration: const Duration(seconds: 2),
         ),
       );
     } else {
       messenger.showSnackBar(
         const SnackBar(
-          content: Text('Failed to save memory box. Is automation-service running?'),
-          backgroundColor: Colors.redAccent,
+          content: Text('This could not be saved. Are the services running?'),
+          backgroundColor: HudColors.redDeep,
         ),
       );
     }
@@ -784,11 +626,10 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: HudColors.panel,
-        title: Text('Clear ${meta.title}?', style: const TextStyle(color: Colors.white, fontSize: 16)),
+        title: Text('Delete everything in ${meta.title.toLowerCase()}?', style: const TextStyle(color: HudColors.text, fontSize: 16)),
         content: Text(
-          'This will permanently remove all ${_countLines(_savedDocs[meta.key] ?? '')} entries in ${meta.title}. Other sections will not be affected.',
-          style: TextStyle(color: Colors.grey.shade300, fontSize: 13.5),
+          'All ${_countLines(_savedDocs[meta.key] ?? '')} lines are deleted for good. The other boxes stay as they are.',
+          style: const TextStyle(color: HudColors.steel, fontSize: 13),
         ),
         actions: [
           TextButton(
@@ -796,22 +637,22 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            style: FilledButton.styleFrom(backgroundColor: HudColors.redDeep, foregroundColor: HudColors.text),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Clear All'),
+            child: const Text('Delete all'),
           ),
         ],
       ),
     );
     if (confirmed == true && mounted) {
-      await _saveTierDocument(meta.key, '', customSuccessMessage: 'Cleared ${meta.title}.');
+      await _saveTierDocument(meta.key, '', customSuccessMessage: '${meta.title} is empty now.');
     }
   }
 
   Future<void> _shrinkArchive() async {
     final messenger = ScaffoldMessenger.of(context);
     void say(String text, {bool failed = false}) => messenger.showSnackBar(
-          SnackBar(content: Text(text), backgroundColor: failed ? Colors.redAccent : HudColors.tealDeep),
+          SnackBar(content: Text(text), backgroundColor: failed ? HudColors.redDeep : HudColors.tealDeep),
         );
     final found = await apiService.cleanMemoryArchive(confirmed: false);
     if (!mounted) return;
@@ -820,17 +661,16 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: HudColors.panel,
-        title: const Text('Shrink the archive?', style: TextStyle(color: Colors.white, fontSize: 16)),
+        title: const Text('Shrink the archive?'),
         content: Text(
           '${found.removable} old session notes and copies are deleted for good. This cannot be undone.\n'
           '${found.kept} archived facts, preferences, rules and recent events stay.',
-          style: TextStyle(color: Colors.grey.shade300, fontSize: 13.5),
+          style: const TextStyle(color: HudColors.steel, fontSize: 13),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            style: FilledButton.styleFrom(backgroundColor: HudColors.redDeep, foregroundColor: HudColors.text),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: const Text('Delete old notes'),
           ),
@@ -863,15 +703,15 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
   }
 
   String _tierLabel(String tier, bool archived) {
-    if (archived || tier == 'archival') return 'Archived Memory';
+    if (archived || tier == 'archival') return 'the archive';
     switch (tier) {
       case 'working':
-        return 'Working Memory';
+        return 'the working memory';
       case 'short_term':
-        return 'Short-Term Memory';
+        return 'the short-term memory';
       case 'long_term':
       default:
-        return 'Long-Term Memory';
+        return 'the long-term memory';
     }
   }
 
@@ -889,37 +729,23 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        // Top Header & Tier Filter Pills
         Row(
           children: [
             Expanded(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _MemoryTierPill(
-                    label: 'All ($totalCount)',
-                    selected: _activeTabFilter == 'all',
-                    color: HudColors.tealSoft,
-                    onTap: () => setState(() => _activeTabFilter = 'all'),
-                  ),
-                  for (final meta in _kMemoryTiers)
-                    _MemoryTierPill(
-                      label: '${meta.shortLabel} (${counts[meta.key] ?? 0})',
-                      selected: _activeTabFilter == meta.key,
-                      color: meta.color,
-                      onTap: () => setState(() => _activeTabFilter = meta.key),
-                    ),
-                  _MemoryTierPill(
-                    label: 'Log (${_events.length})',
-                    selected: _activeTabFilter == 'events',
-                    color: HudColors.sky,
-                    onTap: () {
-                      setState(() => _activeTabFilter = 'events');
-                      _loadTelemetry();
-                    },
-                  ),
-                ],
+              child: TextField(
+                controller: _searchController,
+                style: HudText.body,
+                decoration: InputDecoration(
+                  hintText: 'Search memories...',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  suffixIcon: isFiltered
+                      ? IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: _searchController.clear,
+                        )
+                      : null,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -931,71 +757,73 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
                 await _loadTelemetry();
               },
               icon: _isLoadingDocs
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.refresh_rounded, size: 19, color: Colors.white70),
+                  ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.refresh_rounded, size: 20),
             ),
             IconButton(
-              tooltip: 'Tidy the memory: merge duplicates, archive noise',
+              tooltip: 'Tidy up: merge copies, archive old notes',
               onPressed: _isConsolidating ? null : _runConsolidation,
               icon: _isConsolidating
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.auto_fix_high_rounded, size: 19, color: HudColors.tealSoft),
+                  ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.auto_fix_high_rounded, size: 20),
             ),
-            ElevatedButton.icon(
-              onPressed: () => setState(() => _showComposer = !_showComposer),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _showComposer ? HudColors.raised : HudColors.tealDeep,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            const SizedBox(width: 4),
+            if (MediaQuery.sizeOf(context).width < 750)
+              IconButton.filled(
+                tooltip: _showComposer ? 'Close' : 'Add memory',
+                onPressed: () => setState(() => _showComposer = !_showComposer),
+                icon: Icon(_showComposer ? Icons.close_rounded : Icons.add_rounded, color: HudColors.background),
+              )
+            else
+              FilledButton.icon(
+                onPressed: () => setState(() => _showComposer = !_showComposer),
+                icon: Icon(_showComposer ? Icons.close_rounded : Icons.add_rounded, size: 18),
+                label: Text(_showComposer ? 'Close' : 'Add memory'),
               ),
-              icon: Icon(_showComposer ? Icons.close_rounded : Icons.add_rounded, size: 17),
-              label: Text(_showComposer ? 'Close' : 'Add Memory', style: const TextStyle(fontSize: 12.5)),
-            ),
           ],
         ),
-
-        // Optional Compact Add Memory Composer
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (key, label) in [
+              ('all', 'All ($totalCount)'),
+              for (final meta in _kMemoryTiers) (meta.key, '${meta.shortLabel} (${counts[meta.key] ?? 0})'),
+              ('events', 'What was learned (${_events.length})'),
+            ])
+              ChoiceChip(
+                label: Text(label),
+                selected: _activeTabFilter == key,
+                onSelected: (_) {
+                  setState(() => _activeTabFilter = key);
+                  if (key == 'events') _loadTelemetry();
+                },
+              ),
+          ],
+        ),
         if (_showComposer) ...[
           const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: HudColors.panel,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: HudColors.tealDeep.withValues(alpha: 0.35)),
-            ),
+          HudCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextField(
                   controller: _contentController,
-                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  autofocus: true,
+                  style: HudText.body,
                   maxLines: 2,
-                  decoration: InputDecoration(
-                    hintText: 'Write something for Jarvis to remember...',
-                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-                    filled: true,
-                    fillColor: HudColors.field,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                  ),
+                  decoration: const InputDecoration(hintText: 'What should be remembered?'),
                 ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        'One thing at a time. Jarvis works out himself whether it is a fact, a preference, a rule or a plan.',
-                        style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                      ),
+                    const Expanded(
+                      child: Text('One thing at a time. It is sorted into the right box for you.', style: HudText.dim),
                     ),
                     const SizedBox(width: 12),
-                    ElevatedButton(
+                    FilledButton(
                       onPressed: _isSaving ? null : _saveQuickMemory,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: HudColors.tealDeep,
-                        foregroundColor: Colors.white,
-                      ),
                       child: Text(_isSaving ? 'Saving...' : 'Save'),
                     ),
                   ],
@@ -1004,65 +832,22 @@ class _MemoryKnowledgeViewState extends State<MemoryKnowledgeView> {
             ),
           ),
         ],
-
-        const SizedBox(height: 14),
-
+        const SizedBox(height: 16),
         if (_activeTabFilter == 'events') ...[
           if (_events.isEmpty)
-            const _EmptyStateBox(message: 'No memory learning events recorded yet.')
+            const HudEmpty(icon: Icons.psychology_outlined, message: 'Nothing was learned yet.')
           else
-            ..._events.map((ev) => Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                  decoration: BoxDecoration(
-                    color: HudColors.panel,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.bolt_rounded, size: 15, color: HudColors.sky),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(ev.detail, style: const TextStyle(color: Colors.white, fontSize: 13)),
-                      ),
-                    ],
-                  ),
-                )),
+            for (final event in _events)
+              HudCard(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: SizedBox(width: double.infinity, child: Text(event.detail, style: HudText.body)),
+              ),
         ] else ...[
-          // Filter bar (filters matching lines across the 4 section boxes without modifying stored data)
-          TextField(
-            controller: _searchController,
-            style: const TextStyle(color: Colors.white, fontSize: 13.5),
-            decoration: InputDecoration(
-              hintText: 'Search memories...',
-              hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-              prefixIcon: const Icon(Icons.search_rounded, color: HudColors.tealSoft, size: 20),
-              suffixIcon: isFiltered
-                  ? IconButton(
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.clear, size: 18),
-                      onPressed: () => _searchController.clear(),
-                    )
-                  : null,
-              filled: true,
-              fillColor: HudColors.panel,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+          if (isFiltered)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 12),
+              child: Text('Only matching lines are shown. Clear the search to edit them.', style: HudText.dim),
             ),
-          ),
-
-          if (isFiltered) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Showing matching lines only — clear search filter to edit & save.',
-              style: TextStyle(color: Colors.amber.shade200, fontSize: 12),
-            ),
-          ],
-
-          const SizedBox(height: 14),
-
-          // EXACTLY ONE single editable text box per memory section
           for (final meta in visibleTiers)
             _TierDocumentBox(
               meta: meta,
@@ -1128,111 +913,40 @@ class _TierDocumentBox extends StatelessWidget {
     final matchCount = isFiltered
         ? filteredText!.split('\n').where((l) => l.trim().isNotEmpty).length
         : totalLines;
-    final badgeText = isFiltered
-        ? '$matchCount / $totalLines matches'
-        : '$totalLines ${totalLines == 1 ? 'line' : 'lines'}';
+    final countText = isFiltered ? '$matchCount of $totalLines match' : '$totalLines ${totalLines == 1 ? 'line' : 'lines'}';
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: HudColors.panel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: dirty
-              ? meta.color.withValues(alpha: 0.78)
-              : Colors.white.withValues(alpha: 0.08),
-          width: dirty ? 1.3 : 1.0,
-        ),
-      ),
+    return HudCard(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      border: dirty ? HudColors.amber.withValues(alpha: 0.6) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(color: meta.color, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                meta.title,
-                style: TextStyle(
-                  color: meta.color,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: meta.color.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  badgeText,
-                  style: TextStyle(color: meta.color, fontSize: 11, fontWeight: FontWeight.w600),
-                ),
-              ),
+          HudHeading(
+            title: meta.title,
+            detail: '${meta.meaning}. $countText',
+            actions: [
               if (dirty) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Text(
-                    'Unsaved',
-                    style: TextStyle(color: Colors.amberAccent, fontSize: 10.5, fontWeight: FontWeight.w600),
-                  ),
+                TextButton(onPressed: saving ? null : onReset, child: const Text('Reset')),
+                const SizedBox(width: 4),
+                FilledButton(
+                  onPressed: isFiltered || saving ? null : onSave,
+                  child: Text(saving ? 'Saving...' : 'Save'),
                 ),
               ],
-              const Spacer(),
-              if (dirty)
-                TextButton(
-                  onPressed: saving ? null : onReset,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    foregroundColor: Colors.grey.shade400,
+              PopupMenuButton<VoidCallback>(
+                tooltip: 'More for ${meta.title.toLowerCase()}',
+                icon: const Icon(Icons.more_vert_rounded, size: 20, color: HudColors.textDim),
+                enabled: !isFiltered && !saving && totalLines > 0,
+                onSelected: (action) => action(),
+                itemBuilder: (_) => [
+                  if (onShrink != null)
+                    PopupMenuItem(value: onShrink, enabled: !dirty, child: const Text('Delete old notes and copies')),
+                  PopupMenuItem(
+                    value: onClear,
+                    child: const Text('Delete everything here', style: TextStyle(color: HudColors.red)),
                   ),
-                  child: const Text('Reset', style: TextStyle(fontSize: 12)),
-                ),
-              if (onShrink != null)
-                TextButton.icon(
-                  onPressed: (isFiltered || saving || dirty || totalLines == 0) ? null : onShrink,
-                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: HudColors.tealSoft),
-                  icon: const Icon(Icons.compress_rounded, size: 15),
-                  label: const Text('Shrink', style: TextStyle(fontSize: 12)),
-                ),
-              TextButton.icon(
-                onPressed: (isFiltered || saving || totalLines == 0) ? null : onClear,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: Colors.redAccent.withValues(alpha: 0.9),
-                ),
-                icon: const Icon(Icons.delete_sweep_rounded, size: 15),
-                label: const Text('Clear', style: TextStyle(fontSize: 12)),
-              ),
-              const SizedBox(width: 6),
-              FilledButton.icon(
-                onPressed: (!dirty || isFiltered || saving) ? null : onSave,
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: meta.color.withValues(alpha: 0.9),
-                  foregroundColor: HudColors.field,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                ),
-                icon: saving
-                    ? const SizedBox(
-                        width: 12,
-                        height: 12,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: HudColors.field),
-                      )
-                    : const Icon(Icons.save_rounded, size: 14),
-                label: Text(saving ? 'Saving...' : 'Save', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                ],
               ),
             ],
           ),
@@ -1244,90 +958,18 @@ class _TierDocumentBox extends StatelessWidget {
               readOnly: true,
               minLines: 2,
               maxLines: expandedSingle ? 20 : 8,
-              style: TextStyle(color: Colors.grey.shade200, fontSize: 13.5, height: 1.5),
-              decoration: InputDecoration(
-                hintText: 'No matching lines in ${meta.title}.',
-                hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-                filled: true,
-                fillColor: HudColors.field,
-                contentPadding: const EdgeInsets.all(13),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
-                ),
-              ),
+              style: const TextStyle(color: HudColors.steel, fontSize: 13, height: 1.5),
+              decoration: const InputDecoration(hintText: 'No line matches.'),
             )
           else
             TextField(
               controller: controller,
-              minLines: expandedSingle ? 12 : 5,
+              minLines: expandedSingle ? 12 : 3,
               maxLines: expandedSingle ? 28 : 14,
-              style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.5),
-              decoration: InputDecoration(
-                hintText: meta.hint,
-                hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13),
-                filled: true,
-                fillColor: HudColors.field,
-                contentPadding: const EdgeInsets.all(13),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: meta.color.withValues(alpha: 0.72), width: 1.25),
-                ),
-              ),
+              style: const TextStyle(color: HudColors.text, fontSize: 13, height: 1.5),
+              decoration: const InputDecoration(hintText: 'Empty. Write one thing per line.'),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _MemoryTierPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _MemoryTierPill({
-    required this.label,
-    required this.selected,
-    required this.color,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: 0.22) : HudColors.field,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: selected ? color : Colors.white.withValues(alpha: 0.1),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? color : Colors.grey.shade300,
-            fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          ),
-        ),
       ),
     );
   }
@@ -1364,161 +1006,133 @@ class SystemIntegrationView extends StatelessWidget {
     final services = (clusterHealth?['services'] as Map<String, dynamic>?) ?? {};
 
     return ListView(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: _SectionTitle(title: 'Microservices Cluster Health', color: HudColors.green),
-            ),
+        HudHeading(
+          title: 'This PC',
+          actions: [
             TextButton.icon(
-              onPressed: onRefreshCluster,
-              icon: const Icon(Icons.refresh_rounded, size: 16),
-              label: const Text('Refresh'),
+              onPressed: () => onDispatchCommand('show system telemetry'),
+              icon: const Icon(Icons.speed_rounded, size: 18),
+              label: const Text('Measure now'),
             ),
           ],
         ),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
+        const SizedBox(height: 10),
+        HudCard(
+          child: SizedBox(
+            width: double.infinity,
+            child: HudStats([
+              ('CPU', cpuPercent == null ? '–' : '${cpuPercent!.toStringAsFixed(1)}%'),
+              (
+                ramTotalGb == null ? 'Memory' : 'Memory of ${ramTotalGb!.toStringAsFixed(1)} GB',
+                ramPercent == null ? '–' : '${ramPercent!.toStringAsFixed(1)}%',
+              ),
+              ('Battery', batteryPercent == null ? '–' : '$batteryPercent%'),
+            ]),
+          ),
+        ),
+        _groupGap,
+        HudHeading(
+          title: 'Services',
+          detail: 'The parts that run in the background',
+          actions: [HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Check again', onTap: onRefreshCluster)],
+        ),
+        const SizedBox(height: 10),
+        HudGrid(
+          minWidth: 210,
           children: [
-            _ServiceHealthChip(
+            _ServiceCard(
               name: 'gateway',
               status: clusterHealth != null ? 'online' : 'offline',
               latencyMs: apiService.lastLatencyMs.toDouble(),
             ),
-            ...services.entries.map((e) {
-              final info = e.value as Map<String, dynamic>;
-              return _ServiceHealthChip(
-                name: e.key,
-                status: info['status'] as String? ?? 'unknown',
-                latencyMs: (info['latency_ms'] as num?)?.toDouble() ?? 0.0,
-              );
-            }),
+            for (final MapEntry(key: name, value: info) in services.entries)
+              _ServiceCard(
+                name: name,
+                status: (info as Map<String, dynamic>)['status'] as String? ?? 'unknown',
+                latencyMs: (info['latency_ms'] as num?)?.toDouble() ?? 0,
+              ),
           ],
         ),
-
-        const SizedBox(height: 20),
-
-        Row(
-          children: [
-            const Expanded(
-              child: _SectionTitle(title: 'Workstation Telemetry Snapshot', color: HudColors.sky),
-            ),
-            TextButton.icon(
-              onPressed: () => onDispatchCommand('show system telemetry'),
-              icon: const Icon(Icons.speed_rounded, size: 16),
-              label: const Text('Sample Now'),
-            ),
-          ],
-        ),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _MetricCol(label: 'CPU', value: cpuPercent != null ? '${cpuPercent!.toStringAsFixed(1)}%' : '--'),
-              _MetricCol(
-                label: 'RAM',
-                value: ramPercent != null
-                    ? '${ramPercent!.toStringAsFixed(1)}%${ramTotalGb != null ? ' (${ramTotalGb!.toStringAsFixed(1)}G)' : ''}'
-                    : '--',
-              ),
-              _MetricCol(label: 'Battery', value: batteryPercent != null ? '$batteryPercent%' : 'AC / N/A'),
-            ],
-          ),
-        ),
-
-        const SizedBox(height: 20),
-
-        Row(
-          children: [
-            Expanded(
-              child: _SectionTitle(
-                title: 'Paired Companion Devices (${pairedDevices.length})',
-                color: HudColors.tealSoft,
-              ),
-            ),
+        _groupGap,
+        HudHeading(
+          title: 'Paired devices',
+          actions: [
             TextButton.icon(
               onPressed: onOpenSync,
-              icon: const Icon(Icons.qr_code_2_rounded, size: 16),
-              label: const Text('Pair / Sync'),
+              icon: const Icon(Icons.phonelink_rounded, size: 18),
+              label: const Text('Pair a device'),
             ),
           ],
         ),
+        const SizedBox(height: 10),
         if (pairedDevices.isEmpty)
-          _EmptyStateBox(message: 'No companion devices paired yet. Click Pair / Sync to connect Android.')
+          const HudEmpty(icon: Icons.phonelink_rounded, message: 'No phone is paired yet.')
         else
-          ...pairedDevices.map((d) => Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: HudColors.panel,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.devices_rounded, color: HudColors.teal),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${d['device_name'] ?? d['device_id'] ?? 'Device'}',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-                          ),
-                          Text(
-                            'Type: ${d['device_type'] ?? 'unknown'} • ID: ${d['device_id'] ?? ''}',
-                            style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.check_circle, color: Colors.tealAccent, size: 16),
-                  ],
-                ),
-              )),
-
-        const SizedBox(height: 20),
-        _SectionTitle(title: 'Recent Security Audit Logs (${auditLogs.length})', color: Colors.grey.shade300),
+          for (final device in pairedDevices)
+            HudCard(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    device['device_type'] == 'android' ? Icons.smartphone_rounded : Icons.computer_rounded,
+                    size: 20,
+                    color: HudColors.steel,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text('${device['device_name'] ?? device['device_id'] ?? 'Device'}', style: HudText.strong),
+                  ),
+                  const HudBadge('Paired', color: HudColors.green),
+                ],
+              ),
+            ),
+        _groupGap,
+        const HudHeading(title: 'Security log', detail: 'The last 10 things that were allowed or refused'),
+        const SizedBox(height: 10),
         if (auditLogs.isEmpty)
-          _EmptyStateBox(message: 'No audit log entries recorded yet.')
+          const HudEmpty(icon: Icons.verified_user_outlined, message: 'Nothing in the log yet.')
         else
-          ...auditLogs.take(10).map((log) => Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                decoration: BoxDecoration(
-                  color: HudColors.panel,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-                ),
-                child: Row(
-                  children: [
-                    Text(
-                      '${log['status'] ?? 'INFO'}',
-                      style: const TextStyle(color: HudColors.green, fontSize: 10.5, fontWeight: FontWeight.bold),
+          HudCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Column(
+              children: [
+                for (final log in auditLogs.take(10))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Row(
+                      children: [
+                        SizedBox(width: 96, child: Align(alignment: Alignment.centerLeft, child: _logBadge('${log['status'] ?? ''}'))),
+                        Expanded(
+                          child: Text(
+                            _words('${log['action'] ?? ''}'.toLowerCase()),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: HudText.body,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text('${log['actor'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.dim),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        '${log['action'] ?? ''} — ${log['actor'] ?? ''}',
-                        style: const TextStyle(color: Colors.white70, fontSize: 12),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              )),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
   }
+
+  /// Only a real success is green; a word this page does not know stays grey.
+  static HudBadge _logBadge(String status) => switch (status.toUpperCase()) {
+        'SUCCESS' => const HudBadge('Done', color: HudColors.green),
+        'REJECTED' || 'DENIED' => const HudBadge('Refused', color: HudColors.amber),
+        'FAILED' || 'ERROR' => const HudBadge('Failed', color: HudColors.red),
+        _ => HudBadge(status.isEmpty ? 'Note' : _words(status.toLowerCase())),
+      };
 }
 
 class MarketToolsView extends StatelessWidget {
@@ -1535,118 +1149,68 @@ class MarketToolsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tools = [
-      {
-        'icon': Icons.cleaning_services_rounded,
-        'title': 'Organize Downloads',
-        'desc': 'Sort files in Downloads into Documents, Images, Videos & Archives.',
-        'color': HudColors.tealDeep,
-        'action': () => onDispatchCommand('Organize my Downloads folder'),
-      },
-      {
-        'icon': Icons.preview_rounded,
-        'title': 'Preview Folder Clean',
-        'desc': 'Dry-run preview of file organization without moving anything yet.',
-        'color': HudColors.sky,
-        'action': () => onDispatchCommand('Preview organizing Downloads'),
-      },
-      {
-        'icon': Icons.picture_as_pdf_rounded,
-        'title': 'Find All PDFs',
-        'desc': 'Zero-token recursive search for PDF files across Downloads.',
-        'color': HudColors.sky,
-        'action': () => onDispatchCommand('Find all PDF files in Downloads'),
-      },
-      {
-        'icon': Icons.monitor_heart_rounded,
-        'title': 'System Telemetry',
-        'desc': 'Capture live CPU, RAM, Battery & active desktop windows.',
-        'color': HudColors.green,
-        'action': () => onDispatchCommand('Show system telemetry'),
-      },
-      {
-        'icon': Icons.public_rounded,
-        'title': 'SSRF-Safe Web Research',
-        'desc': 'Crawl and synthesize live web summaries safely.',
-        'color': HudColors.sky,
-        'action': onOpenResearchModal,
-      },
-      {
-        'icon': Icons.alarm_add_rounded,
-        'title': 'Schedule Reminder',
-        'desc': 'Set a reminder that rings once or repeatedly.',
-        'color': HudColors.amber,
-        'action': onOpenReminderModal,
-      },
-      {
-        'icon': Icons.terminal_rounded,
-        'title': 'Launch Terminal',
-        'desc': 'Open Windows Terminal via allowlisted Windows Agent.',
-        'color': HudColors.sky,
-        'action': () => onDispatchCommand('Launch terminal'),
-      },
-      {
-        'icon': Icons.edit_note_rounded,
-        'title': 'Launch Notepad',
-        'desc': 'Open Notepad immediately on your Windows workstation.',
-        'color': HudColors.teal,
-        'action': () => onDispatchCommand('Launch notepad'),
-      },
+    final tools = <(IconData, String, String, VoidCallback)>[
+      (
+        Icons.cleaning_services_outlined,
+        'Tidy up Downloads',
+        'Sorts the files into folders by kind',
+        () => onDispatchCommand('Organize my Downloads folder'),
+      ),
+      (
+        Icons.preview_outlined,
+        'Preview the tidy-up',
+        'Shows it without moving anything',
+        () => onDispatchCommand('Preview organizing Downloads'),
+      ),
+      (
+        Icons.picture_as_pdf_outlined,
+        'Find PDFs',
+        'Lists every PDF in Downloads',
+        () => onDispatchCommand('Find all PDF files in Downloads'),
+      ),
+      (
+        Icons.monitor_heart_outlined,
+        'Check the PC',
+        'CPU, memory and battery',
+        () => onDispatchCommand('Show system telemetry'),
+      ),
+      (Icons.public_rounded, 'Research on the web', 'Reads pages and sums them up', onOpenResearchModal),
+      (Icons.alarm_add_rounded, 'New reminder', 'Rings once or again and again', onOpenReminderModal),
+      (Icons.terminal_rounded, 'Open Terminal', 'Starts Windows Terminal', () => onDispatchCommand('Launch terminal')),
+      (Icons.edit_note_rounded, 'Open Notepad', 'Starts Notepad', () => onDispatchCommand('Launch notepad')),
     ];
 
-    return GridView.builder(
-      padding: const EdgeInsets.all(18),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 280,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 1.32,
-      ),
-      itemCount: tools.length,
-      itemBuilder: (context, idx) {
-        final t = tools[idx];
-        final color = t['color'] as Color;
-        return Material(
-          color: HudColors.panel,
-          borderRadius: BorderRadius.circular(16),
-          child: InkWell(
-            onTap: t['action'] as VoidCallback,
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              padding: const EdgeInsets.all(15),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(10),
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Text('One press and it is done. You can also just ask for these in the chat.', style: HudText.dim),
+        const SizedBox(height: 14),
+        HudGrid(
+          minWidth: 280,
+          children: [
+            for (final (icon, title, detail, onTap) in tools)
+              HudCard(
+                onTap: onTap,
+                child: Row(
+                  children: [
+                    Icon(icon, size: 24, color: HudColors.teal),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.strong),
+                          const SizedBox(height: 2),
+                          Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.dim),
+                        ],
+                      ),
                     ),
-                    child: Icon(t['icon'] as IconData, color: color, size: 20),
-                  ),
-                  const Spacer(),
-                  Text(
-                    t['title'] as String,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    t['desc'] as String,
-                    style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5, height: 1.3),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ),
-        );
-      },
+          ],
+        ),
+      ],
     );
   }
 }
@@ -1747,539 +1311,325 @@ class _SettingsViewState extends State<SettingsView> {
       _testing = false;
       _statusMsg = ok
           ? 'Connected to ${apiService.gatewayBaseUrl} (${apiService.lastLatencyMs} ms)'
-          : 'Failed to reach ${apiService.gatewayBaseUrl}';
+          : 'No answer from ${apiService.gatewayBaseUrl}';
     });
     if (ok) widget.onRefreshAll();
   }
 
   @override
   Widget build(BuildContext context) {
+    final character = widget.characterProfile;
+    final onUpdate = widget.onUpdateCharacter;
     return ListView(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Gateway Endpoint Configuration',
-                style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _gatewayController,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                      decoration: InputDecoration(
-                        hintText: 'http://127.0.0.1:8000',
-                        filled: true,
-                        fillColor: HudColors.field,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  ElevatedButton(
-                    onPressed: _testing ? null : _saveAndTest,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: HudColors.tealDeep,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                    ),
-                    child: Text(_testing ? 'Testing...' : 'Apply & Test'),
-                  ),
-                ],
-              ),
-              if (_statusMsg != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _statusMsg!,
-                  style: TextStyle(
-                    color: _statusMsg!.startsWith('Connected') ? Colors.tealAccent : Colors.redAccent,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        SwitchListTile(
-          title: const Text('Quiet Mode', style: TextStyle(color: Colors.white)),
-          subtitle: Text('Subdued orb waveform and minimal visual alerts', style: TextStyle(color: Colors.grey.shade400, fontSize: 12)),
-          value: widget.isQuietMode,
-          activeThumbColor: HudColors.tealSoft,
-          tileColor: HudColors.panel,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          onChanged: (_) => widget.onToggleQuiet(),
-        ),
-        const SizedBox(height: 10),
-        SwitchListTile(
-          title: const Text('Sleep Mode', style: TextStyle(color: Colors.white)),
-          subtitle: Text('Pauses periodic background polling until woken up', style: TextStyle(color: Colors.grey.shade400, fontSize: 12)),
-          value: widget.isSleepMode,
-          activeThumbColor: HudColors.teal,
-          tileColor: HudColors.panel,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          onChanged: (_) => widget.onToggleSleep(),
-        ),
-        if (widget.characterProfile != null && widget.onUpdateCharacter != null) ...[
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: HudColors.panel,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
+        // Long lines of settings are hard to read, so the page keeps one comfortable width.
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 800),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  'Living Character & Proactive Awareness',
-                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _charNameController,
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
-                        decoration: InputDecoration(
-                          labelText: 'Companion Name',
-                          filled: true,
-                          fillColor: HudColors.field,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                        ),
+                if (character != null && onUpdate != null) _buildCharacterCard(character, onUpdate),
+                HudCard(
+                  margin: const EdgeInsets.only(bottom: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const HudHeading(title: 'Sound and movement'),
+                      _SettingSwitch(
+                        title: 'Quiet',
+                        detail: 'No sounds and less movement',
+                        value: widget.isQuietMode,
+                        onChanged: (_) => widget.onToggleQuiet(),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    ElevatedButton(
-                      onPressed: () {
-                        final name = _charNameController.text.trim();
-                        if (name.isNotEmpty) {
-                          widget.onUpdateCharacter!({'name': name});
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(backgroundColor: HudColors.tealDeep, foregroundColor: Colors.white),
-                      child: const Text('Save Name'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Proactive Unprompted Friend Check-ins', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: Text('Speaks automatically when tasks finish or break alerts trigger (respects mute/quiet)', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-                  value: widget.characterProfile!.proactiveEnabled,
-                  onChanged: (v) => widget.onUpdateCharacter!({'proactive_enabled': v}),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Full Workstation Activity Awareness', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: Text('Tracks active session hours, app category, battery & CPU locally', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-                  value: widget.characterProfile!.awarenessEnabled,
-                  onChanged: (v) => widget.onUpdateCharacter!({'awareness_enabled': v}),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Camera Snapshot Check-ins (Opt-In)', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: Text('Disabled by default; all OS power/close actions always require your approval', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-                  value: widget.characterProfile!.cameraAwarenessEnabled,
-                  onChanged: (v) => widget.onUpdateCharacter!({'camera_awareness_enabled': v}),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Jarvis may turn on Screen himself', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: Text('He looks when it helps; the Screen switch lights up and private apps stay hidden', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-                  value: widget.characterProfile!.screenAutoEnabled,
-                  onChanged: (v) => widget.onUpdateCharacter!({'screen_auto_enabled': v}),
-                ),
-                SwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ask before every chat message', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: Text('Off: Jarvis asks once per chat app in a voice conversation. Deleting, paying and submitting forms always ask', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-                  value: widget.characterProfile!.confirmEveryMessage,
-                  onChanged: (v) => widget.onUpdateCharacter!({'confirm_every_message': v}),
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: HudColors.field,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: HudColors.tealDeep.withValues(alpha: 0.3)),
-                  ),
-                  child: Text(
-                    'Companion Bond: ${(widget.characterProfile!.bondLevel * 100).round()}% • '
-                    '${widget.characterProfile!.interactionCount} chats'
-                    '${widget.characterProfile!.adaptedTraits.isNotEmpty ? " • Mirroring: ${widget.characterProfile!.adaptedTraits.join(', ')}" : ""}',
-                    style: const TextStyle(color: HudColors.tealSoft, fontSize: 11.5),
+                      _SettingSwitch(
+                        title: 'Sleep',
+                        detail: 'Does not speak first and stands still until you write or talk to it',
+                        value: widget.isSleepMode,
+                        onChanged: (_) => widget.onToggleSleep(),
+                      ),
+                    ],
                   ),
                 ),
+                _buildFilesCard(),
+                _buildConnectionCard(),
               ],
             ),
           ),
-        ],
-        const SizedBox(height: 16),
-        _buildColdIndexerCard(),
+        ),
       ],
     );
   }
 
-  Widget _buildColdIndexerCard() {
-    final stats = _indexStats ?? const FileIndexStatsItem();
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: HudColors.panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
+  Widget _buildCharacterCard(CharacterProfileItem character, Future<void> Function(Map<String, dynamic>) onUpdate) {
+    final name = character.name;
+    return HudCard(
+      margin: const EdgeInsets.only(bottom: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Cold File Indexer & Drives',
-                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.refresh, size: 18, color: Colors.cyanAccent),
-                tooltip: 'Refresh indexer stats',
-                onPressed: _updatingIndex ? null : _loadIndexStats,
-              ),
-              ElevatedButton.icon(
-                onPressed: _updatingIndex ? null : () => _patchIndexConfig({'trigger_rescan': true}),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: HudColors.tealDeep,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                ),
-                icon: const Icon(Icons.youtube_searched_for, size: 15),
-                label: Text(stats.rescanRequested ? 'Rescan Queued' : 'Rescan Now', style: const TextStyle(fontSize: 12)),
-              ),
-            ],
+          HudHeading(
+            title: 'Your assistant',
+            detail: '${character.interactionCount} chats so far, ${(character.bondLevel * 100).round()}% bond'
+                '${character.adaptedTraits.isEmpty ? '' : '. Learned from you: ${character.adaptedTraits.join(', ')}'}',
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              _IndexMetricBadge(label: 'Files', value: '${stats.totalFiles}', color: HudColors.teal),
-              _IndexMetricBadge(label: 'Chunks', value: '${stats.totalChunks}', color: HudColors.sky),
-              _IndexMetricBadge(label: 'Vectors', value: '${stats.cloudEmbeddedChunks}', color: Colors.tealAccent),
-              _IndexMetricBadge(label: 'Pending', value: '${stats.pendingCloudChunks}', color: Colors.amberAccent),
-              if (stats.drives.isNotEmpty)
-                _IndexMetricBadge(label: 'Drives', value: stats.drives.join(', '), color: Colors.lightBlueAccent),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Pause Background Indexing', style: TextStyle(color: Colors.white, fontSize: 13)),
-            subtitle: Text('Temporarily pauses cold disk scanning and embedding queue', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-            value: stats.paused,
-            activeThumbColor: Colors.amberAccent,
-            onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'paused': v}),
-          ),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Send files to Gemini', style: TextStyle(color: Colors.white, fontSize: 13)),
-            subtitle: Text('Off: file text and pictures stay on this PC. On: Google gets them, for better search and photo descriptions', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
-            value: stats.onlineEmbeddingEnabled,
-            activeThumbColor: HudColors.teal,
-            onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'online_embedding_enabled': v}),
-          ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: TextField(
-                  controller: _includePathController,
-                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                  decoration: InputDecoration(
-                    hintText: 'Include folder/drive (e.g. D:\\Media)',
-                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
-                    filled: true,
-                    fillColor: HudColors.field,
-                    isDense: true,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                  ),
+                  controller: _charNameController,
+                  style: HudText.body,
+                  decoration: const InputDecoration(labelText: 'Name'),
                 ),
               ),
-              const SizedBox(width: 8),
-              ElevatedButton(
-                onPressed: _updatingIndex
-                    ? null
-                    : () {
-                        final p = _includePathController.text.trim();
-                        if (p.isNotEmpty && !stats.includePaths.contains(p)) {
-                          _includePathController.clear();
-                          _patchIndexConfig({'include_paths': [...stats.includePaths, p]});
-                        }
-                      },
-                style: ElevatedButton.styleFrom(backgroundColor: HudColors.tealDeep, foregroundColor: Colors.white),
-                child: const Text('Include', style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 10),
+              OutlinedButton(
+                onPressed: () {
+                  final newName = _charNameController.text.trim();
+                  if (newName.isNotEmpty) onUpdate({'name': newName});
+                },
+                child: const Text('Save name'),
               ),
             ],
           ),
-          if (stats.includePaths.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: stats.includePaths
-                  .map(
-                    (p) => Chip(
-                      label: Text(p, style: const TextStyle(color: Colors.white, fontSize: 11)),
-                      backgroundColor: HudColors.field,
-                      deleteIconColor: Colors.grey.shade400,
-                      onDeleted: _updatingIndex
-                          ? null
-                          : () => _patchIndexConfig({
-                                'include_paths': stats.includePaths.where((x) => x != p).toList(),
-                              }),
-                    ),
-                  )
-                  .toList(),
-            ),
-          ],
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
+          _SettingSwitch(
+            title: '$name may speak first',
+            detail: 'Tells you when a task is done or a break is due. Never while Quiet is on',
+            value: character.proactiveEnabled,
+            onChanged: (v) => onUpdate({'proactive_enabled': v}),
+          ),
+          _SettingSwitch(
+            title: 'Awareness',
+            detail: 'Keeps track of the app you use and for how long, the battery and the CPU on this PC',
+            value: character.awarenessEnabled,
+            onChanged: (v) => onUpdate({'awareness_enabled': v}),
+          ),
+          _SettingSwitch(
+            title: 'Camera pictures',
+            detail: 'Lets $name take a picture to see how you are. Off unless you turn it on',
+            value: character.cameraAwarenessEnabled,
+            onChanged: (v) => onUpdate({'camera_awareness_enabled': v}),
+          ),
+          _SettingSwitch(
+            title: '$name may turn on screen sharing',
+            detail: 'Only when it helps. The Screen switch lights up and hidden apps stay hidden',
+            value: character.screenAutoEnabled,
+            onChanged: (v) => onUpdate({'screen_auto_enabled': v}),
+          ),
+          _SettingSwitch(
+            title: 'Ask before every chat message',
+            detail: 'Off: asks once per chat app in a voice conversation. Deleting, paying and submitting forms always ask',
+            value: character.confirmEveryMessage,
+            onChanged: (v) => onUpdate({'confirm_every_message': v}),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConnectionCard() {
+    final message = _statusMsg;
+    return HudCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const HudHeading(title: 'Connection', detail: 'Address of the PC that runs the services'),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: TextField(
-                  controller: _excludePathController,
-                  style: const TextStyle(color: Colors.white, fontSize: 12.5),
-                  decoration: InputDecoration(
-                    hintText: 'Exclude folder/pattern (e.g. D:\\Backups)',
-                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
-                    filled: true,
-                    fillColor: HudColors.field,
-                    isDense: true,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-                  ),
+                  controller: _gatewayController,
+                  style: HudText.body,
+                  decoration: const InputDecoration(hintText: 'http://127.0.0.1:8000'),
                 ),
               ),
-              const SizedBox(width: 8),
-              ElevatedButton(
-                onPressed: _updatingIndex
-                    ? null
-                    : () {
-                        final p = _excludePathController.text.trim();
-                        if (p.isNotEmpty && !stats.excludePaths.contains(p)) {
-                          _excludePathController.clear();
-                          _patchIndexConfig({'exclude_paths': [...stats.excludePaths, p]});
-                        }
-                      },
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF334155), foregroundColor: Colors.white),
-                child: const Text('Exclude', style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 10),
+              OutlinedButton(
+                onPressed: _testing ? null : _saveAndTest,
+                child: Text(_testing ? 'Testing...' : 'Save and test'),
               ),
             ],
           ),
-          if (stats.excludePaths.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: stats.excludePaths
-                  .map(
-                    (p) => Chip(
-                      label: Text(p, style: const TextStyle(color: Colors.white70, fontSize: 11)),
-                      backgroundColor: HudColors.field,
-                      deleteIconColor: Colors.grey.shade400,
-                      onDeleted: _updatingIndex
-                          ? null
-                          : () => _patchIndexConfig({
-                                'exclude_paths': stats.excludePaths.where((x) => x != p).toList(),
-                              }),
-                    ),
-                  )
-                  .toList(),
+          if (message != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              message,
+              style: HudText.body.copyWith(color: message.startsWith('Connected') ? HudColors.green : HudColors.red),
             ),
           ],
         ],
       ),
     );
   }
-}
 
-class _IndexMetricBadge extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
-
-  const _IndexMetricBadge({required this.label, required this.value, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Text(
-        '$label: $value',
-        style: TextStyle(color: color, fontSize: 11.5, fontWeight: FontWeight.w600),
+  Widget _buildFilesCard() {
+    final stats = _indexStats ?? const FileIndexStatsItem();
+    return HudCard(
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          HudHeading(
+            title: 'File search',
+            detail: 'Which files can be found by asking for them',
+            actions: [
+              HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh', onTap: _updatingIndex ? null : _loadIndexStats),
+              const SizedBox(width: 4),
+              TextButton(
+                onPressed: _updatingIndex ? null : () => _patchIndexConfig({'trigger_rescan': true}),
+                child: Text(stats.rescanRequested ? 'Scan is waiting' : 'Scan again'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          HudStats([
+            ('Files', '${stats.totalFiles}'),
+            ('Pieces of text', '${stats.totalChunks}'),
+            ('Ready for search by meaning', '${stats.cloudEmbeddedChunks}'),
+            ('Waiting', '${stats.pendingCloudChunks}'),
+            if (stats.drives.isNotEmpty) ('Drives', stats.drives.join(', ')),
+          ]),
+          const SizedBox(height: 8),
+          _SettingSwitch(
+            title: 'Pause',
+            detail: 'Stops reading new files for now',
+            value: stats.paused,
+            onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'paused': v}),
+          ),
+          _SettingSwitch(
+            title: 'Send files to Gemini',
+            detail: 'Off: file text and pictures stay on this PC. On: Google gets them, for better search and photo descriptions',
+            value: stats.onlineEmbeddingEnabled,
+            onChanged: _updatingIndex ? null : (v) => _patchIndexConfig({'online_embedding_enabled': v}),
+          ),
+          const SizedBox(height: 8),
+          _buildPaths(
+            controller: _includePathController,
+            hint: r'Folder to search, for example D:\Media',
+            button: 'Include',
+            paths: stats.includePaths,
+            field: 'include_paths',
+          ),
+          const SizedBox(height: 12),
+          _buildPaths(
+            controller: _excludePathController,
+            hint: r'Folder to leave out, for example D:\Backups',
+            button: 'Exclude',
+            paths: stats.excludePaths,
+            field: 'exclude_paths',
+          ),
+        ],
       ),
     );
   }
-}
 
-class _SectionTitle extends StatelessWidget {
-  final String title;
-  final Color color;
+  Widget _buildPaths({
+    required TextEditingController controller,
+    required String hint,
+    required String button,
+    required List<String> paths,
+    required String field,
+  }) {
+    void add() {
+      final path = controller.text.trim();
+      if (path.isEmpty || paths.contains(path)) return;
+      controller.clear();
+      _patchIndexConfig({field: [...paths, path]});
+    }
 
-  const _SectionTitle({required this.title, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Text(
-        title.toUpperCase(),
-        style: TextStyle(
-          color: color,
-          fontSize: 11.5,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1.1,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(controller: controller, style: HudText.body, decoration: InputDecoration(hintText: hint)),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton(onPressed: _updatingIndex ? null : add, child: Text(button)),
+          ],
         ),
-      ),
+        if (paths.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final path in paths)
+                Chip(
+                  label: Text(path),
+                  onDeleted: _updatingIndex
+                      ? null
+                      : () => _patchIndexConfig({field: paths.where((other) => other != path).toList()}),
+                ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
 
-class _EmptyStateBox extends StatelessWidget {
-  final String message;
+class _SettingSwitch extends StatelessWidget {
+  final String title;
+  final String detail;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
 
-  const _EmptyStateBox({required this.message});
+  const _SettingSwitch({required this.title, required this.detail, required this.value, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: HudColors.panel,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-      ),
-      child: Text(message, style: TextStyle(color: Colors.grey.shade500, fontSize: 12.5)),
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      subtitle: Text(detail),
+      value: value,
+      onChanged: onChanged,
     );
   }
 }
 
-class _ActionPillButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-  final VoidCallback onTap;
-
-  const _ActionPillButton({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ElevatedButton.icon(
-      onPressed: onTap,
-      style: ElevatedButton.styleFrom(
-        backgroundColor: color.withValues(alpha: 0.16),
-        foregroundColor: Colors.white,
-        side: BorderSide(color: color.withValues(alpha: 0.45)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      ),
-      icon: Icon(icon, size: 17, color: color),
-      label: Text(label, style: const TextStyle(fontSize: 12.5)),
-    );
-  }
-}
-
-class _ServiceHealthChip extends StatelessWidget {
+class _ServiceCard extends StatelessWidget {
   final String name;
   final String status;
   final double latencyMs;
 
-  const _ServiceHealthChip({
-    required this.name,
-    required this.status,
-    required this.latencyMs,
-  });
+  const _ServiceCard({required this.name, required this.status, required this.latencyMs});
 
   @override
   Widget build(BuildContext context) {
-    final isOnline = status == 'online';
-    final color = isOnline ? HudColors.green : Colors.redAccent;
-    return Container(
-      width: 195,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: HudColors.panel,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
+    final (label, color) = switch (status) {
+      'online' => ('Online', HudColors.green),
+      'unhealthy' => ('Has a problem', HudColors.amber),
+      'offline' => ('Offline', HudColors.red),
+      _ => (_words(status), HudColors.steel),
+    };
+    return HudCard(
       child: Row(
         children: [
-          Container(width: 9, height: 9, decoration: BoxDecoration(shape: BoxShape.circle, color: color)),
-          const SizedBox(width: 9),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(name, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600)),
                 Text(
-                  isOnline ? '${latencyMs.toStringAsFixed(0)} ms' : status.toUpperCase(),
-                  style: TextStyle(color: color, fontSize: 11),
+                  _words(name.replaceAll('-', ' ')),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: HudText.strong,
                 ),
+                Text(status == 'online' ? '${latencyMs.toStringAsFixed(0)} ms' : 'No answer', style: HudText.dim),
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          HudBadge(label, color: color),
         ],
       ),
-    );
-  }
-}
-
-class _MetricCol extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _MetricCol({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(label, style: TextStyle(color: Colors.grey.shade400, fontSize: 11)),
-        const SizedBox(height: 4),
-        Text(value, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-      ],
     );
   }
 }

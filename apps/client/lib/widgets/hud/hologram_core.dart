@@ -164,7 +164,7 @@ class _HologramPainter extends CustomPainter {
           ..blendMode = BlendMode.plus
           ..strokeCap = StrokeCap.round
           ..strokeWidth = dot * (0.7 + 0.6 * strength)
-          ..color = Color.lerp(color, Colors.white, 0.45 * strength * strength)!
+          ..color = Color.lerp(color, HudColors.text, 0.45 * strength * strength)!
               .withValues(alpha: (0.10 + 0.85 * strength * strength) * dim),
       );
     }
@@ -317,7 +317,7 @@ class _HologramPainter extends CustomPainter {
       ..drawPath(soft, stroke(scale * 0.05, 0.035, color))
       ..drawPath(sharp, stroke(scale * 0.018, 0.10, color))
       ..drawPath(soft, stroke(1, 0.30, color))
-      ..drawPath(sharp, stroke(1.2, 0.60, Color.lerp(color, Colors.white, 0.35)!));
+      ..drawPath(sharp, stroke(1.2, 0.60, Color.lerp(color, HudColors.text, 0.35)!));
   }
 
   @override

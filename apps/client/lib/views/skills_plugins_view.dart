@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
 import 'package:personal_ai_assistant_apps/widgets/skills/skills_panel.dart';
 
 class SkillsPluginsView extends StatefulWidget {
@@ -13,7 +14,7 @@ class SkillsPluginsView extends StatefulWidget {
 }
 
 class _SkillsPluginsViewState extends State<SkillsPluginsView> {
-  int _section = 0; // 0=Skills, 1=Plugins, 2=Undo, 3=Engines & Cron
+  int _section = 0; // 0 skills, 1 plugins, 2 undo, 3 routines
   bool _loading = false;
   bool _undoing = false;
   List<Map<String, dynamic>> _skills = [];
@@ -65,8 +66,8 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
       SnackBar(
         content: Text(
           res != null
-              ? 'Dispatched undo_last task to Windows Agent.'
-              : 'Failed to dispatch undo_last task.',
+              ? 'The last change is being undone.'
+              : 'Undo did not start. Are the services running?',
         ),
       ),
     );
@@ -84,8 +85,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          backgroundColor: HudColors.field,
-          title: const Text('New Persistent Cron Routine', style: TextStyle(color: Colors.white, fontSize: 16)),
+          title: const Text('New routine'),
           content: SizedBox(
             width: 380,
             child: Column(
@@ -93,30 +93,35 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
               children: [
                 TextField(
                   controller: nameCtrl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(labelText: 'Routine Name'),
+                  style: const TextStyle(color: HudColors.text),
+                  decoration: const InputDecoration(labelText: 'Name'),
                 ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: exprCtrl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(labelText: 'Cron (UTC: min hr dom mon dow)'),
+                  style: const TextStyle(color: HudColors.text),
+                  decoration: const InputDecoration(
+                    labelText: 'When (cron, in UTC)',
+                    helperText: '0 9 * * * is every day at 9:00 UTC',
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: actionType,
                   dropdownColor: HudColors.panel,
                   items: const [
-                    DropdownMenuItem(value: 'proactive_note', child: Text('Proactive Note')),
-                    DropdownMenuItem(value: 'daily_digest', child: Text('Daily Digest')),
-                    DropdownMenuItem(value: 'memory_consolidate', child: Text('Memory Consolidate')),
+                    DropdownMenuItem(value: 'proactive_note', child: Text('Tell me something')),
+                    DropdownMenuItem(value: 'daily_digest', child: Text('Sum up the day')),
+                    DropdownMenuItem(value: 'memory_consolidate', child: Text('Tidy up the memory')),
                   ],
                   onChanged: (v) => setDlg(() => actionType = v ?? 'proactive_note'),
-                  decoration: const InputDecoration(labelText: 'Action Type'),
+                  decoration: const InputDecoration(labelText: 'What to do'),
                 ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: msgCtrl,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(labelText: 'Message / Prompt (optional)'),
+                  style: const TextStyle(color: HudColors.text),
+                  decoration: const InputDecoration(labelText: 'Message (optional)'),
                 ),
               ],
             ),
@@ -149,7 +154,7 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -157,350 +162,243 @@ class _SkillsPluginsViewState extends State<SkillsPluginsView> {
             children: [
               Expanded(
                 child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+                  spacing: 4,
+                  runSpacing: 4,
                   children: [
-                    _tabChip(0, 'Skills (${_skills.length})', Icons.auto_awesome_outlined),
-                    _tabChip(1, 'Plugins (${_plugins.length})', Icons.extension_outlined),
-                    _tabChip(2, 'Undo Stack (${_undoHistory.length})', Icons.undo_rounded),
-                    _tabChip(3, 'Engines & Cron', Icons.speed_rounded),
+                    for (final (i, label) in const ['Skills', 'Plugins', 'Undo', 'Routines'].indexed)
+                      HudTab(label: label, selected: _section == i, onTap: () => setState(() => _section = i)),
                   ],
                 ),
               ),
-              OutlinedButton.icon(
-                onPressed: _loading ? null : _loadAll,
-                icon: const Icon(Icons.refresh_rounded, size: 15),
-                label: const Text('Refresh', style: TextStyle(fontSize: 12)),
-              ),
+              HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh', onTap: _loading ? null : _loadAll),
             ],
           ),
           const SizedBox(height: 14),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : _buildSectionBody(),
+                : switch (_section) {
+                    0 => SkillsPanel(request: apiService.plannerRequest, skills: _skills, onChanged: _loadSkills),
+                    1 => _buildPlugins(),
+                    2 => _buildUndo(),
+                    _ => _buildRoutines(),
+                  },
           ),
         ],
       ),
     );
   }
 
-  Widget _tabChip(int idx, String label, IconData icon) {
-    final active = _section == idx;
-    return ChoiceChip(
-      avatar: Icon(icon, size: 15, color: active ? HudColors.teal : Colors.grey.shade400),
-      label: Text(label, style: const TextStyle(fontSize: 12)),
-      selected: active,
-      selectedColor: HudColors.tealDeep.withValues(alpha: 0.28),
-      onSelected: (_) => setState(() => _section = idx),
-    );
-  }
-
-  Widget _buildSectionBody() {
-    switch (_section) {
-      case 0:
-        return SkillsPanel(request: apiService.plannerRequest, skills: _skills, onChanged: _loadSkills);
-      case 1:
-        return _buildPluginsList();
-      case 2:
-        return _buildUndoSection();
-      default:
-        return _buildEnginesAndCron();
-    }
-  }
-
-  Widget _buildPluginsList() {
+  Widget _buildPlugins() {
     if (_plugins.isEmpty) {
-      return Center(
-        child: Text(
-          'No sandboxed plugins installed under agents/windows-agent/plugins/.',
-          style: TextStyle(color: Colors.grey.shade400, fontSize: 13),
-        ),
+      return const HudEmpty(
+        icon: Icons.extension_outlined,
+        message: 'No plugins yet. Put one into agents/windows-agent/plugins and refresh.',
       );
     }
-    return ListView.separated(
-      itemCount: _plugins.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, idx) {
-        final p = _plugins[idx];
-        final perms = (p['permissions'] as List<dynamic>?)?.join(', ') ?? '';
-        return Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.extension_rounded, color: HudColors.green, size: 22),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${p['name']} v${p['version'] ?? '0.1.0'}',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      (p['description'] ?? 'Sandboxed plugin').toString(),
-                      style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
-                    ),
-                    if (perms.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text('Permissions: $perms', style: const TextStyle(color: Colors.amberAccent, fontSize: 10.5)),
+    return ListView(
+      children: [
+        for (final plugin in _plugins)
+          HudCard(
+            margin: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.extension_outlined, color: HudColors.teal, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${plugin['name']}', style: HudText.strong),
+                      if ('${plugin['description'] ?? ''}'.isNotEmpty) Text('${plugin['description']}', style: HudText.body),
+                      const SizedBox(height: 2),
+                      Text(
+                        [
+                          'Version ${plugin['version'] ?? '0.1.0'}',
+                          'stops after ${plugin['timeout_s'] ?? 5} s',
+                          if ((plugin['permissions'] as List<dynamic>?)?.isNotEmpty ?? false)
+                            'may use: ${(plugin['permissions'] as List<dynamic>).join(', ')}',
+                        ].join(', '),
+                        style: HudText.dim,
                       ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Text('timeout ${p['timeout_s'] ?? 5}s', style: TextStyle(color: Colors.grey.shade500, fontSize: 11)),
-            ],
+              ],
+            ),
           ),
-        );
-      },
+      ],
     );
   }
 
-  Widget _buildUndoSection() {
+  Widget _buildUndo() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.3)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.history_rounded, color: Colors.amberAccent, size: 22),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Persistent SQLite WAL Undo Stack',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13.5),
-                    ),
-                    Text(
-                      'Reverts the latest reversible file move, rename, folder create, or organize action safely.',
-                      style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: _undoing ? null : _handleUndoLast,
-                icon: const Icon(Icons.undo_rounded, size: 16),
-                label: Text(_undoing ? 'Dispatching...' : 'Undo Last Action'),
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFD97706)),
-              ),
-            ],
-          ),
+        HudHeading(
+          title: 'Changes to your files',
+          detail: 'Moving, renaming, new folders and tidying up can be undone, the newest first',
+          actions: [
+            FilledButton.icon(
+              onPressed: _undoing ? null : _handleUndoLast,
+              icon: const Icon(Icons.undo_rounded, size: 18),
+              label: Text(_undoing ? 'Undoing...' : 'Undo last'),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         Expanded(
           child: _undoHistory.isEmpty
-              ? Center(
-                  child: Text('No reversible file actions recorded yet.', style: TextStyle(color: Colors.grey.shade500)),
-                )
-              : ListView.separated(
-                  itemCount: _undoHistory.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 6),
-                  itemBuilder: (context, idx) {
-                    final item = _undoHistory[idx];
-                    return Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: HudColors.panel,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            item['action'] == 'undo_last' ? Icons.undo_rounded : Icons.swap_horiz_rounded,
-                            color: item['action'] == 'undo_last' ? Colors.amberAccent : HudColors.teal,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  (item['title'] ?? item['action'] ?? 'Action').toString(),
-                                  style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w500),
-                                ),
-                                if ((item['result_summary'] ?? '').toString().isNotEmpty)
-                                  Text(
-                                    item['result_summary'].toString(),
-                                    style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                              ],
+              ? const HudEmpty(icon: Icons.undo_rounded, message: 'No changes to show.')
+              : ListView(
+                  children: [
+                    for (final item in _undoHistory)
+                      HudCard(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            Icon(
+                              item['action'] == 'undo_last' ? Icons.undo_rounded : Icons.drive_file_move_outlined,
+                              color: HudColors.steel,
+                              size: 20,
                             ),
-                          ),
-                          Text(
-                            (item['status'] ?? '').toString().toUpperCase(),
-                            style: TextStyle(color: Colors.grey.shade300, fontSize: 10.5, fontWeight: FontWeight.w600),
-                          ),
-                        ],
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('${item['title'] ?? item['action'] ?? 'Change'}', style: HudText.strong),
+                                  if ('${item['result_summary'] ?? ''}'.isNotEmpty)
+                                    Text(
+                                      '${item['result_summary']}',
+                                      style: HudText.dim,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if ('${item['status'] ?? ''}'.isNotEmpty) HudBadge(_words('${item['status']}')),
+                          ],
+                        ),
                       ),
-                    );
-                  },
+                  ],
                 ),
         ),
       ],
     );
   }
 
-  Widget _buildEnginesAndCron() {
-    final providers = (_engines?['engines'] as List<dynamic>?) ?? [];
+  Widget _buildRoutines() {
+    final engines = (_engines?['engines'] as List<dynamic>?) ?? [];
     final alerts = (_monitor?['alerts'] as List<dynamic>?) ?? [];
-    final rolling = (_monitor?['rolling_summary'] ?? '').toString();
+    final summary = '${_monitor?['rolling_summary'] ?? ''}';
 
     return ListView(
       children: [
-        // Hybrid Model Router
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Hybrid Model Router Telemetry',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-              ),
-              const SizedBox(height: 8),
-              if (providers.isEmpty)
-                Text('No engine telemetry recorded yet.', style: TextStyle(color: Colors.grey.shade400, fontSize: 12))
-              else
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: providers.map((p) {
-                    final m = p as Map<String, dynamic>;
-                    final ok = m['healthy'] == true && m['in_cooldown'] != true;
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: (ok ? HudColors.green : Colors.redAccent).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        '${m['name']} • ${m['avg_latency_ms'] ?? 0}ms • ${((m['success_rate'] ?? 1.0) * 100).round()}%',
-                        style: TextStyle(color: ok ? HudColors.green : Colors.redAccent, fontSize: 11.5),
-                      ),
-                    );
-                  }).toList(),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Monitor Operative
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: HudColors.panel,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Monitor Operative (${_monitor?['total_ticks'] ?? 0} ticks)',
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-              ),
-              const SizedBox(height: 6),
-              if (alerts.isNotEmpty)
-                ...alerts.map((a) => Text('• $a', style: const TextStyle(color: Colors.amberAccent, fontSize: 12))),
-              if (rolling.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(rolling, style: TextStyle(color: Colors.grey.shade300, fontSize: 11.5)),
-                )
-              else if (alerts.isEmpty)
-                Text('System nominal — no active alerts.', style: TextStyle(color: Colors.grey.shade400, fontSize: 12)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Persistent Cron Routines
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                'Persistent Cron Routines (SQLite WAL)',
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-              ),
-            ),
+        HudHeading(
+          title: 'Routines',
+          detail: 'Things that happen by themselves at a set time',
+          actions: [
             FilledButton.icon(
               onPressed: _openAddCronDialog,
-              icon: const Icon(Icons.add, size: 15),
-              label: const Text('Add Routine', style: TextStyle(fontSize: 12)),
-              style: FilledButton.styleFrom(backgroundColor: HudColors.tealDeep),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add routine'),
             ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         if (_cronJobs.isEmpty)
-          Text('No scheduled cron routines configured.', style: TextStyle(color: Colors.grey.shade400, fontSize: 12))
+          const HudEmpty(icon: Icons.schedule_rounded, message: 'No routines yet.')
         else
-          ..._cronJobs.map((j) => Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: HudColors.panel,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.schedule_rounded, color: HudColors.teal, size: 18),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            (j['name'] ?? 'Routine').toString(),
-                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
-                          ),
-                          Text(
-                            '${j['cron_expression']} • ${j['action_type']}',
-                            style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
-                          ),
-                        ],
+          for (final job in _cronJobs)
+            HudCard(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.schedule_rounded, color: HudColors.teal, size: 20),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${job['name'] ?? 'Routine'}', style: HudText.strong),
+                        Text('${_words('${job['action_type'] ?? ''}')}, ${job['cron_expression']} (UTC)', style: HudText.dim),
+                      ],
+                    ),
+                  ),
+                  HudIconButton(
+                    icon: Icons.delete_outline_rounded,
+                    tooltip: 'Delete this routine',
+                    onTap: () async {
+                      await apiService.deleteCronJob((job['id'] ?? '').toString());
+                      await _loadAll();
+                    },
+                  ),
+                ],
+              ),
+            ),
+        const SizedBox(height: 24),
+        const HudHeading(title: 'AI services', detail: 'How fast they answer, and how often it works'),
+        const SizedBox(height: 10),
+        if (engines.isEmpty)
+          const Text('No AI service was used yet.', style: HudText.dim)
+        else
+          HudGrid(
+            minWidth: 230,
+            children: [
+              for (final engine in engines.cast<Map<String, dynamic>>())
+                HudCard(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${engine['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.strong),
+                            Text(
+                              '${engine['avg_latency_ms'] ?? 0} ms, ${(((engine['success_rate'] as num?) ?? 1) * 100).round()}% worked',
+                              style: HudText.dim,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      onPressed: () async {
-                        await apiService.deleteCronJob((j['id'] ?? '').toString());
-                        await _loadAll();
-                      },
-                      icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 18),
-                    ),
-                  ],
+                      if (engine['in_cooldown'] == true)
+                        const HudBadge('Resting', color: HudColors.amber)
+                      else if (engine['healthy'] == true)
+                        const HudBadge('OK', color: HudColors.green)
+                      else
+                        const HudBadge('Problem', color: HudColors.red),
+                    ],
+                  ),
                 ),
-              )),
+            ],
+          ),
+        const SizedBox(height: 24),
+        const HudHeading(title: 'Health check'),
+        const SizedBox(height: 10),
+        HudCard(
+          child: SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final alert in alerts) Text('$alert', style: HudText.body.copyWith(color: HudColors.amber)),
+                if (summary.isNotEmpty) Text(summary, style: HudText.body),
+                if (alerts.isEmpty && summary.isEmpty) const Text('No warnings.', style: HudText.dim),
+              ],
+            ),
+          ),
+        ),
       ],
     );
+  }
+
+  /// `proactive_note` reads as `Proactive note`.
+  static String _words(String code) {
+    final words = code.replaceAll('_', ' ').trim();
+    return words.isEmpty ? '' : words[0].toUpperCase() + words.substring(1).toLowerCase();
   }
 }

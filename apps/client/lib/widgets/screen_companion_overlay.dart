@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
+import 'package:personal_ai_assistant_apps/widgets/app_header.dart';
 
 enum ComputerUseModeUi {
-  dryRun('dry_run', 'Preview', Color(0xFF94A3B8), Icons.visibility_outlined),
-  guide('guide', 'Guide', HudColors.teal, Icons.ads_click_rounded),
-  background('background', 'Background', HudColors.sky, Icons.layers_outlined),
-  drive('drive', 'Control', Color(0xFFF59E0B), Icons.mouse_outlined);
+  dryRun('dry_run', 'Preview', 'Only says what it would do', HudColors.steel, Icons.visibility_outlined),
+  guide('guide', 'Guide', 'Shows you where to click', HudColors.teal, Icons.ads_click_rounded),
+  background('background', 'Background', 'Works in windows without moving your mouse', HudColors.sky, Icons.layers_outlined),
+  drive('drive', 'Control', 'Clicks and types for you; risky steps ask first', HudColors.amber, Icons.mouse_outlined);
 
   final String wireValue;
   final String label;
+  final String meaning;
   final Color color;
   final IconData icon;
 
-  const ComputerUseModeUi(this.wireValue, this.label, this.color, this.icon);
+  const ComputerUseModeUi(this.wireValue, this.label, this.meaning, this.color, this.icon);
 }
 
 const List<String> kDefaultExcludedApps = [
@@ -74,7 +76,7 @@ class ScreenPrivacyConsentDialog extends StatefulWidget {
 
   const ScreenPrivacyConsentDialog({
     super.key,
-    this.providerLabel = 'Gemini Live / configured HybridModelRouter provider',
+    this.providerLabel = 'Gemini Live, or the AI service you chose',
     this.initialExcludedApps = kDefaultExcludedApps,
     this.initialTargetApp = '',
   });
@@ -116,13 +118,11 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: const Color(0xFF151929),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       title: const Row(
         children: [
           Icon(Icons.privacy_tip_outlined, color: HudColors.teal, size: 22),
           SizedBox(width: 10),
-          Text('Screen Privacy Consent', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+          Text('Share your screen?', style: TextStyle(color: HudColors.text, fontSize: 16, fontWeight: FontWeight.w600)),
         ],
       ),
       content: SizedBox(
@@ -133,16 +133,16 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Before capturing your first screen frame, confirm how changed screenshots may be shared. In Control mode the assistant can also click and type for you; risky actions ask first.',
-                style: TextStyle(color: Colors.grey.shade300, fontSize: 13),
+                'Pictures of your screen are sent to the AI service named below whenever the screen changes. In Control mode the assistant can also click and type for you; risky actions ask first.',
+                style: const TextStyle(color: HudColors.steel, fontSize: 13),
               ),
               const SizedBox(height: 12),
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: HudColors.field,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: HudColors.lineSoft),
                 ),
                 child: Row(
                   children: [
@@ -150,8 +150,8 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Provider receiving frames: ${widget.providerLabel}',
-                        style: const TextStyle(color: Colors.white, fontSize: 12.2),
+                        'Pictures go to: ${widget.providerLabel}',
+                        style: const TextStyle(color: HudColors.text, fontSize: 12),
                       ),
                     ),
                   ],
@@ -160,28 +160,22 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
               const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                activeThumbColor: HudColors.teal,
-                title: const Text('Single-App Private Mode', style: TextStyle(color: Colors.white, fontSize: 13.5)),
-                subtitle: Text('Capture and act on one chosen window only', style: TextStyle(color: Colors.grey.shade400, fontSize: 11.5)),
+                title: const Text('Only one app'),
+                subtitle: const Text('See and use only the window you name'),
                 value: _singleAppOnly,
                 onChanged: (v) => setState(() => _singleAppOnly = v),
               ),
               if (_singleAppOnly) ...[
                 TextField(
                   controller: _targetAppCtrl,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(color: HudColors.text, fontSize: 13),
                   decoration: InputDecoration(
-                    hintText: 'Target app title (e.g. VS Code, Chrome)',
-                    hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12.5),
-                    filled: true,
-                    fillColor: HudColors.field,
-                    isDense: true,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                    hintText: 'Name of the app, for example Chrome',
                   ),
                 ),
                 const SizedBox(height: 10),
               ],
-              const Text('Excluded Apps (auto-masked black)', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+              const Text('Hidden apps (shown as black)', style: TextStyle(color: HudColors.text, fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,
@@ -189,11 +183,9 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
                 children: _excluded
                     .map(
                       (app) => Chip(
-                        backgroundColor: HudColors.raised,
-                        label: Text(app, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
-                        deleteIcon: const Icon(Icons.close_rounded, size: 14, color: Colors.white54),
+                        label: Text(app, style: const TextStyle(color: HudColors.steel, fontSize: 12)),
+                        deleteIcon: const Icon(Icons.close_rounded, size: 14, color: HudColors.textDim),
                         onDeleted: () => setState(() => _excluded.remove(app)),
-                        visualDensity: VisualDensity.compact,
                       ),
                     )
                     .toList(),
@@ -204,15 +196,10 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
                   Expanded(
                     child: TextField(
                       controller: _addExcludedCtrl,
-                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      style: const TextStyle(color: HudColors.text, fontSize: 13),
                       onSubmitted: (_) => _addExcluded(),
                       decoration: InputDecoration(
-                        hintText: 'Add app or title pattern to hide...',
-                        hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 12),
-                        filled: true,
-                        fillColor: HudColors.field,
-                        isDense: true,
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                        hintText: 'Hide another app or window title',
                       ),
                     ),
                   ),
@@ -222,8 +209,8 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
               ),
               const SizedBox(height: 8),
               Text(
-                'Press Esc twice within 1 second anytime to abort all screen actions and release held keys.',
-                style: TextStyle(color: Colors.amber.shade200, fontSize: 11.5),
+                'Press Esc twice quickly to stop everything on the screen.',
+                style: const TextStyle(color: HudColors.amber, fontSize: 12),
               ),
             ],
           ),
@@ -235,7 +222,6 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
           child: const Text('Cancel'),
         ),
         FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: HudColors.teal, foregroundColor: HudColors.background),
           onPressed: () => Navigator.of(context).pop(
             ScreenPrivacyConsentResult(
               granted: true,
@@ -245,7 +231,7 @@ class _ScreenPrivacyConsentDialogState extends State<ScreenPrivacyConsentDialog>
             ),
           ),
           icon: const Icon(Icons.check_rounded, size: 16),
-          label: const Text('Allow Screen Watch', style: TextStyle(fontWeight: FontWeight.w700)),
+          label: const Text('Share screen'),
         ),
       ],
     );
@@ -288,10 +274,10 @@ class ScreenCompanionOverlay extends StatelessWidget {
       case 'thinking':
         return HudColors.sky;
       case 'acting':
-        return const Color(0xFFF59E0B);
+        return HudColors.amber;
       case 'paused':
       case 'stopped':
-        return Colors.redAccent;
+        return HudColors.red;
       default:
         return HudColors.green;
     }
@@ -303,11 +289,11 @@ class ScreenCompanionOverlay extends StatelessWidget {
     final pendingConfirm = steps.where((s) => s.requiresConfirmation).toList();
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF141828).withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(14),
+        color: HudColors.panel.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: sColor.withValues(alpha: 0.45)),
       ),
       child: Column(
@@ -316,66 +302,26 @@ class ScreenCompanionOverlay extends StatelessWidget {
         children: [
           Row(
             children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(color: sColor, shape: BoxShape.circle),
-              ),
+              Icon(Icons.circle, size: 9, color: sColor),
               const SizedBox(width: 8),
-              Text(
-                'Screen Agent • $status',
-                style: TextStyle(color: sColor, fontSize: 12.2, fontWeight: FontWeight.w700),
+              Expanded(
+                child: Text(
+                  'Screen agent: $status${screenWatchEnabled ? ', watching' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: HudText.strong,
+                ),
               ),
+              ScreenModeMenu(mode: mode, onSelected: onModeChanged),
               const SizedBox(width: 8),
-              if (screenWatchEnabled)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: HudColors.teal.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Text('Watching', style: TextStyle(color: HudColors.teal, fontSize: 10.5)),
+              Tooltip(
+                message: 'Or press Esc twice',
+                child: FilledButton.icon(
+                  onPressed: onStopPanic,
+                  style: FilledButton.styleFrom(backgroundColor: HudColors.redDeep, foregroundColor: HudColors.text),
+                  icon: const Icon(Icons.stop_rounded, size: 18),
+                  label: const Text('Stop'),
                 ),
-              const SizedBox(width: 10),
-              // Compact mode pills
-              for (final m in ComputerUseModeUi.values) ...[
-                InkWell(
-                  onTap: () => onModeChanged(m),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: mode == m ? m.color.withValues(alpha: 0.22) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: mode == m ? m.color.withValues(alpha: 0.8) : Colors.white.withValues(alpha: 0.08),
-                      ),
-                    ),
-                    child: Text(
-                      m.label,
-                      style: TextStyle(
-                        color: mode == m ? m.color : Colors.grey.shade400,
-                        fontSize: 11,
-                        fontWeight: mode == m ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-              ],
-              const Spacer(),
-              Text('Ctrl+Space', style: TextStyle(color: Colors.grey.shade500, fontSize: 10.5)),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: onStopPanic,
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: Colors.redAccent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                ),
-                icon: const Icon(Icons.stop_rounded, size: 15),
-                label: const Text('Stop (Esc ×2)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
               ),
             ],
           ),
@@ -395,7 +341,7 @@ class ScreenCompanionOverlay extends StatelessWidget {
                   Expanded(
                     child: Text(
                       '${mode.label} target: $guideLabel ($guideX, $guideY)',
-                      style: TextStyle(color: mode.color, fontSize: 11.8, fontWeight: FontWeight.w600),
+                      style: TextStyle(color: mode.color, fontSize: 12, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ],
@@ -409,32 +355,27 @@ class ScreenCompanionOverlay extends StatelessWidget {
                 margin: const EdgeInsets.only(bottom: 4),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(
-                  color: Colors.amber.withValues(alpha: 0.14),
+                  color: HudColors.amber.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.amberAccent.withValues(alpha: 0.5)),
+                  border: Border.all(color: HudColors.amber.withValues(alpha: 0.5)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.shield_outlined, size: 16, color: Colors.amberAccent),
+                    const Icon(Icons.shield_outlined, size: 16, color: HudColors.amber),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         step.label,
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                        style: const TextStyle(color: HudColors.text, fontSize: 12),
                       ),
                     ),
                     TextButton(
                       onPressed: () => onDenyStep?.call(step),
-                      child: const Text('Deny', style: TextStyle(color: Colors.redAccent, fontSize: 11.5)),
+                      child: const Text('Deny', style: TextStyle(color: HudColors.red, fontSize: 12)),
                     ),
                     FilledButton(
                       onPressed: () => onConfirmStep?.call(step),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        backgroundColor: Colors.amberAccent,
-                        foregroundColor: Colors.black,
-                      ),
-                      child: const Text('Allow', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                      child: const Text('Allow', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                     ),
                   ],
                 ),
@@ -446,7 +387,7 @@ class ScreenCompanionOverlay extends StatelessWidget {
               steps.last.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Colors.grey.shade300, fontSize: 11.5),
+              style: const TextStyle(color: HudColors.steel, fontSize: 12),
             ),
           ],
         ],
