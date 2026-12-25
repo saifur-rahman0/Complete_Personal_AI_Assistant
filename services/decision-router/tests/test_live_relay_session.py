@@ -226,7 +226,8 @@ def test_job_finished_after_the_user_left_is_told_in_the_next_session(monkeypatc
     from decision_router.agents.orchestrator import agent_orchestrator
     from decision_router.agents.supervisor_brain import supervisor_brain
 
-    monkeypatch.setattr(agent_orchestrator, "push_gateway_event", lambda *a, **k: None)
+    # Telling the app takes a moment, and the loop ends meanwhile. That must not turn the finished job into a cancelled one.
+    monkeypatch.setattr(agent_orchestrator, "push_gateway_event", lambda *a, **k: time.sleep(0.3))
 
     def slow_job(role, goal, correlation_id=None):
         time.sleep(0.4)

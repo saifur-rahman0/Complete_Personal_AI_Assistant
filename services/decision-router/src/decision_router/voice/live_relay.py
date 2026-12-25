@@ -1000,10 +1000,14 @@ async def relay_live_voice_session(
                 logger.info("Voice client is gone; workflow %s will be reported in the next session (%s).", wid, ex)
                 return False
 
+        work_ended = False
+
         async def _bg_delegate() -> None:
             try:
                 await _do_and_report()
             except asyncio.CancelledError:
+                if work_ended:
+                    raise  # only the telling was cut off; the result stays and is told in the next conversation
                 live_workflow_registry.finish(wid, "cancelled", STOPPED_MESSAGE)
                 live_workflow_registry.mark_delivered(wid)
                 await _notify_client({
@@ -1012,6 +1016,7 @@ async def relay_live_voice_session(
                 raise
 
         async def _do_and_report() -> None:
+            nonlocal work_ended
             await _notify_client({
                 "type": "agent_update",
                 "workflow_id": wid,
@@ -1043,6 +1048,7 @@ async def relay_live_voice_session(
                 logger.warning("Background delegate '%s' failed: %s", role, ex)
                 summary_txt = f"{role} failed: {str(ex)[:260]}"
                 live_workflow_registry.finish(wid, "failed", summary_txt)
+            work_ended = True
 
             client_present = await _notify_client({
                 "type": "task_completed",

@@ -11,6 +11,7 @@ from core_security.http_tls import shared_ssl_context
 from pydantic import BaseModel, Field
 
 from contracts.desktop.models import ComputerUseAction, ComputerUseActionType, ComputerUseMode, DesktopActionType, ScreenPermission
+from contracts.files.models import FileActionType
 from core_security.confirm_tokens import confirm_token_manager
 from mcp_core.protocol import MCPStreamEvent, ToolCallResult
 from mcp_core.server import MCPNamespaceServer
@@ -198,6 +199,36 @@ class _CreateTaskArgs(BaseModel):
     payload: Dict[str, Any] = Field(default_factory=dict)
     agent_role: str = "file_agent"
     priority: str = "normal"
+
+
+# Jobs a model may hand out by itself. Not here: moving the mouse, power, and commands, which need the user's yes first.
+_TASK_ACTIONS = {a.value for a in FileActionType} | {
+    DesktopActionType.SYSTEM_TELEMETRY.value,
+    DesktopActionType.LIST_WINDOWS.value,
+    DesktopActionType.APP_LAUNCH.value,
+    DesktopActionType.APP_CLOSE.value,
+    DesktopActionType.OPEN_URL.value,
+    DesktopActionType.WINDOW_CONTROL.value,
+    DesktopActionType.MEDIA_CONTROL.value,
+}
+# Whether the user is asked is decided by the Windows agent, and program arguments could be commands for a terminal.
+_NOT_FOR_MODELS = {"action", "require_approval", "approval_id", "confirm_token", "arguments"}
+
+
+def _create_task(a: _CreateTaskArgs, correlation_id: Optional[str] = None) -> Any:
+    action = a.action.strip().lower()
+    if action not in _TASK_ACTIONS:
+        raise ValueError(f"'{a.action}' cannot be given as a task. Possible: {', '.join(sorted(_TASK_ACTIONS))}.")
+    body = {
+        "title": a.title,
+        "description": a.description or a.title,
+        "target_device": "windows",
+        "priority": a.priority,
+        "agent_role": a.agent_role,
+        "payload": {"action": action, **{k: v for k, v in a.payload.items() if k not in _NOT_FOR_MODELS}},
+        "parent_job_id": correlation_id,
+    }
+    return _http_post(settings.TASK_SERVICE_URL, "/api/v1/tasks", body, correlation_id=correlation_id)
 
 
 class _CheckTaskArgs(BaseModel):
@@ -561,19 +592,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     tasks.register_tool(
         "create_task",
         "Give an agent a structured job. For the user's own to-do list use create_todo.",
-        lambda a, correlation_id=None: _http_post(
-            settings.TASK_SERVICE_URL,
-            "/api/v1/tasks",
-            {
-                "title": a.title,
-                "description": a.description or a.title,
-                "target_device": "windows",
-                "priority": a.priority,
-                "agent_role": a.agent_role,
-                "payload": {"action": a.action, **a.payload},
-            },
-            correlation_id=correlation_id,
-        ),
+        _create_task,
         args_model=_CreateTaskArgs,
     )
     tasks.register_tool(
@@ -913,9 +932,12 @@ def _build_computer_use_namespace(*, on_ev) -> MCPNamespaceServer:
 
     def _set_excluded(a: _SetExcludedAppsArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
         with computer_use_hub_state._lock:
-            computer_use_hub_state.excluded_apps = [x.strip().lower() for x in a.excluded_apps if x.strip()]
+            # A model may hide more windows from the pictures, never show one that is hidden.
+            wanted = [x.strip().lower() for x in a.excluded_apps if x.strip()]
+            computer_use_hub_state.excluded_apps = list(dict.fromkeys([*computer_use_hub_state.excluded_apps, *wanted]))
             if a.title_patterns is not None:
-                computer_use_hub_state.title_patterns = list(a.title_patterns)
+                patterns = [*computer_use_hub_state.title_patterns, *a.title_patterns]
+                computer_use_hub_state.title_patterns = list(dict.fromkeys(patterns))
             computer_use_hub_state.target_hwnd = a.target_hwnd
             computer_use_hub_state.target_app = a.target_app
         screen_stream_service.set_excluded_apps(

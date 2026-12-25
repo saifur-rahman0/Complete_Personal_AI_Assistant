@@ -56,6 +56,8 @@ def _filter_names_for_taint(tool_names: List[str], taint_level: TaintLevel) -> S
     return out
 
 
+_PLAN_TOKENS = 1500  # the arguments can hold a whole note
+_PLAN_TIMEOUT_S = 20.0
 _UNFINISHED = ("pending", "running", "awaiting_approval")
 
 
@@ -106,15 +108,16 @@ class BaseSpecialistAgent:
         try:
             from decision_router.classifiers.llm_extractor import llm_extractor
 
-            resp = llm_extractor._router.generate(
+            resp = llm_extractor._router.run_with_fallback(
                 system_prompt=system_prompt,
-                messages=[{"role": "user", "content": user_prompt}],
-                max_tokens=500,
+                contents=[{"role": "user", "parts": [{"text": user_prompt}]}],
+                max_output_tokens=_PLAN_TOKENS,
                 temperature=0.2,
+                timeout=_PLAN_TIMEOUT_S,
             )
             return resp.text if resp else None
         except Exception as e:
-            logger.debug("[%s] LLM call skipped: %s", self.role, e)
+            logger.warning("[%s] The language model could not be asked: %s: %s", self.role, type(e).__name__, e)
             return None
 
     def call_mcp_tool(
@@ -231,6 +234,7 @@ class BaseSpecialistAgent:
         tool_results: List[ToolCallResult] = []
         final_reply = ""
         warned_no_tool = False
+        changed: Dict[str, str] = {}  # what was done already, with its outcome
         read_only_tools = {t.name for t in tools if t.read_only}
         now_local = datetime.now().astimezone().isoformat()
 
@@ -250,7 +254,8 @@ class BaseSpecialistAgent:
                 + ("\n".join(tool_catalog_lines) if tool_catalog_lines else "(none reachable)")
                 + "\nRespond with ONLY JSON:\n"
                 '{"thought": "short step", "action": "call_tool" | "final", '
-                '"namespace": "...", "tool": "...", "arguments": {}, "answer": "..."}'
+                '"namespace": "...", "tool": "...", "arguments": {}, "answer": "..."}\n'
+                "Previous steps already happened. As soon as they reach the goal, answer with \"final\" and never repeat one."
             )
             user_block = (
                 f"Goal: {goal}\n"
@@ -297,6 +302,12 @@ class BaseSpecialistAgent:
                 final_reply = str(plan.get("answer") or "No valid tool selected.")
                 break
 
+            call = json.dumps([ns, t_name, t_args], sort_keys=True, ensure_ascii=False, default=str)
+            if call in changed:
+                # Models sometimes ask for the same change again. A second reminder or copy is never what was meant.
+                final_reply = changed[call]
+                break
+
             res = self.call_mcp_tool(
                 ns,
                 t_name,
@@ -305,6 +316,8 @@ class BaseSpecialistAgent:
                 correlation_id=corr_id,
             )
             tool_results.append(res)
+            if res.ok and t_name not in read_only_tools:
+                changed[call] = res.text or f"Completed {t_name}."
             if res.status in _UNFINISHED:
                 # Still queued or waiting for approval: report that instead of retrying and duplicating it.
                 final_reply = res.text
@@ -319,7 +332,8 @@ class BaseSpecialistAgent:
                 safe_obs = wrap_untrusted_content(res.text or json.dumps(res.data)[:600], source=f"mcp:{ns}.{t_name}")
             else:
                 safe_obs = (res.text or json.dumps(res.data, ensure_ascii=False))[:2000]
-            scratchpad.append(f"Step {step} ({ns}.{t_name}, ok={res.ok}): {safe_obs}")
+            shown_args = json.dumps(t_args, ensure_ascii=False, default=str)[:300]
+            scratchpad.append(f"Step {step} ({ns}.{t_name} {shown_args}, ok={res.ok}): {safe_obs}")
 
         if not final_reply:
             if tool_results:

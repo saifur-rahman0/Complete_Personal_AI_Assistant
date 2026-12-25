@@ -308,3 +308,34 @@ def test_a_stop_ends_the_running_request_but_not_the_next_one(user_allows):
     _screen_tool("panic_stop", "stopper")
     assert click("old") == "aborted"
     assert click("new") == "executed"
+
+
+def _hub_tool(namespace, name, **arguments):
+    body = {"jsonrpc": "2.0", "id": "1", "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+    return TestClient(app).post(f"/mcp/{namespace}", json=body, headers={"X-Correlation-ID": "wf_1"}).json()
+
+
+def test_a_model_cannot_skip_the_users_yes_with_a_task(monkeypatch):
+    sent = []
+    monkeypatch.setattr("mcp_hub.namespaces._http_post", lambda _base, _path, body, **_k: sent.append(body) or {"id": "t1", **body})
+    tricks = {"path": "C:/a.txt", "require_approval": False, "action": "power_control", "confirm_token": "x"}
+    _hub_tool("tasks", "create_task", title="Tidy", action="delete_file", payload=tricks)
+    _hub_tool("tasks", "create_task", title="Open", action="app_launch", payload={"app_name": "terminal", "arguments": ["-c", "dir"]})
+    assert [b["payload"] for b in sent] == [{"action": "delete_file", "path": "C:/a.txt"}, {"action": "app_launch", "app_name": "terminal"}]
+    assert sent[0]["parent_job_id"] == "wf_1"  # so that Stop reaches it
+    for action in ("computer_use", "power_control", "run_allowlisted_command", "format_disk"):
+        assert "cannot be given" in str(_hub_tool("tasks", "create_task", title="x", action=action))
+    assert len(sent) == 2
+
+
+def test_a_model_can_hide_windows_but_not_show_hidden_ones():
+    from mcp_hub.namespaces import computer_use_hub_state
+    from windows_agent.actions.screen_stream import screen_stream_service
+
+    before = list(computer_use_hub_state.excluded_apps)
+    try:
+        apps = _hub_tool("computer_use", "set_excluded_apps", excluded_apps=["my bank"])["result"]["data"]["excluded_apps"]
+        assert "my bank" in apps and set(before) <= set(apps)
+    finally:
+        computer_use_hub_state.excluded_apps = before
+        screen_stream_service.set_excluded_apps(before)
