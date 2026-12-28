@@ -154,6 +154,11 @@ class _FilePathArgs(BaseModel):
     file_path: str
 
 
+class _OpenFileArgs(BaseModel):
+    file_path: str
+    reveal: bool = False
+
+
 class _ReadFileArgs(BaseModel):
     file_path: str
 
@@ -429,14 +434,14 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     )
     fs.register_tool(
         "open_file",
-        "Open or reveal a file/folder in Windows Explorer.",
+        "Open a file/folder, or reveal and select it inside Windows File Explorer when reveal=true.",
         lambda a, correlation_id=None: _http_post(
             settings.GATEWAY_URL,
             "/api/v1/files/open",
-            {"path": a.file_path, "reveal": False},
+            {"path": a.file_path, "reveal": bool(a.reveal)},
             correlation_id=correlation_id,
         ),
-        args_model=_FilePathArgs,
+        args_model=_OpenFileArgs,
     )
     fs.register_tool(
         "copy_files",
