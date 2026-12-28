@@ -29,6 +29,77 @@ def test_strict_fact_gate_blocks_noise_and_allows_durable():
     assert is_durable_fact("Remember 42", category=MemoryCategory.NOTE, source="manual")[0] is True
 
 
+def test_fact_gate_blocks_scolding_and_trivial_capability_statements():
+    scolding_cases = [
+        "Standing instruction from the user: তুমি ভেরিফাই করো না কেন? তোমাকে এটা কতবার বলতে হবে? তুমি সবসময় ভেরিফাই করবা।",
+        "Standing instruction from the user: Why don't you verify before answering? Just verify.",
+        "Standing instruction from the user: Why didn't you check the file first.",
+        "How many times do I have to tell you to stop guessing dates.",
+        "Standing instruction from the user: why are you doing that?",
+    ]
+    for text in scolding_cases:
+        ok, reason = is_durable_fact(
+            text,
+            category=MemoryCategory.PREFERENCE,
+            source="voice_live",
+            tags=["standing_instruction"],
+        )
+        assert ok is False, f"Expected scolding rejection for: {text}"
+        assert reason in {"scolding_or_complaint", "question_not_fact"}
+
+    trivial_cases = [
+        "The user wants Jarvis to perform web research tasks.",
+        "The user wants the assistant to do research tasks.",
+        "The user expects Jarvis to have visual perception capabilities to verify output.",
+        "The user wants Jarvis to handle browser automation jobs.",
+    ]
+    for text in trivial_cases:
+        ok, reason = is_durable_fact(text, category=MemoryCategory.PREFERENCE, source="auto_learned")
+        assert ok is False, f"Expected trivial capability rejection for: {text}"
+        assert reason == "trivial_capability_or_task"
+
+    # Genuine durable instructions, routines, and explicit manual facts still pass
+    durable_cases = [
+        ("Standing instruction from the user: Always verify files before reporting completion.", "voice_live"),
+        ("The user wants Jarvis to summarize daily tasks, new messages, and essential updates upon the first greeting of the day.", "auto_learned"),
+        ("The user's date of birth is September 19, 2001.", "voice_live"),
+        ("The user's secondary email address is saifur.rahman.khokon1@gmail.com.", "auto_learned"),
+        ("The user maintains watchlists of South Indian, Bollywood, Hollywood, Bengali, foreign, anime, MCU, and Indian movies and series to watch later.", "auto_learned"),
+        ("Always double-check before saving files.", "manual"),
+    ]
+    for text, src in durable_cases:
+        assert is_durable_fact(text, category=MemoryCategory.PREFERENCE, source=src)[0] is True, (
+            f"Expected durable pass for ({src}): {text}"
+        )
+
+
+def test_scolding_and_trivial_task_archived_not_in_stm(tmp_path: Path):
+    repo = SqliteMemoryRepository(db_path=str(tmp_path / "mem_noise.db"))
+    store = ContextualMemoryStore(repo=repo)
+    scold = store.store_memory(
+        MemoryEntryCreate(
+            content="Standing instruction from the user: তুমি ভেরিফাই করো না কেন? তোমাকে এটা কতবার বলতে হবে?",
+            category=MemoryCategory.PREFERENCE,
+            tier=MemoryTier.LONG_TERM,
+            source="voice_live",
+            tags=["standing_instruction"],
+        )
+    )
+    assert scold.tier == MemoryTier.ARCHIVAL
+    assert scold.metadata.get("noise") == "scolding_or_complaint"
+
+    trivial = store.store_memory(
+        MemoryEntryCreate(
+            content="The user wants Jarvis to perform web research tasks.",
+            category=MemoryCategory.PREFERENCE,
+            tier=MemoryTier.LONG_TERM,
+            source="auto_learned",
+        )
+    )
+    assert trivial.tier == MemoryTier.ARCHIVAL
+    assert trivial.metadata.get("noise") == "trivial_capability_or_task"
+
+
 def test_auto_learned_noise_demoted_from_ltm(tmp_path: Path):
     repo = SqliteMemoryRepository(db_path=str(tmp_path / "mem.db"))
     store = ContextualMemoryStore(repo=repo)

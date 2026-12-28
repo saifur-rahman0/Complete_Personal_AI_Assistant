@@ -49,6 +49,27 @@ _PASSING_STATE = re.compile(
     r"|^ব্যবহারকারী\s+(?:বর্তমানে|এখন)",
     re.IGNORECASE,
 )
+_STANDING_PREFIX = re.compile(
+    r"^standing\s+instruction(?:\s+from\s+the\s+user)?\s*:\s*",
+    re.IGNORECASE,
+)
+_SCOLDING_COMPLAINT = re.compile(
+    r"(?:"
+    r"কেন\s*[?？]"
+    r"|কত\s*বার"
+    r"|why\s+(?:don't|do\s+not|didn't|did\s+not|won't|can't|aren't|haven't)\s+you\b"
+    r"|how\s+many\s+times\b"
+    r"|how\s+often\s+do\s+i\s+(?:have|need)\s+to\s+(?:tell|remind)\s+you\b"
+    r")",
+    re.IGNORECASE,
+)
+_TRIVIAL_CAPABILITY_TASK = re.compile(
+    r"^(?:the\s+)?user\s+(?:wants|expects|asks|needs)\s+(?:jarvis|the\s+assistant|the\s+ai(?:\s+assistant)?)\s+to\s+"
+    r"(?:(?:perform|do|run|handle|execute|conduct|carry\s+out)\s+(?:[\w\-]+\s+){0,3}(?:tasks?|research|operations?|actions?|jobs?|queries?)"
+    r"|(?:have|support|provide|use)\s+(?:[\w\-]+\s+){0,3}(?:capabilit(?:y|ies)|features?|tools?|perception)"
+    r"|(?:be\s+able\s+to\s+)?(?:browse|research|search)\s+the\s+web)\b",
+    re.IGNORECASE,
+)
 
 _EXPLICIT_SOURCES = {"manual", "user", "explicit", "consolidated", "session_summary"}
 
@@ -73,20 +94,27 @@ def is_durable_fact(
     if src in _EXPLICIT_SOURCES or category == MemoryCategory.SUMMARY:
         return True, "explicit_source"
 
-    low = cleaned.lower().strip(" .!?,।")
+    body = _STANDING_PREFIX.sub("", cleaned).strip()
+    low = body.lower().strip(" .!?,।")
     if low in _TRIVIAL_EXACT:
         return False, "trivial_greeting_or_ack"
 
-    if len(cleaned) < 12 or len(cleaned.split()) < 3:
+    if len(body) < 12 or len(body.split()) < 3:
         return False, "too_short"
 
-    if cleaned.endswith("?") or cleaned.endswith("？"):
+    if _SCOLDING_COMPLAINT.search(body):
+        return False, "scolding_or_complaint"
+
+    if body.endswith("?") or body.endswith("？"):
         return False, "question_not_fact"
-    if any(low.startswith(p) for p in _QUESTION_STARTERS) and "?" in cleaned:
+    if any(low.startswith(p) for p in _QUESTION_STARTERS) and ("?" in body or "？" in body):
         return False, "question_not_fact"
 
     if any(low.startswith(p) for p in _TRANSIENT_PREFIXES):
         return False, "transient_tool_output"
+
+    if _TRIVIAL_CAPABILITY_TASK.search(low):
+        return False, "trivial_capability_or_task"
 
     if re.search(
         r"^(?:the\s+)?user\s+(?:requested|asked\s+(?:to|if|where|when|how|for)|"
@@ -95,9 +123,9 @@ def is_durable_fact(
         low,
     ):
         return False, "transient_request_or_mood"
-    if _ABOUT_THE_ASSISTANT.search(cleaned):
+    if _ABOUT_THE_ASSISTANT.search(body):
         return False, "about_the_assistant"
-    if _PASSING_STATE.search(cleaned):
+    if _PASSING_STATE.search(body):
         return False, "passing_state"
 
     if re.search(r"\b(?:127\.0\.0\.1:\d+|localhost:\d+|status_code=\d{3}|http/1\.\d)\b", low):

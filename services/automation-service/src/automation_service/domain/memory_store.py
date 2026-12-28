@@ -47,7 +47,15 @@ _VECTORS_REFRESHED_PER_RUN = 40
 _NEVER_RECALLED = ("forgotten", "replaced_by", "superseded_reason", "noise")
 # Tags that say the user asked for this memory. They follow it when it is merged into another entry.
 _KEPT_TAGS = {"explicit_user_memory", "standing_instruction", "pinned", "core"}
-_NOT_WORTH_KEEPING = {"about_the_assistant", "passing_state", "transient_tool_output", "transient_system_log", "transient_telemetry"}
+_NOT_WORTH_KEEPING = {
+    "about_the_assistant",
+    "passing_state",
+    "scolding_or_complaint",
+    "trivial_capability_or_task",
+    "transient_tool_output",
+    "transient_system_log",
+    "transient_telemetry",
+}
 _ORGANIZED = "memory_organized"
 
 
