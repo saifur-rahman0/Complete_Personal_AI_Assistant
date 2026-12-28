@@ -412,14 +412,28 @@ class SqliteFileIndexRepository:
         if not missing_paths:
             return 0
         removed = 0
+
+        def _escape_like(s: str) -> str:
+            return s.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
         with self._lock:
             with self._connect() as conn:
                 for p in missing_paths:
-                    row = conn.execute(
-                        "SELECT id FROM files WHERE device_id = ? AND file_path = ?",
-                        (device_id, p),
-                    ).fetchone()
-                    if row:
+                    norm = str(p).rstrip("\\/")
+                    if not norm:
+                        continue
+                    prefix_bs = _escape_like(norm) + "\\%"
+                    prefix_fs = _escape_like(norm) + "/%"
+                    rows = conn.execute(
+                        """
+                        SELECT id FROM files
+                        WHERE device_id = ?
+                          AND (file_path = ? OR file_path = ? OR file_path LIKE ? ESCAPE '!' OR file_path LIKE ? ESCAPE '!')
+                        """,
+                        (device_id, p, norm, prefix_bs, prefix_fs),
+                    ).fetchall()
+                    for row in rows:
+                        conn.execute("DELETE FROM file_chunks WHERE file_id = ?", (row["id"],))
                         conn.execute("DELETE FROM files_fts WHERE file_id = ?", (row["id"],))
                         conn.execute("DELETE FROM files WHERE id = ?", (row["id"],))
                         removed += 1

@@ -112,9 +112,37 @@ def test_sqlite_file_index_hybrid_search_and_lifecycle(tmp_path):
     assert patched.include_paths == [r"D:\Media"]
     assert patched.rescan_requested is True
 
-    # 5. Prune missing
+    # 5. Prune missing (including nested folder prefix)
     removed = repo.prune_missing("windows", [doc_path])
     assert removed == 1
+    assert repo.get_stats().total_files == 1
+
+    repo.upsert_batch(
+        FileIndexBatchRequest(
+            device_id="windows",
+            items=[
+                IndexedFileUpsertItem(
+                    file=IndexedFileRecord(
+                        file_path=r"D:\Backup\Movies\ep.mkv",
+                        file_name="ep.mkv",
+                        file_type="mkv",
+                        drive_letter="D",
+                        parent_dir=r"D:\Backup\Movies",
+                        media_kind="video",
+                        size_bytes=123,
+                        ctime_utc=now,
+                        mtime_utc=now,
+                        file_hash="stat:123:1",
+                        normalized_tokens="backup movies ep mkv",
+                        index_status="metadata_only",
+                    ),
+                    chunks=[FileChunkRecord(chunk_index=0, chunk_text="backup movie episode")],
+                )
+            ],
+        )
+    )
+    assert repo.get_stats().total_files == 2
+    assert repo.prune_missing("windows", [r"D:\Backup"]) == 1
     assert repo.get_stats().total_files == 1
 
 
