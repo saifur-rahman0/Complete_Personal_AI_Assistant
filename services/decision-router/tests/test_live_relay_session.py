@@ -376,6 +376,7 @@ def test_live_setup_declares_open_file_visual_tools_and_prompt_guards():
     assert "open_file" in decls
     assert decls["open_file"]["parameters"]["required"] == ["file_path"]
     assert "reveal" in decls["open_file"]["parameters"]["properties"]
+    assert "move_files" in decls
     assert "delete_visual" in decls
     assert "clear_visuals" in decls
     assert "save_visual" in decls
