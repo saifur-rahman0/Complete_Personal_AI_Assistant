@@ -67,11 +67,78 @@ def _means_folder(raw: str | Path, dest: Path, source: Path) -> bool:
     return not dest.suffix or (dest.suffix[1:].isdigit() and dest.suffix != source.suffix)
 
 
+_COPY_CHUNK_BYTES = 1024 * 1024  # 1 MB buffer for responsive progress & mid-file cancel
+
+
 class _CopyStopped(Exception):
-    """The task was cancelled between two files."""
+    """The task was cancelled between chunks or files."""
 
 
-def _copy_folder(source: Path, target: Path, *, overwrite: bool, is_stopped: Callable[[], bool]) -> Tuple[int, List[str]]:
+def _copy_file_with_progress(
+    src: Path | str,
+    dst: Path | str,
+    *,
+    is_stopped: Callable[[], bool],
+    on_bytes: Optional[Callable[[int], None]] = None,
+) -> None:
+    """Copies a single file in chunks so large transfers report progress and stop promptly on cancel."""
+    src_p = Path(src)
+    dst_p = Path(dst)
+    dst_p.parent.mkdir(parents=True, exist_ok=True)
+    completed = False
+    try:
+        with src_p.open("rb") as fsrc, dst_p.open("wb") as fdst:
+            while True:
+                if is_stopped():
+                    raise _CopyStopped()
+                buf = fsrc.read(_COPY_CHUNK_BYTES)
+                if not buf:
+                    break
+                fdst.write(buf)
+                if on_bytes is not None:
+                    on_bytes(len(buf))
+        shutil.copystat(str(src_p), str(dst_p))
+        completed = True
+    finally:
+        if not completed and dst_p.exists():
+            try:
+                dst_p.unlink()
+            except OSError:
+                pass
+
+
+def _collect_copy_totals(sources: List[Path]) -> Tuple[int, int]:
+    """Counts total regular files and bytes across files/folders for accurate transfer progress."""
+    total_files = 0
+    total_bytes = 0
+    for src in sources:
+        if src.is_file():
+            total_files += 1
+            try:
+                total_bytes += src.stat().st_size
+            except OSError:
+                pass
+        elif src.is_dir():
+            for dirpath, _dirnames, filenames in os.walk(str(src)):
+                for fn in filenames:
+                    total_files += 1
+                    try:
+                        total_bytes += (Path(dirpath) / fn).stat().st_size
+                    except OSError:
+                        pass
+    return total_files, total_bytes
+
+
+def _copy_folder(
+    source: Path,
+    target: Path,
+    *,
+    overwrite: bool,
+    is_stopped: Callable[[], bool],
+    on_file_start: Optional[Callable[[str], None]] = None,
+    on_bytes: Optional[Callable[[int], None]] = None,
+    on_file_done: Optional[Callable[[], None]] = None,
+) -> Tuple[int, List[str]]:
     """Copies a folder into `target`, which may exist. Returns the number of copied files and the files left alone."""
     copied = 0
     kept: List[str] = []
@@ -82,9 +149,16 @@ def _copy_folder(source: Path, target: Path, *, overwrite: bool, is_stopped: Cal
             raise _CopyStopped()
         if not overwrite and os.path.lexists(dst):
             kept.append(str(Path(dst).relative_to(target.parent)))
+            if on_file_done is not None:
+                on_file_done()
             return dst
+        if on_file_start is not None:
+            on_file_start(Path(src).name)
+        _copy_file_with_progress(src, dst, is_stopped=is_stopped, on_bytes=on_bytes)
         copied += 1
-        return shutil.copy2(src, dst)
+        if on_file_done is not None:
+            on_file_done()
+        return dst
 
     shutil.copytree(source, target, copy_function=copy_one, dirs_exist_ok=True)
     return copied, kept
@@ -142,17 +216,26 @@ class FileTools:
         if target_dir.is_dir():
             return target_dir
 
-        raw_str = str(directory_path)
-        query_name = Path(raw_str).name.lower().strip()
+        raw_str = str(directory_path).strip()
+        raw_path = Path(raw_str)
+        query_name = raw_path.name.lower().strip()
         if not query_name:
             raise FileNotFoundError(f"Directory not found: '{target_dir}'")
 
-        # Search matching drive root first, otherwise all allowed roots (depth <= 3)
+        # Do NOT silently redirect an explicit missing multi-segment path (e.g. deleted D:\Backup\Movies -> D:\Media\Movies).
+        has_explicit_parent = bool(raw_path.drive or len(raw_path.parts) > 1)
+        if has_explicit_parent and not target_dir.parent.is_dir():
+            raise FileNotFoundError(f"Directory not found: '{target_dir}'")
+
+        # Search matching parent/drive root first, otherwise all allowed roots (depth <= 3)
         req_drive = (target_dir.drive or "").lower()
-        search_bases = [
-            r for r in self.allowed_roots
-            if r.is_dir() and (not req_drive or (r.drive or "").lower() == req_drive)
-        ] or [r for r in self.allowed_roots if r.is_dir()]
+        if has_explicit_parent and target_dir.parent.is_dir():
+            search_bases = [target_dir.parent]
+        else:
+            search_bases = [
+                r for r in self.allowed_roots
+                if r.is_dir() and (not req_drive or (r.drive or "").lower() == req_drive)
+            ] or [r for r in self.allowed_roots if r.is_dir()]
 
         skip_names = {
             "$recycle.bin", "system volume information", "recovery",
@@ -569,8 +652,9 @@ class FileTools:
         recursive: bool = True,
         overwrite: bool = False,
         is_stopped: Callable[[], bool] = lambda: False,
+        on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> FileActionResult:
-        """Safely copies one or more files or folders into destination_path."""
+        """Safely copies one or more files or folders into destination_path with live progress reporting."""
         sources = self.resolve_batch_sources(
             source_path=source_path,
             source_paths=source_paths,
@@ -588,6 +672,48 @@ class FileTools:
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
 
+        files_total, bytes_total = _collect_copy_totals(sources)
+        files_done = 0
+        bytes_done = 0
+        current_file = ""
+
+        def _emit(*, force: bool = False) -> None:
+            if on_progress is None:
+                return
+            pct = (
+                int(min(100, round(bytes_done * 100 / bytes_total)))
+                if bytes_total > 0
+                else (int(min(100, round(files_done * 100 / files_total))) if files_total > 0 else 100)
+            )
+            on_progress({
+                "type": "copy_progress",
+                "progress_pct": pct,
+                "bytes_done": bytes_done,
+                "bytes_total": bytes_total,
+                "files_done": files_done,
+                "files_total": files_total,
+                "current_file": current_file,
+                "destination": str(dest if dest.is_dir() else dest.parent),
+                "force": force,
+            })
+
+        def _add_bytes(n: int) -> None:
+            nonlocal bytes_done
+            bytes_done += n
+            _emit()
+
+        def _file_start(name: str) -> None:
+            nonlocal current_file
+            current_file = name
+            _emit(force=True)
+
+        def _file_done() -> None:
+            nonlocal files_done
+            files_done += 1
+            _emit(force=True)
+
+        _emit(force=True)
+
         copied: List[Dict[str, str]] = []
         skipped: List[str] = []
         stopped = False
@@ -601,11 +727,25 @@ class FileTools:
                 continue
             if target.exists() and not overwrite and src.is_file():
                 skipped.append(f"{src.name} (already exists)")
+                if src.is_file():
+                    try:
+                        bytes_done += src.stat().st_size
+                    except OSError:
+                        pass
+                    _file_done()
                 continue
             if src.is_dir():
                 existed = target.exists()
                 try:
-                    files, kept = _copy_folder(src, target, overwrite=overwrite, is_stopped=is_stopped)
+                    files, kept = _copy_folder(
+                        src,
+                        target,
+                        overwrite=overwrite,
+                        is_stopped=is_stopped,
+                        on_file_start=_file_start,
+                        on_bytes=_add_bytes,
+                        on_file_done=_file_done,
+                    )
                 except _CopyStopped:
                     stopped = True
                     skipped.append(f"{src.name} (stopped, copied in part)")
@@ -614,7 +754,14 @@ class FileTools:
                 if existed and not files:
                     continue
             else:
-                shutil.copy2(str(src), str(target))
+                _file_start(src.name)
+                try:
+                    _copy_file_with_progress(src, target, is_stopped=is_stopped, on_bytes=_add_bytes)
+                except _CopyStopped:
+                    stopped = True
+                    skipped.append(f"{src.name} (stopped, cancelled mid-copy)")
+                    break
+                _file_done()
             copied.append({"name": src.name, "source": str(src), "destination": str(target)})
 
         dest_folder = dest if dest.is_dir() else dest.parent

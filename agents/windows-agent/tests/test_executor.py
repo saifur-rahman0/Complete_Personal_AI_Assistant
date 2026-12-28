@@ -18,6 +18,7 @@ class FakeTaskClient:
         self,
         task_id: str,
         status: Optional[TaskStatus] = None,
+        progress_pct: Optional[int] = None,
         result_summary: Optional[str] = None,
         error_message: Optional[str] = None,
         result_data: Optional[Dict[str, Any]] = None,
@@ -25,6 +26,7 @@ class FakeTaskClient:
         self.task_updates.append({
             "task_id": task_id,
             "status": status,
+            "progress_pct": progress_pct,
             "result_summary": result_summary,
             "error_message": error_message,
             "result_data": result_data,

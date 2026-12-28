@@ -527,6 +527,29 @@ class TaskExecutor:
                 )
                 return
 
+        last_report = {"ts": 0.0, "pct": -1}
+
+        def _report_copy_progress(info: Dict[str, Any]) -> None:
+            now = time.monotonic()
+            pct = int(info.get("progress_pct") or 0)
+            force = bool(info.get("force"))
+            if not force and (now - last_report["ts"] < 0.6) and pct == last_report["pct"]:
+                return
+            if not force and (now - last_report["ts"] < 0.35):
+                return
+            last_report["ts"] = now
+            last_report["pct"] = pct
+            clean_info = {k: v for k, v in info.items() if k != "force"}
+            try:
+                self.client.update_task(
+                    task.id,
+                    status=TaskStatus.RUNNING,
+                    progress_pct=pct,
+                    result_data=clean_info,
+                )
+            except Exception:
+                pass
+
         result = self.tools.copy_files(
             destination_path=dest,
             source_path=payload.get("source_path"),
@@ -536,6 +559,7 @@ class TaskExecutor:
             recursive=bool(payload.get("recursive", True)),
             overwrite=overwrite,
             is_stopped=self._stop_check(task),
+            on_progress=_report_copy_progress,
         )
         stopped = bool((result.details or {}).get("stopped"))
         copied_files = [
@@ -552,6 +576,7 @@ class TaskExecutor:
         self.client.update_task(
             task.id,
             status=TaskStatus.CANCELLED if stopped else TaskStatus.COMPLETED if result.success else TaskStatus.FAILED,
+            progress_pct=last_report["pct"] if stopped and last_report["pct"] >= 0 else (100 if result.success else None),
             result_summary=result.message,
             result_data={
                 "type": "copy_result",

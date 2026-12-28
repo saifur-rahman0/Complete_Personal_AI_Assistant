@@ -203,3 +203,42 @@ def test_fuzzy_directory_skips_dot_caches_and_tiny_substrings(sandbox_tools, tmp
     real.mkdir(parents=True)
     found = sandbox_tools._resolve_fuzzy_directory(tmp_path / "Movies")
     assert found == real.resolve()
+
+
+def test_fuzzy_directory_does_not_redirect_missing_explicit_parent(sandbox_tools, tmp_path):
+    (tmp_path / "Media" / "Movies").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError):
+        sandbox_tools._resolve_fuzzy_directory(tmp_path / "Backup" / "Movies")
+
+
+def test_copy_files_reports_chunked_progress_and_stops_cleanly(sandbox_tools, tmp_path):
+    src = tmp_path / "video.bin"
+    dst_dir = tmp_path / "dest"
+    src.write_bytes(b"A" * (2 * 1024 * 1024 + 123))
+    updates = []
+
+    res = sandbox_tools.copy_files(
+        source_path=src,
+        destination_path=dst_dir,
+        on_progress=lambda info: updates.append(info),
+    )
+    assert res.success is True
+    assert (dst_dir / "video.bin").stat().st_size == src.stat().st_size
+    assert any(u["progress_pct"] == 100 and u["files_done"] == 1 and u["files_total"] == 1 for u in updates)
+    assert any(u["current_file"] == "video.bin" and u["bytes_total"] == src.stat().st_size for u in updates)
+
+    # Mid-copy cancellation cleans up partial destination file
+    dst_cancel = tmp_path / "cancel_dest"
+    ticks = {"n": 0}
+
+    def _stop_after_first_chunk():
+        ticks["n"] += 1
+        return ticks["n"] >= 3
+
+    cancelled = sandbox_tools.copy_files(
+        source_path=src,
+        destination_path=dst_cancel,
+        is_stopped=_stop_after_first_chunk,
+    )
+    assert cancelled.details["stopped"] is True
+    assert not (dst_cancel / "video.bin").exists()

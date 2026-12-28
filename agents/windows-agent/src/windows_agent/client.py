@@ -39,6 +39,7 @@ class TaskServiceClient:
         self,
         task_id: str,
         status: Optional[TaskStatus] = None,
+        progress_pct: Optional[int] = None,
         result_summary: Optional[str] = None,
         result_data: Optional[Dict[str, Any]] = None,
         error_message: Optional[str] = None,
@@ -46,6 +47,7 @@ class TaskServiceClient:
         """Updates task state or results."""
         payload = TaskUpdateRequest(
             status=status,
+            progress_pct=progress_pct,
             result_summary=result_summary,
             result_data=result_data,
             error_message=error_message,
