@@ -16,6 +16,7 @@ from windows_agent.actions.ui_elements import match_score
 logger = logging.getLogger("windows_agent.tools.installed_apps")
 
 _CACHE_SECONDS = 600.0
+_RETRY_SECONDS = 60.0
 _MIN_SCORE = 0.7
 # Fixed command: nothing from a request is ever added to it.
 _LIST_COMMAND = [
@@ -50,14 +51,20 @@ class InstalledAppCatalog:
         self._lock = threading.Lock()
         self._apps: List[InstalledApp] = []
         self._read_at: Optional[float] = None
+        self._failed_at: Optional[float] = None
 
     def _load(self, *, refresh: bool = False) -> List[InstalledApp]:
         with self._lock:
-            if refresh or self._read_at is None or time.monotonic() - self._read_at > _CACHE_SECONDS:
+            now = time.monotonic()
+            if self._failed_at is not None and now - self._failed_at < _RETRY_SECONDS:
+                return self._apps
+            if refresh or self._read_at is None or now - self._read_at > _CACHE_SECONDS:
                 try:
                     self._apps = self._reader()
                     self._read_at = time.monotonic()
+                    self._failed_at = None
                 except (OSError, subprocess.SubprocessError, ValueError) as e:
+                    self._failed_at = time.monotonic()
                     logger.warning("Could not read the installed applications: %s", e)
             return self._apps
 

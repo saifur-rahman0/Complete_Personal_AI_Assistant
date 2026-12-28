@@ -20,6 +20,9 @@ logging.basicConfig(
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("windows_agent")
 
+_REMINDER_GRACE_SECONDS = 15.0
+_REMINDER_GRACE_FAILURES = 2
+
 
 class WindowsAgentWorker:
     def __init__(self, max_workers: int = 3) -> None:
@@ -43,15 +46,25 @@ class WindowsAgentWorker:
                 waited += 1.0
 
     def _reminder_loop(self) -> None:
-        reachable = True
+        warned = False
+        started_at = time.monotonic()
+        failures = 0
         while self.running:
             try:
                 reminder_alerts.tick()
-                reachable = True
+                warned = False
+                failures = 0
             except Exception as e:
-                if reachable:
+                failures += 1
+                in_grace = (
+                    (time.monotonic() - started_at) < _REMINDER_GRACE_SECONDS
+                    or failures <= _REMINDER_GRACE_FAILURES
+                )
+                if in_grace:
+                    logger.debug("Waiting for automation-service reminders (startup grace): %s", e)
+                elif not warned:
                     logger.warning("Cannot check for due reminders: %s", e)
-                reachable = False
+                    warned = True
             time.sleep(settings.REMINDER_CHECK_SECONDS)
 
     def _task_ws_url(self) -> str:

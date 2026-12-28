@@ -67,3 +67,20 @@ def test_close_app_success_mocked():
         assert result.status == "success"
         assert "closed" in result.message.lower()
         assert result.data["verification_status"] == "done"
+
+
+@pytest.mark.parametrize("alias", ["file explorer", "windows explorer", "my computer", "this pc"])
+def test_launch_file_explorer_aliases_bypass_start_menu_catalog(alias):
+    windows = MagicMock()
+    windows.open_handles.return_value = set()
+    windows.wait_for_app_window.return_value = None
+    catalog = MagicMock()
+    mock_proc = MagicMock(pid=4321)
+
+    with patch("subprocess.Popen", return_value=mock_proc) as popen:
+        result = AppTools(windows=windows, catalog=catalog).launch_app(alias)
+
+    assert result.status == "success"
+    assert result.action == DesktopActionType.APP_LAUNCH
+    assert popen.call_args.args[0][0].lower().endswith("explorer.exe")
+    catalog.find.assert_not_called()

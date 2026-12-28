@@ -193,3 +193,65 @@ def test_which_tab_belongs_to_a_site(monkeypatch):
     assert module._open_tab_of("https://facebook.com") is None
     assert module._open_tab_of("https://web.whatsapp.com/send?phone=1") is None  # a certain page is wanted, not the start page
     assert module._open_tab_of("https://www.youtube.com") is None
+
+
+def test_installed_apps_failure_sets_retry_backoff(monkeypatch):
+    import subprocess
+    from windows_agent.tools import installed_apps as module
+
+    now = [100.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+
+    calls = 0
+
+    def flaky_reader():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise subprocess.TimeoutExpired(cmd=["powershell.exe"], timeout=20.0)
+        return APPS
+
+    catalog = InstalledAppCatalog(flaky_reader)
+    with pytest.raises(ValueError, match="No installed application"):
+        catalog.find("WhatsApp")
+    assert calls == 1
+
+    # Repeated calls inside backoff window must not invoke the reader again (even with refresh=True)
+    now[0] += 10.0
+    assert catalog._load(refresh=True) == []
+    assert calls == 1
+
+    # After backoff expires, reader is retried and succeeds
+    now[0] += module._RETRY_SECONDS
+    assert catalog.find("WhatsApp").name == "WhatsApp"
+    assert calls == 2
+
+
+def test_installed_apps_preserves_cache_on_refresh_failure(monkeypatch):
+    from windows_agent.tools import installed_apps as module
+
+    now = [200.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: now[0])
+
+    calls = 0
+
+    def reader():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return APPS
+        raise OSError("powershell unavailable")
+
+    catalog = InstalledAppCatalog(reader)
+    assert catalog.find("WhatsApp").name == "WhatsApp"
+    assert calls == 1
+
+    # Trigger refresh via unknown app lookup; reader fails, existing cache stays intact
+    with pytest.raises(ValueError, match="No installed application"):
+        catalog.find("NonExistentApp")
+    assert calls == 2
+
+    # Still within backoff: does not retry reader, cached entry still returned
+    now[0] += 5.0
+    assert catalog.find("WhatsApp").name == "WhatsApp"
+    assert calls == 2

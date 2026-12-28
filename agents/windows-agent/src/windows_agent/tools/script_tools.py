@@ -1,3 +1,4 @@
+from datetime import datetime
 import logging
 import os
 import platform
@@ -64,7 +65,20 @@ def _battery_report() -> str:
         done = _run(["powercfg", "/batteryreport", "/xml", "/output", str(report)])
         if done.returncode != 0 or not report.is_file():
             raise OSError((done.stderr or done.stdout).strip() or "Windows did not write the report.")
-        return describe_batteries(report.read_text(encoding="utf-8-sig"))
+        summary = describe_batteries(report.read_text(encoding="utf-8-sig"))
+
+    html_path = Path.home() / "battery-report.html"
+    try:
+        html_done = _run(["powercfg", "/batteryreport", "/output", str(html_path)])
+        if html_done.returncode == 0 and html_path.is_file():
+            resolved = html_path.resolve()
+            modified = datetime.fromtimestamp(html_path.stat().st_mtime).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+            return f"{summary}\nSaved HTML report: {resolved}\nReport updated: {modified}"
+        reason = (html_done.stderr or html_done.stdout).strip() or f"exit code {html_done.returncode}"
+        logger.warning("Could not write HTML battery report to %s: %s", html_path, reason)
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.warning("Could not write HTML battery report to %s: %s", html_path, e)
+    return summary
 
 
 def _disk_space() -> str:
