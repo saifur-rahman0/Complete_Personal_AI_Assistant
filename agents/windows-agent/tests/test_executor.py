@@ -285,6 +285,55 @@ def test_search_files_preserves_newest_first_and_includes_modified_at(tmp_path):
     assert all(f["modified_at"] for f in files)
 
 
+def test_recycle_bin_delete_skips_approval_when_confirmed_but_permanent_forces_approval(tmp_path):
+    target = tmp_path / "bye.txt"
+    target.write_text("bye")
+    fake_client = FakeTaskClient(should_approve=False)
+    executor = TaskExecutor(tools=FileTools(allowed_roots=[tmp_path]), client=fake_client)
+    now = datetime.now(timezone.utc)
+
+    # Permanent delete MUST still require approval even if require_approval=False is passed
+    perm_task = TaskResponse(
+        id="t-del-perm",
+        title="Delete perm",
+        status=TaskStatus.PENDING,
+        priority=TaskPriority.NORMAL,
+        target_device=TaskTargetDevice.WINDOWS,
+        payload={"action": "delete_file", "file_path": str(target), "permanent": True, "require_approval": False},
+        created_at=now,
+        updated_at=now,
+    )
+    executor.execute(perm_task)
+    assert len(fake_client.approvals_requested) == 1
+    assert target.exists()
+
+    # Recycle Bin delete with require_approval=False runs without requesting an approval card
+    fake_client2 = FakeTaskClient(should_approve=False)
+    executor2 = TaskExecutor(tools=FileTools(allowed_roots=[tmp_path]), client=fake_client2)
+    bin_task = TaskResponse(
+        id="t-del-bin",
+        title="Delete bin",
+        status=TaskStatus.PENDING,
+        priority=TaskPriority.NORMAL,
+        target_device=TaskTargetDevice.WINDOWS,
+        payload={"action": "delete_file", "file_path": str(target), "permanent": False, "require_approval": False},
+        created_at=now,
+        updated_at=now,
+    )
+    from unittest.mock import patch
+    from contracts.files.models import FileActionResult, FileActionType
+
+    def _fake_del(path, permanent=False):
+        Path(path).unlink()
+        return FileActionResult(action=FileActionType.DELETE_FILE, success=True, message="Moved to Recycle Bin.")
+
+    with patch.object(executor2.tools, "delete_file", side_effect=_fake_del):
+        executor2.execute(bin_task)
+    assert fake_client2.approvals_requested == []
+    assert fake_client2.task_updates[-1]["status"] == TaskStatus.COMPLETED
+    assert not target.exists()
+
+
 @pytest.mark.parametrize("before_start", [True, False])
 def test_a_cancelled_task_copies_nothing_more(tmp_path, monkeypatch, before_start):
     import windows_agent.executor as module

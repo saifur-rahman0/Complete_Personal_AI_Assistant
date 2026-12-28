@@ -711,8 +711,8 @@ class TaskExecutor:
         if not file_path:
             raise ValueError("Missing required 'file_path' parameter.")
         permanent = bool(payload.get("permanent", False))
-        # Irreversible/destructive: ALWAYS require human approval by default (Mark-LVIII & AGENTS.md)
-        require_approval = bool(payload.get("require_approval", True))
+        # Permanent deletes ALWAYS require human approval + confirm token; Recycle Bin deletes may run with chat confirmation (require_approval=False).
+        require_approval = True if permanent else bool(payload.get("require_approval", True))
         details = {"file_path": str(file_path), "permanent": permanent}
 
         if require_approval:
