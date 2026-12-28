@@ -255,6 +255,7 @@ class TaskExecutor:
                     "is_directory": it.is_directory,
                     "size_bytes": it.size_bytes,
                     "size_formatted": "Folder" if it.is_directory else self._format_file_size(it.size_bytes),
+                    "modified_at": it.modified_at.isoformat() if it.modified_at else None,
                 }
                 for it in items
             ],
@@ -273,14 +274,26 @@ class TaskExecutor:
         recursive = payload.get("recursive", True)
         matches = self.tools.search_files(folder, pattern=pattern, recursive=recursive)
 
-        matches = sorted(matches, key=lambda x: (not x.is_directory, x.name.lower()))
+        pat_clean = str(pattern or "*").strip()
+        if pat_clean in ("", "*", "*.*"):
+            matches = sorted(
+                matches,
+                key=lambda x: (
+                    x.is_directory,
+                    -(x.modified_at.timestamp() if x.modified_at else 0.0),
+                    x.name.lower(),
+                ),
+            )
+        else:
+            matches = sorted(matches, key=lambda x: (not x.is_directory, x.name.lower()))
 
         folder_label = f"`{folder}`" if folder and str(folder).strip() else "Downloads & Documents"
         lines = [f"Found {len(matches)} file(s) matching `{pattern}` in {folder_label}:\n"]
         for it in matches[:60]:
             icon = "📁" if it.is_directory else "📄"
             size_label = "Folder" if it.is_directory else self._format_file_size(it.size_bytes)
-            lines.append(f"{icon} [{it.name}]({it.path}) — `{size_label}`")
+            date_part = f" • {it.modified_at.astimezone().strftime('%Y-%m-%d')}" if it.modified_at else ""
+            lines.append(f"{icon} [{it.name}]({it.path}) — `{size_label}`{date_part}")
 
         if not matches:
             lines.append(f"*No files found matching '{pattern}' in {folder_label}.*")
@@ -300,6 +313,7 @@ class TaskExecutor:
                     "is_directory": it.is_directory,
                     "size_bytes": it.size_bytes,
                     "size_formatted": "Folder" if it.is_directory else self._format_file_size(it.size_bytes),
+                    "modified_at": it.modified_at.isoformat() if it.modified_at else None,
                 }
                 for it in matches
             ],

@@ -251,6 +251,38 @@ def _copy_task(folder: Path) -> TaskResponse:
     )
 
 
+def test_search_files_preserves_newest_first_and_includes_modified_at(tmp_path):
+    import os
+    from windows_agent.tools.file_tools import FileTools
+
+    old_f = tmp_path / "alpha_old.mkv"
+    new_f = tmp_path / "zeta_new.mkv"
+    old_f.write_bytes(b"old")
+    new_f.write_bytes(b"new")
+    os.utime(old_f, (1700000000, 1700000000))
+    os.utime(new_f, (1766900000, 1766900000))
+
+    fake_client = FakeTaskClient()
+    executor = TaskExecutor(tools=FileTools(allowed_roots=[tmp_path]), client=fake_client)
+    now = datetime.now(timezone.utc)
+    task = TaskResponse(
+        id="t-search-mtime",
+        title="Search",
+        status=TaskStatus.PENDING,
+        priority=TaskPriority.NORMAL,
+        target_device=TaskTargetDevice.WINDOWS,
+        payload={"action": "search_files", "directory_path": str(tmp_path), "pattern": "*", "recursive": True},
+        created_at=now,
+        updated_at=now,
+    )
+    executor.execute(task)
+    final_update = fake_client.task_updates[-1]
+    assert final_update["status"] == TaskStatus.COMPLETED
+    files = final_update["result_data"]["files"]
+    assert [f["name"] for f in files] == ["zeta_new.mkv", "alpha_old.mkv"]
+    assert all(f["modified_at"] for f in files)
+
+
 @pytest.mark.parametrize("before_start", [True, False])
 def test_a_cancelled_task_copies_nothing_more(tmp_path, monkeypatch, before_start):
     import windows_agent.executor as module

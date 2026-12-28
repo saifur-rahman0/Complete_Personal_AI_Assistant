@@ -154,7 +154,11 @@ class FileTools:
             if r.is_dir() and (not req_drive or (r.drive or "").lower() == req_drive)
         ] or [r for r in self.allowed_roots if r.is_dir()]
 
-        skip_names = {"$recycle.bin", "system volume information", "recovery", ".git", "node_modules", ".venv"}
+        skip_names = {
+            "$recycle.bin", "system volume information", "recovery",
+            ".git", ".pytest_cache", "__pycache__", ".dart_tool",
+            "node_modules", ".venv", "venv", "build",
+        }
         best_score = 0.0
         best_dir: Optional[Path] = None
 
@@ -165,13 +169,16 @@ class FileTools:
                     if len(rel_depth) >= 4:
                         dirnames[:] = []
                         continue
-                    dirnames[:] = [d for d in dirnames if d.lower() not in skip_names and not d.startswith("$")]
+                    dirnames[:] = [
+                        d for d in dirnames
+                        if d.lower() not in skip_names and not d.startswith(("$", "."))
+                    ]
                     for d in dirnames:
                         d_low = d.lower()
                         if d_low == query_name:
                             return (Path(dirpath) / d).resolve()
                         ratio = difflib.SequenceMatcher(None, query_name, d_low).ratio()
-                        if query_name in d_low or d_low in query_name:
+                        if query_name in d_low or (len(d_low) >= 3 and d_low in query_name):
                             ratio = max(ratio, 0.88)
                         if ratio > best_score and ratio >= 0.72:
                             best_score = ratio

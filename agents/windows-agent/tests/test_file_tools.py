@@ -195,3 +195,11 @@ def test_copying_a_folder_keeps_existing_files_unless_overwrite(sandbox_tools, t
 
     sandbox_tools.copy_files(source_path=src, destination_path=tmp_path / "backup", overwrite=True)
     assert (backup / "plan.txt").read_text() == "OLD"
+
+
+def test_fuzzy_directory_skips_dot_caches_and_tiny_substrings(sandbox_tools, tmp_path):
+    (tmp_path / ".pytest_cache" / "v" / "cache").mkdir(parents=True)
+    real = tmp_path / "Media" / "Movies"
+    real.mkdir(parents=True)
+    found = sandbox_tools._resolve_fuzzy_directory(tmp_path / "Movies")
+    assert found == real.resolve()
