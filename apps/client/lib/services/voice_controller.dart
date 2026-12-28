@@ -98,7 +98,7 @@ class VoiceController extends ChangeNotifier {
   String _lastUserPrompt = '';
   String? _statusMessage;
 
-  final List<double> _waveformBars = List<double>.filled(24, 0.12);
+  final List<double> _waveformBars = List<double>.filled(24, 0.12, growable: true);
   final Queue<SpeechSegmentItem> _audioQueue = Queue<SpeechSegmentItem>();
 
   AudioRecorder? _recorder;
