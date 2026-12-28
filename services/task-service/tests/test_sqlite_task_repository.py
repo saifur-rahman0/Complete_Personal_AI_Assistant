@@ -63,3 +63,18 @@ def test_old_finished_tasks_are_limited_but_active_ones_are_not(tmp_path):
     assert {t.id for t in repo.list_tasks()} == {active.id, done[4].id, done[3].id}
     repo.recover_after_restart()
     assert repo.get_task(done[0].id) is None and repo.get_task(done[2].id) is not None
+
+
+def test_update_task_ignores_explicit_null_for_non_nullable_fields(tmp_path):
+    from task_service.repositories.task_repository import InMemoryTaskRepository
+
+    for repo in (SqliteTaskRepository(tmp_path / "null_guard.db"), InMemoryTaskRepository()):
+        t = repo.create_task(TaskCreateRequest(title="guard"))
+        updated = repo.update_task(
+            t.id,
+            TaskUpdateRequest(status=TaskStatus.RUNNING, progress_pct=None, result_data=None),
+        )
+        assert updated is not None
+        assert updated.progress_pct == 25
+        assert updated.result_data == {}
+        assert len(repo.list_tasks()) == 1

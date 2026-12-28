@@ -76,6 +76,9 @@ class InMemoryTaskRepository:
             return None
 
         update_data = req.model_dump(exclude_unset=True)
+        for non_null in ("progress_pct", "status", "priority", "result_data"):
+            if non_null in update_data and update_data[non_null] is None:
+                del update_data[non_null]
         if "progress_pct" not in update_data and "status" in update_data:
             st = update_data["status"]
             if st in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):

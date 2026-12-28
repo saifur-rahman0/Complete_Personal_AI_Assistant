@@ -149,6 +149,9 @@ class SqliteTaskRepository:
                 return None
             task = TaskResponse.model_validate_json(row[0])
             changes = req.model_dump(exclude_unset=True)
+            for non_null in ("progress_pct", "status", "priority", "result_data"):
+                if non_null in changes and changes[non_null] is None:
+                    del changes[non_null]
             if "progress_pct" not in changes and "status" in changes:
                 if changes["status"] in _FINISHED:
                     changes["progress_pct"] = 100
