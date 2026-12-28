@@ -377,11 +377,15 @@ def test_live_setup_declares_open_file_visual_tools_and_prompt_guards():
     assert decls["open_file"]["parameters"]["required"] == ["file_path"]
     assert "reveal" in decls["open_file"]["parameters"]["properties"]
     assert "move_files" in decls
+    assert "delete_file" in decls
+    assert decls["delete_file"]["parameters"]["required"] == ["file_path"]
+    assert "confirmed" in decls["delete_file"]["parameters"]["properties"]
     assert "delete_visual" in decls
     assert "clear_visuals" in decls
     assert "save_visual" in decls
 
     prompt = setup["systemInstruction"]["parts"][0]["text"]
+    assert "DELETE RULE" in prompt
     # Tone rule: তুমি/তোমার enforced, formal আপনি/আপনার and scripted apologies banned
     assert "তুমি/তোমার" in prompt
     assert "আপনি/আপনার" in prompt
@@ -462,5 +466,50 @@ def test_voice_relay_handles_open_file_tool_call(monkeypatch, registry):
         assert reply["id"] == "of1" and reply["name"] == "open_file" and reply["response"]["ok"] is True
         assert seen == [(r"C:\Users\saifu\battery-report.html", True)]
         assert any(e.get("type") == "action_result" and e.get("command") == "open_file" for e in client.events)
+
+    _run(monkeypatch, scenario)
+
+
+def test_voice_relay_delete_file_confirms_then_skips_popup(monkeypatch, registry):
+    from types import SimpleNamespace
+    import decision_router.api.routes.route as route_mod
+
+    dispatched = []
+
+    def _fake_exec(req, decision):
+        dispatched.append(decision.structured_payload)
+        return SimpleNamespace(decision=decision, message="Moved to Recycle Bin.", task=None)
+
+    monkeypatch.setattr(route_mod, "_execute_single_decision", _fake_exec)
+
+    async def scenario(client, upstreams, calls):
+        up = upstreams[0]
+        # 1. Unconfirmed Recycle Bin delete -> asks confirmation, dispatches nothing
+        up.push({
+            "toolCall": {
+                "functionCalls": [{
+                    "id": "d1",
+                    "name": "delete_file",
+                    "args": {"file_path": r"D:\Media\Movies\Test"},
+                }]
+            }
+        })
+        await _until(lambda: any("toolResponse" in m for m in up.sent))
+        r1 = next(m for m in up.sent if "toolResponse" in m)["toolResponse"]["functionResponses"][0]["response"]
+        assert r1["status"] == "confirmation_required"
+        assert dispatched == []
+
+        # 2. Confirmed Recycle Bin delete -> dispatches with require_approval=False
+        up.push({
+            "toolCall": {
+                "functionCalls": [{
+                    "id": "d2",
+                    "name": "delete_file",
+                    "args": {"file_path": r"D:\Media\Movies\Test", "confirmed": True},
+                }]
+            }
+        })
+        await _until(lambda: len(dispatched) == 1)
+        assert dispatched[0] == {"file_path": r"D:\Media\Movies\Test", "permanent": False, "require_approval": False}
 
     _run(monkeypatch, scenario)

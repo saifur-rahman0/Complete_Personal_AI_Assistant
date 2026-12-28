@@ -405,7 +405,8 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), move files/folders (`move_files`), delete to Recycle Bin with one confirmation (`delete_file`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
+        "- DELETE RULE: For deleting a file/folder to the Recycle Bin (`permanent: false`), you do NOT need an in-app approval card — just ask the user once to confirm naming the exact file/folder (e.g. \"আমি কি 'One Punch Men' রিসাইকেল বিনে পাঠিয়ে দেব?\"), then call `delete_file` with `confirmed: true` once they say yes. If they ask for a **permanent** delete (`permanent: true`), always require the in-app approval card.\n"
         "- OPEN FILE RULE: NEVER pass `file:///` paths to `desktop_action` `open_url`. Always use `open_file` with the exact local filesystem path for local files such as `battery-report.html`, PDFs, images, SVGs, or HTML reports. When the user asks to show/reveal a file inside File Explorer, call `open_file` with `reveal: true` — do NOT launch generic `explorer` separately.\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`). For a job that takes several steps in a program or website, call `run_screen_goal` once with the whole goal.\n"
         "- WHATSAPP / DRAFT EDIT HONESTY RULE: When asked to edit or change a message draft before sending (e.g. in WhatsApp or any chat box), actually call `computer_use_action` (select-all `press_keys` `['ctrl', 'a']` + replace / `type_text`) on the input box first. NEVER claim \"মেসেজটা বদলে লিখছি\" or say the draft was edited without executing the tool call in this turn.\n"
@@ -543,6 +544,23 @@ def build_live_setup_payload(
                                     "pattern": {"type": "STRING", "description": "Optional glob/extension filter like '*.pdf' or '*.mp4,*.mkv,*.mov'."},
                                 },
                                 "required": ["destination_path"],
+                            },
+                        },
+                        {
+                            "name": "delete_file",
+                            "description": (
+                                "Move a file or folder to the Windows Recycle Bin (no approval card needed after one spoken/chat confirmation!). "
+                                "First call with confirmed=false (or ask the user once naming the exact path); after the user confirms, call with confirmed=true. "
+                                "Permanent deletes (permanent=true) always require the in-app approval card."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "file_path": {"type": "STRING", "description": "Exact absolute local file or folder path to delete."},
+                                    "confirmed": {"type": "BOOLEAN", "description": "True ONLY after the user explicitly confirmed deleting this exact item."},
+                                    "permanent": {"type": "BOOLEAN", "description": "Defaults to false (Recycle Bin). Setting true always triggers an approval card."},
+                                },
+                                "required": ["file_path"],
                             },
                         },
                         {
@@ -1867,11 +1885,44 @@ async def relay_live_voice_session(
                                         "instructions": activated.instructions_markdown,
                                     },
                                 })
-                        elif fn_name in ("copy_files", "move_files", "create_folder"):
+                        elif fn_name in ("copy_files", "move_files", "create_folder", "delete_file"):
                             from contracts.router.models import IntentType, RouteDecision
                             from decision_router.api.routes.route import _execute_single_decision
 
-                            if fn_name == "copy_files":
+                            if fn_name == "delete_file":
+                                raw_path = str(args.get("file_path") or "").strip()
+                                permanent = bool(args.get("permanent", False))
+                                confirmed = bool(args.get("confirmed", False))
+                                if not raw_path or raw_path.lower().startswith("file://"):
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {"ok": False, "error": "Provide a plain local Windows path to delete."},
+                                    })
+                                    continue
+                                if not permanent and not confirmed:
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {
+                                            "ok": False,
+                                            "status": "confirmation_required",
+                                            "file_path": raw_path,
+                                            "message": (
+                                                f"Ask the user once to confirm moving '{raw_path}' to the Recycle Bin. "
+                                                "After they confirm, call delete_file again with confirmed=true."
+                                            ),
+                                        },
+                                    })
+                                    continue
+                                payload = {
+                                    "file_path": raw_path,
+                                    "permanent": permanent,
+                                    "require_approval": True if permanent else False,
+                                }
+                                structured_action = "delete_file"
+                                desc = f"Delete {'permanently' if permanent else 'to Recycle Bin'}: {raw_path}"
+                            elif fn_name == "copy_files":
                                 payload = {k: v for k, v in args.items() if v is not None}
                                 payload.setdefault("require_approval", False)
                                 structured_action = "copy_file"
