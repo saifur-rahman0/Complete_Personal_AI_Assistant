@@ -2,6 +2,7 @@ import httpx
 
 from contracts.research.models import WebSourceResult
 from web_research import crawler as crawler_module
+from web_research import news_feeds as news_feeds_module
 from web_research.crawler import SafeWebCrawler
 from web_research.news_feeds import NewsFeedSearch, is_relevant, parse_feed, search_words
 
@@ -33,7 +34,8 @@ def test_feeds_with_entity_definitions_are_refused():
     assert parse_feed('<!DOCTYPE r [<!ENTITY a "b">]><rss><channel><item><title>&a;</title></item></channel></rss>') == []
 
 
-def test_search_combines_headlines_with_article_text():
+def test_search_combines_headlines_with_article_text(monkeypatch):
+    monkeypatch.setattr(news_feeds_module, "is_safe_url", lambda url: (True, ""))
     story = ("Prime Minister of Bangladesh speaks", "https://example.com/pm", "The current prime minister spoke in December.")
     junk = ("How to get help in Windows", "https://example.com/help", "Open the app")
 

@@ -9,7 +9,6 @@ from core_security.http_tls import shared_ssl_context
 from contracts.research.models import WebSourceResult
 from web_research.config import settings
 from web_research.extractor import extract_clean_markdown
-from web_research.github_source import github_source, guess_github_owner, parse_github_target
 from web_research.news_feeds import news_feed_search
 from web_research.security import is_safe_url
 
@@ -279,9 +278,8 @@ class SafeWebCrawler:
             return []
 
     def read_url(self, url: str) -> WebSourceResult:
-        """Reads one page, using GitHub's API for GitHub profiles and repositories."""
-        github_target = parse_github_target(url)
-        return github_source.fetch(github_target) if github_target else self.fetch_page(url)
+        """Safely reads a single page with SSRF protection."""
+        return self.fetch_page(url)
 
     def search_and_crawl(
         self,
@@ -300,16 +298,6 @@ class SafeWebCrawler:
             for url in target_urls[:max_sources]:
                 results.append(self.read_url(url))
             return results
-
-        # 0. GitHub profiles and repositories have an exact public API, so nothing has to be searched or guessed.
-        github_target = parse_github_target(q)
-        if github_target:
-            return [github_source.fetch(github_target)]
-        guessed_target = guess_github_owner(q)
-        if guessed_target:
-            guessed = github_source.fetch(guessed_target)
-            if guessed.status == "success":
-                return [guessed]
 
         # 1. Generic URLs directly inside query text
         inline_urls = re.findall(r"https?://[^\s)>\]\"']+", q)
