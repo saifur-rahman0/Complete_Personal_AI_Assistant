@@ -30,6 +30,67 @@ class TaskCard extends StatelessWidget {
     return words.isEmpty ? '' : words[0].toUpperCase() + words.substring(1);
   }
 
+  static String _formatBytes(num bytes) {
+    final b = bytes.toDouble();
+    if (b >= 1024 * 1024 * 1024) return '${(b / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+    if (b >= 1024 * 1024) return '${(b / (1024 * 1024)).toStringAsFixed(0)} MB';
+    if (b >= 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
+    return '${b.toInt()} B';
+  }
+
+  Widget _buildRunningProgress() {
+    final data = task.resultData;
+    final isCopy = data != null && data['type'] == 'copy_progress';
+    final pct = task.progressPct > 0
+        ? task.progressPct
+        : (isCopy ? (data['progress_pct'] as num?)?.toInt() ?? 0 : 0);
+    final hasDeterminate = pct > 0 || isCopy;
+    final parts = <String>[];
+    if (hasDeterminate) parts.add('$pct%');
+    if (isCopy) {
+      final done = (data['bytes_done'] as num?) ?? 0;
+      final total = (data['bytes_total'] as num?) ?? 0;
+      if (total > 0) parts.add('${_formatBytes(done)} / ${_formatBytes(total)}');
+      final fDone = (data['files_done'] as num?)?.toInt() ?? 0;
+      final fTotal = (data['files_total'] as num?)?.toInt() ?? 0;
+      if (fTotal > 0) parts.add('File ${fDone < fTotal ? fDone + 1 : fTotal}/$fTotal');
+    }
+    final currentFile = isCopy ? (data['current_file'] as String? ?? '') : '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 10),
+        LinearProgressIndicator(
+          value: hasDeterminate ? (pct.clamp(0, 100) / 100.0) : null,
+          minHeight: 5,
+          borderRadius: HudRadius.pill,
+        ),
+        if (parts.isNotEmpty || currentFile.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              if (parts.isNotEmpty)
+                Text(parts.join(' • '), style: HudText.dim.copyWith(color: HudColors.sky)),
+              if (parts.isNotEmpty && currentFile.isNotEmpty)
+                const SizedBox(width: 8),
+              if (currentFile.isNotEmpty)
+                Expanded(
+                  child: Text(
+                    currentFile,
+                    style: HudText.dim,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final priority = _priority(task.priority);
@@ -63,14 +124,7 @@ class TaskCard extends StatelessWidget {
               ),
             ],
           ),
-          if (task.isRunning) ...[
-            const SizedBox(height: 10),
-            LinearProgressIndicator(
-              value: task.progressPct > 0 ? task.progressPct / 100 : null,
-              minHeight: 4,
-              borderRadius: HudRadius.pill,
-            ),
-          ],
+          if (task.isRunning) _buildRunningProgress(),
           if (description.isNotEmpty && description != task.title) ...[
             const SizedBox(height: 8),
             Text(
