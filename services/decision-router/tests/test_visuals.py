@@ -144,3 +144,182 @@ def test_voice_draws_and_can_correct_a_bad_drawing(monkeypatch, registry):  # no
         assert [v.title for v in sent] == ["Making tea"]
 
     _run(monkeypatch, scenario)
+
+
+def _sample_visual(title: str = "Tea Flow", visual_id: str = "vis_111111111111"):
+    from contracts.visuals import Visual, VisualItem, VisualKind
+
+    return Visual(
+        id=visual_id,
+        kind=VisualKind.FLOW,
+        title=title,
+        summary="Step by step",
+        items=[VisualItem(label="Boil"), VisualItem(label="Pour")],
+    )
+
+
+def test_delete_visual_by_id_title_and_latest(monkeypatch):
+    v1 = _sample_visual("Tea Flow", "vis_111111111111")
+    v2 = _sample_visual("Coffee Flow", "vis_222222222222")
+    deleted = []
+    monkeypatch.setattr(visuals, "list_visuals", lambda limit=50: [v2, v1])
+    monkeypatch.setattr(visuals, "_delete_visual_by_id", lambda vid: deleted.append(vid) or True)
+
+    res_id = visuals.delete_visual({"visual_id": "vis_111111111111"})
+    assert res_id["ok"] is True and res_id["deleted_id"] == "vis_111111111111"
+
+    res_title = visuals.delete_visual({"title": "coffee"})
+    assert res_title["ok"] is True and res_title["deleted_id"] == "vis_222222222222"
+
+    res_latest = visuals.delete_visual({})
+    assert res_latest["ok"] is True and res_latest["deleted_id"] == "vis_222222222222"
+    assert deleted == ["vis_111111111111", "vis_222222222222", "vis_222222222222"]
+
+
+def test_delete_visual_rejects_traversal_id(monkeypatch):
+    monkeypatch.setattr(visuals.settings, "GATEWAY_URL", "http://gateway")
+    res = visuals.delete_visual({"visual_id": "../../etc/passwd"})
+    assert res["ok"] is False and "Invalid visual ID" in res["error"]
+
+
+def test_clear_visuals_confirmation_gate(monkeypatch):
+    v1 = _sample_visual("One", "vis_1")
+    v2 = _sample_visual("Two", "vis_2")
+    deleted = []
+    monkeypatch.setattr(visuals, "list_visuals", lambda limit=50: [v2, v1])
+    monkeypatch.setattr(visuals, "_delete_visual_by_id", lambda vid: deleted.append(vid) or True)
+
+    # Without confirmed=true, nothing is deleted and confirmation is requested.
+    gate = visuals.clear_visuals({})
+    assert gate["ok"] is False
+    assert gate["status"] == "confirmation_required"
+    assert gate["requires_confirmation"] is True
+    assert gate["count"] == 2
+    assert deleted == []
+
+    # With confirmed=true, all visuals are cleared.
+    done = visuals.clear_visuals({"confirmed": True})
+    assert done["ok"] is True and done["cleared"] == 2
+    assert deleted == ["vis_2", "vis_1"]
+
+    # Empty store returns ok without asking confirmation.
+    monkeypatch.setattr(visuals, "list_visuals", lambda limit=50: [])
+    empty = visuals.clear_visuals({})
+    assert empty["ok"] is True and empty["cleared"] == 0
+
+
+def test_save_visual_writes_escaped_svg_and_json_and_default_dir(monkeypatch, tmp_path):
+    from pathlib import Path
+    from contracts.visuals import Visual, VisualKind, VisualShape
+
+    v = _sample_visual("A <script> & \"Tea\" Flow", "vis_save1")
+    default_dir = tmp_path / "Pictures" / "JarvisVisuals"
+    monkeypatch.setattr(visuals, "list_visuals", lambda limit=50: [v])
+    monkeypatch.setattr(visuals, "default_visuals_dir", lambda: default_dir)
+
+    # Default location + SVG escaping
+    saved_default = visuals.save_visual({}, allowed_roots=[tmp_path])
+    assert saved_default["ok"] is True
+    p = Path(saved_default["saved_path"])
+    assert p.exists() and p.parent == default_dir.resolve() and p.suffix == ".svg"
+    svg_text = p.read_text(encoding="utf-8")
+    assert "<svg " in svg_text and "<script>" not in svg_text and "&lt;script&gt;" in svg_text
+
+    # Explicit destination directory + format=both
+    out_dir = tmp_path / "exports"
+    saved_both = visuals.save_visual(
+        {"visual_id": "vis_save1", "destination_path": str(out_dir), "filename": "my chart", "format": "both"},
+        allowed_roots=[tmp_path],
+    )
+    assert saved_both["ok"] is True
+    svg_path = Path(saved_both["saved_path"])
+    json_path = Path(saved_both["metadata_path"])
+    assert svg_path.exists() and json_path.exists()
+    assert svg_path.name == "my-chart.svg" and json_path.name == "my-chart.json"
+    assert '"vis_save1"' in json_path.read_text(encoding="utf-8")
+
+    # Drawing visual renders shapes cleanly
+    drawing = Visual(
+        id="vis_draw1",
+        kind=VisualKind.DRAWING,
+        title="Circle",
+        shapes=[VisualShape(path="M 10 10 L 50 50", stroke="#14b8a6", stroke_width=2)],
+    )
+    monkeypatch.setattr(visuals, "list_visuals", lambda limit=50: [drawing])
+    saved_draw = visuals.save_visual(
+        {"destination_path": str(tmp_path / "circle.svg")},
+        allowed_roots=[tmp_path],
+    )
+    assert saved_draw["ok"] is True
+    assert 'viewBox="0 0 320 200"' in Path(saved_draw["saved_path"]).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "bad_dest",
+    [
+        r"C:\Windows\System32\evil.svg",
+        r"C:\Program Files\evil.svg",
+        r"C:\evil.svg",
+        r"..\..\Windows\System32\evil.svg",
+        r"file:///C:/Users/test/a.svg",
+        r"\\server\share\a.svg",
+        r"relative\folder",
+    ],
+)
+def test_save_visual_rejects_unsafe_paths(bad_dest):
+    with pytest.raises(ValueError):
+        visuals.validate_visual_save_path(bad_dest)
+
+
+def test_save_visual_sanitizes_filenames_and_rejects_bad_extensions(tmp_path):
+    assert visuals.sanitize_visual_filename("CON") == "CON_visual.svg"
+    assert visuals.sanitize_visual_filename("My:Bad*File?.svg") == "My_Bad_File.svg"
+    with pytest.raises(ValueError):
+        visuals.sanitize_visual_filename("../escape.svg")
+    with pytest.raises(ValueError):
+        visuals.sanitize_visual_filename("evil.exe")
+    with pytest.raises(ValueError):
+        visuals.validate_visual_save_path(str(tmp_path / "evil.ps1"), allowed_roots=[tmp_path])
+    # Outside allowed_roots rejected
+    with pytest.raises(ValueError):
+        visuals.validate_visual_save_path(str(tmp_path.parent / "outside.svg"), allowed_roots=[tmp_path])
+
+
+def test_voice_relay_handles_delete_clear_and_save_visual(monkeypatch, registry, tmp_path):  # noqa: F811
+    monkeypatch.setattr(live_relay, "delete_visual", lambda args: {"ok": True, "deleted_id": "vis_1", "message": "Deleted."})
+    monkeypatch.setattr(
+        live_relay,
+        "clear_visuals",
+        lambda args: (
+            {"ok": True, "cleared": 2, "message": "Cleared."}
+            if args.get("confirmed") is True
+            else {"ok": False, "status": "confirmation_required", "requires_confirmation": True, "count": 2}
+        ),
+    )
+    saved_file = str(tmp_path / "out.svg")
+    monkeypatch.setattr(
+        live_relay,
+        "save_visual",
+        lambda args: {"ok": True, "saved_path": saved_file, "message": f"Saved to {saved_file}"},
+    )
+
+    async def scenario(client, upstreams, calls):
+        up = upstreams[0]
+        up.push({"toolCall": {"functionCalls": [{"id": "d1", "name": "delete_visual", "args": {"visual_id": "vis_1"}}]}})
+        await _until(lambda: len(_answers(up)) == 1)
+        assert _answers(up)[0]["ok"] is True
+
+        up.push({"toolCall": {"functionCalls": [{"id": "c1", "name": "clear_visuals", "args": {}}]}})
+        await _until(lambda: len(_answers(up)) == 2)
+        assert _answers(up)[1]["status"] == "confirmation_required"
+
+        up.push({"toolCall": {"functionCalls": [{"id": "c2", "name": "clear_visuals", "args": {"confirmed": True}}]}})
+        await _until(lambda: len(_answers(up)) == 3)
+        assert _answers(up)[2]["cleared"] == 2
+
+        up.push({"toolCall": {"functionCalls": [{"id": "s1", "name": "save_visual", "args": {"destination_path": saved_file}}]}})
+        await _until(lambda: len(_answers(up)) == 4)
+        assert _answers(up)[3]["saved_path"] == saved_file
+        assert any(e.get("type") == "action_result" and e.get("command") == "save_visual" for e in client.events)
+
+    _run(monkeypatch, scenario)

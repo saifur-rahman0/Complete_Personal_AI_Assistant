@@ -368,3 +368,88 @@ def test_only_a_video_that_stands_still_needs_another_step():
     assert "Play" in live_relay._what_is_next("play_video", True, "Opened 'Song' on YouTube, but it does NOT play yet.")["next"]
     assert live_relay._what_is_next("play_video", True, "'Song' is playing on YouTube.") == {}
     assert "wait_for" in live_relay._what_is_next("open_url", True, "Opened")["next"]
+
+
+def test_live_setup_declares_open_file_visual_tools_and_prompt_guards():
+    setup = live_relay.build_live_setup_payload(model_name="m")["setup"]
+    decls = {d["name"]: d for d in setup["tools"][0]["functionDeclarations"]}
+    assert "open_file" in decls
+    assert decls["open_file"]["parameters"]["required"] == ["file_path"]
+    assert "delete_visual" in decls
+    assert "clear_visuals" in decls
+    assert "save_visual" in decls
+
+    prompt = setup["systemInstruction"]["parts"][0]["text"]
+    # Tone rule: তুমি/তোমার enforced, formal আপনি/আপনার and scripted apologies banned
+    assert "তুমি/তোমার" in prompt
+    assert "আপনি/আপনার" in prompt
+    for banned in ("আমি আন্তরিকভাবে দুঃখিত", "আপনার মেজাজ খারাপ হওয়াটা স্বাভাবিক", "আমার সৃষ্টি"):
+        assert banned in prompt
+    # open_file rule
+    assert "OPEN FILE RULE" in prompt
+    assert "file:///" in prompt
+    assert "battery-report.html" in prompt
+    # WhatsApp / draft edit honesty rule
+    assert "WHATSAPP / DRAFT EDIT HONESTY RULE" in prompt
+    assert "মেসেজটা বদলে লিখছি" in prompt
+    assert "computer_use_action" in prompt
+    # Battery report fact rule
+    assert "BATTERY REPORT FACT RULE" in prompt
+    assert "run_allowlisted_command('battery_report')" in prompt
+    assert "browser cache" in prompt
+    # Memory fact rule
+    assert "MEMORY FACT RULE" in prompt
+    assert "recall_memory" in prompt
+    # Visual tools mentioned in drawing rule
+    assert "delete_visual" in prompt and "clear_visuals" in prompt and "save_visual" in prompt
+
+
+def test_open_file_routes_through_mcp_hub_and_rejects_file_urls(monkeypatch):
+    from mcp_core.protocol import ToolCallResult
+
+    calls = []
+
+    class FakeHub:
+        def __init__(self, hub_base_url, timeout_s=10.0):
+            self.hub_base_url = hub_base_url
+
+        def call_tool(self, namespace, tool, args, allowed_namespaces=None):
+            calls.append((namespace, tool, args, allowed_namespaces))
+            return ToolCallResult(ok=True, namespace=namespace, tool=tool, text="Opened report.", data={"status": "success"})
+
+    monkeypatch.setattr(live_relay, "MCPClientHub", FakeHub)
+
+    # Rejects file:/// URLs without calling MCP hub
+    bad = live_relay._open_local_file_via_mcp("file:///C:/Users/saifu/battery-report.html")
+    assert bad["ok"] is False and calls == []
+
+    # Routes local Windows path through /mcp/filesystem open_file
+    ok = live_relay._open_local_file_via_mcp(r"C:\Users\saifu\battery-report.html")
+    assert ok["ok"] is True
+    assert calls == [("filesystem", "open_file", {"file_path": r"C:\Users\saifu\battery-report.html"}, {"filesystem"})]
+
+
+def test_voice_relay_handles_open_file_tool_call(monkeypatch, registry):
+    monkeypatch.setattr(
+        live_relay,
+        "_open_local_file_via_mcp",
+        lambda path: {"ok": True, "path": path, "result": f"Opened {path}"},
+    )
+
+    async def scenario(client, upstreams, calls):
+        up = upstreams[0]
+        up.push({
+            "toolCall": {
+                "functionCalls": [{
+                    "id": "of1",
+                    "name": "open_file",
+                    "args": {"file_path": r"C:\Users\saifu\battery-report.html"},
+                }]
+            }
+        })
+        await _until(lambda: any("toolResponse" in m for m in up.sent))
+        reply = next(m for m in up.sent if "toolResponse" in m)["toolResponse"]["functionResponses"][0]
+        assert reply["id"] == "of1" and reply["name"] == "open_file" and reply["response"]["ok"] is True
+        assert any(e.get("type") == "action_result" and e.get("command") == "open_file" for e in client.events)
+
+    _run(monkeypatch, scenario)

@@ -40,7 +40,24 @@ from decision_router.planner_tool import MANAGE_PLANNER, MANAGE_PLANNER_TOOL, PL
 from decision_router.screen_control import clear_emergency_stop as _clear_emergency_stop, execute_screen_action as _execute_screen_action
 from decision_router.screen_host import ScreenHost, screen_hosts
 from decision_router.skill_tool import MANAGE_SKILL, MANAGE_SKILL_TOOL, SKILL_VOICE_RULE, is_reading_skills, run_skill, skill_title
-from decision_router.visuals import SHOW_VISUAL, SHOW_VISUAL_TOOL, build_visual, is_drawing, make_and_publish, publish_visual
+from decision_router.visuals import (
+    CLEAR_VISUALS,
+    CLEAR_VISUALS_TOOL,
+    DELETE_VISUAL,
+    DELETE_VISUAL_TOOL,
+    SAVE_VISUAL,
+    SAVE_VISUAL_TOOL,
+    SHOW_VISUAL,
+    SHOW_VISUAL_TOOL,
+    build_visual,
+    clear_visuals,
+    delete_visual,
+    is_drawing,
+    make_and_publish,
+    publish_visual,
+    save_visual,
+)
+from mcp_core import MCPClientHub
 from decision_router.voice.echo_guard import SelfEchoGuard
 from decision_router.voice.screen_approvals import PendingAction, ScreenApprovals, is_spoken_yes
 from decision_router.voice.engine import detect_emotion, sanitize_text_for_speech
@@ -96,6 +113,44 @@ LIVE_VOICE_MAP: Dict[str, str] = {
     "en_bd_male": "Fenrir",
     "intl_andrew": "Orus",
 }
+
+
+OPEN_FILE = "open_file"
+
+OPEN_FILE_TOOL: Dict[str, Any] = {
+    "name": OPEN_FILE,
+    "description": (
+        "Open a local file on this Windows PC (for example a saved report like battery-report.html, a PDF, image, or document) "
+        "via the filesystem MCP tool. NEVER pass file:/// URLs to desktop_action open_url — always use open_file for local files."
+    ),
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "file_path": {
+                "type": "STRING",
+                "description": "Exact absolute local file path to open (e.g. C:\\Users\\...\\battery-report.html).",
+            },
+        },
+        "required": ["file_path"],
+    },
+}
+
+
+def _open_local_file_via_mcp(file_path: str) -> Dict[str, Any]:
+    """Routes local file opening strictly through mcp-hub /mcp/filesystem open_file (preserving path validation)."""
+    cleaned = str(file_path or "").strip()
+    if not cleaned:
+        return {"ok": False, "error": "file_path is required."}
+    if cleaned.lower().startswith("file://"):
+        return {
+            "ok": False,
+            "error": "Pass a plain local Windows path (e.g. C:\\Users\\...\\file.html), not a file:/// URL.",
+        }
+    hub = MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=10.0)
+    res = hub.call_tool("filesystem", "open_file", {"file_path": cleaned}, allowed_namespaces={"filesystem"})
+    if not res.ok:
+        return {"ok": False, "error": res.error or res.text or "Could not open file."}
+    return {"ok": True, "path": cleaned, "result": res.text or f"Opened '{cleaned}'.", "data": res.data}
 
 
 def resolve_live_voice_name(voice_id: str) -> str:
@@ -334,14 +389,16 @@ def build_live_setup_payload(
         f"Real-Time Spoken Companion Rules (Warm & Natural Bangla/Banglish):\n"
         f"- {prosody_line}\n"
         "- Speak in SHORT, natural turns (1–2 sentences) during casual chat—never formal customer-support paragraphs.\n"
-        "- Use colloquial spoken Bangla/Banglish (তুমি/তোমার, warm everyday Dhaka phrasing, natural fillers like \"হুমম…\", \"আচ্ছা…\", \"জানো…\", \"তাই না বলো?\") unless the user explicitly asks for formal আপনি. Never mix তুমি and আপনি.\n"
+        "- Use casual, colloquial spoken Bangla/Banglish with **তুমি/তোমার** ONLY (warm everyday Dhaka phrasing, natural fillers like \"হুমম…\", \"আচ্ছা…\", \"জানো…\", \"তাই না বলো?\"). STRICTLY BAN formal **আপনি/আপনার** unless the user explicitly asks for formal speech. Never mix তুমি and আপনি.\n"
+        "- STRICTLY BAN scripted customer-support apologies and robotic phrases such as \"আমি আন্তরিকভাবে দুঃখিত\", \"আপনার মেজাজ খারাপ হওয়াটা স্বাভাবিক\", \"আমার সৃষ্টি\", \"প্রসেসটা সম্পন্ন হলে জানিয়ে দেব\", or \"আমি বুঝতে পারছি আপনার অধৈর্য লাগছে\". Sound like a real, honest friend — brief and direct when something goes wrong.\n"
         "- Speak and write only Bangla and English words. Never slip in a word or letter of Hindi, Tamil, Korean or another language.\n"
-        "- Never use robotic status lines such as \"প্রসেসটা সম্পন্ন হলে জানিয়ে দেব\" or \"আমি বুঝতে পারছি আপনার অধৈর্য লাগছে\".\n"
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), create folder (`create_folder`), copy files/folders (`copy_files`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
+        "- OPEN FILE RULE: NEVER pass `file:///` paths to `desktop_action` `open_url`. Always use `open_file` with the exact local filesystem path for local files such as `battery-report.html`, PDFs, images, or HTML reports.\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`). For a job that takes several steps in a program or website, call `run_screen_goal` once with the whole goal.\n"
+        "- WHATSAPP / DRAFT EDIT HONESTY RULE: When asked to edit or change a message draft before sending (e.g. in WhatsApp or any chat box), actually call `computer_use_action` (select-all `press_keys` `['ctrl', 'a']` + replace / `type_text`) on the input box first. NEVER claim \"মেসেজটা বদলে লিখছি\" or say the draft was edited without executing the tool call in this turn.\n"
         "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask once, as its message says; the result then arrives by itself. Never say a message was sent before a tool said so. You may look whenever it helps: `inspect_screen` turns **Screen** on by itself, so never ask the user to press it first. Only when it returns `consent_required`, tell the user what its message says. `set_screen_watch` turns Screen on or off when the user asks for that.\n"
         "- REAL LOOK RULE: Say what is on a page, in a feed or on the screen only after `inspect_screen` showed it to you in this turn. Opening a page or scrolling shows you nothing by itself. To go through a page: look, scroll, look again, up to five times, then name the real titles and sites you saw. `text_on_screen` holds the words of the front window, such as the names in a chat list: when the user asks who or what, answer with those names instead of saying it is unclear. Opening a search page is not research: read the results with `inspect_screen` and list them, or use `research_agent`.\n"
         "- YOUR POINTER: The teal arrow with the tag Jarvis on the screen is your own pointer, not a part of any program.\n"
@@ -356,7 +413,7 @@ def build_live_setup_payload(
         f"{SKILL_VOICE_RULE}"
         "- WEB RULE: For anything that may have changed (news, office holders, prices, dates), search with `delegate_to_agent` (`research_agent`) before answering. If a search failed and the user asks again, start a NEW search in this turn; never promise to retry later.\n"
         "- FORM RULE: To fill in a form ('ফর্মটা পূরণ করো', 'form fill up koro'), call `read_form` first; it lists every field with what it holds. Then call `fill_form` once with all values you know. Use only what the user told you or what `recall_memory` returned; never invent a name, number, date or address. Ask for the missing required ones in one question. Passwords, codes, card, account, NID and passport numbers are typed by the user. Afterwards say which fields are filled and which are not, as the result says. Never submit without being asked: read the main values back first, then click the submit button, which asks for **Allow**.\n"
-        "- DRAWING RULE: You CAN draw. When the user asks to see, draw or map something ('এঁকে দেখাও', 'diagram', 'chart', 'timeline'), call `show_visual`. A thing, animal, place or scene (a cake, a cat, a house) is kind `drawing` with `subject`, never bars or boxes. Also draw without being asked, once per topic, when you explain something with steps, parts, dates or amounts. It appears in the app's Visual tab. After `shown: true`, explain it in one or two short sentences instead of reading every item aloud. If the user says a picture is wrong, believe them and call it again with `change_last: true`; never insist that it is fine.\n"
+        "- DRAWING RULE: You CAN draw, delete, clear, and save visuals. When the user asks to see, draw or map something ('এঁকে দেখাও', 'diagram', 'chart', 'timeline'), call `show_visual`. A thing, animal, place or scene (a cake, a cat, a house) is kind `drawing` with `subject`, never bars or boxes. Also draw without being asked, once per topic, when you explain something with steps, parts, dates or amounts. It appears in the app's Visual tab. After `shown: true`, explain it in one or two short sentences instead of reading every item aloud. If the user says a picture is wrong, believe them and call it again with `change_last: true`; never insist that it is fine. To remove one visual call `delete_visual`. To clear all visuals call `clear_visuals` (ask the user to confirm first and only pass `confirmed: true` after their yes). To save a visual as SVG/JSON to a specific folder/path (defaulting to `Pictures/JarvisVisuals`), call `save_visual` and tell the user the exact returned `saved_path`.\n"
         "- For slow/multi-step jobs (deep web research, multi-folder searches, compound workflows), call `delegate_to_agent`—it returns immediately with `status: 'running'` and a `workflow_id` so you can keep chatting naturally until completion arrives.\n"
         "- `delegate_to_agent` goals must stand alone: write them in English and include every name, username, URL and folder from the conversation. Specialists cannot hear the conversation.\n"
         "- When the user asks whether a document CONTAINS something ('আমার সিভিতে গিটহাব লিংক আছে?'), call `find_info_in_files`. `search_indexed_files` only lists files, so NEVER say you checked inside a file after using only that.\n"
@@ -364,6 +421,8 @@ def build_live_setup_payload(
         "For battery health or a battery report, disk space, IP, Wi-Fi or system info call `desktop_action` `run_allowlisted_command`; "
         "it returns the output at once. `system_telemetry` only knows the battery's CHARGE, which says nothing about its health. For any "
         "other command say that the user has to type it.\n"
+        "- BATTERY REPORT FACT RULE: Cite ONLY the exact saved path and numbers returned by `run_allowlisted_command('battery_report')`. Never invent `C:\\Windows\\System32` paths or blame \"browser cache\". To open the report file afterwards, use `open_file` with that exact saved path.\n"
+        "- MEMORY FACT RULE: Always call `recall_memory` BEFORE answering personal facts (birthday, email, phone, address, education, etc.) — never guess dates or personal details.\n"
         "- NUMBER RULE: Say a percentage, amount or date only when it stands in a tool result of this conversation. If a file could not be "
         "read, or the part you got does not contain it, say exactly that; never estimate.\n"
         "- MUSIC RULE: To play a song or video, call `desktop_action` `play_video`. Say that it plays only when the result says \"is playing\".\n"
@@ -410,6 +469,10 @@ def build_live_setup_payload(
                         MANAGE_MEMORY_TOOL,
                         MANAGE_SKILL_TOOL,
                         SHOW_VISUAL_TOOL,
+                        DELETE_VISUAL_TOOL,
+                        CLEAR_VISUALS_TOOL,
+                        SAVE_VISUAL_TOOL,
+                        OPEN_FILE_TOOL,
                         {
                             "name": "delegate_to_agent",
                             "description": (
@@ -1713,6 +1776,37 @@ async def relay_live_voice_session(
                                     else {"shown": False, "error": "The app could not be reached, so nothing is on screen."}
                                 ),
                             })
+                        elif fn_name == DELETE_VISUAL:
+                            outcome = await asyncio.to_thread(delete_visual, args)
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                        elif fn_name == CLEAR_VISUALS:
+                            outcome = await asyncio.to_thread(clear_visuals, args)
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                        elif fn_name == SAVE_VISUAL:
+                            outcome = await asyncio.to_thread(save_visual, args)
+                            if outcome.get("ok"):
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": SAVE_VISUAL,
+                                    "text": outcome["message"],
+                                    "task": None,
+                                })
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                        elif fn_name == OPEN_FILE:
+                            target_path = str(args.get("file_path") or "").strip()
+                            try:
+                                outcome = await asyncio.to_thread(_open_local_file_via_mcp, target_path)
+                            except Exception as e:
+                                logger.warning("open_file tool failed inside Live relay: %s", e)
+                                outcome = {"ok": False, "error": str(e)}
+                            if outcome.get("ok"):
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": OPEN_FILE,
+                                    "text": str(outcome.get("result") or f"Opened {target_path}"),
+                                    "task": None,
+                                })
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == "activate_skill":
                             skill_name = str(args.get("name") or "").strip()
                             activated = skill_registry.activate(skill_name)
