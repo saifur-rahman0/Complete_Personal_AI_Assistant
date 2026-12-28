@@ -26,7 +26,7 @@ class AgentSettings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_EMBED_MODEL: str = "nomic-embed-text"
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-flash-lite-latest"  # reads pictures the user asks about
+    GEMINI_MODEL: str = "gemini-3-flash-preview"  # reads pictures the user asks about
     GEMINI_EMBED_MODEL: str = "gemini-embedding-2"
     EMBED_MAX_RPM: int = 8
     EMBED_MAX_RPD: int = 400

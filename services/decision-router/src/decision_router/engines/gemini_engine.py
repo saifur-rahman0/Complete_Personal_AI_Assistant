@@ -80,11 +80,11 @@ class GeminiEngine(InferenceEngine):
         self._model_cooldowns: Dict[str, float] = cooldowns if cooldowns is not None else {}
         self._promoted_model: Optional[str] = None
         self._promoted_until: float = 0.0
-        self._last_model: str = settings.GEMINI_MODEL or "gemini-flash-lite-latest"
+        self._last_model: str = settings.GEMINI_MODEL or "gemini-3-flash-preview"
 
     @property
     def active_model(self) -> str:
-        return self._last_model or (settings.GEMINI_MODEL or "gemini-flash-lite-latest")
+        return self._last_model or (settings.GEMINI_MODEL or "gemini-3-flash-preview")
 
     def health(self) -> bool:
         return bool(settings.GEMINI_API_KEY) and settings.ONLINE_LLM_PROVIDER != "none"
@@ -92,18 +92,18 @@ class GeminiEngine(InferenceEngine):
     def _candidate_models(self) -> List[str]:
         if self._models_provider is not None:
             return self._models_provider()
-        configured = settings.GEMINI_MODEL or "gemini-flash-lite-latest"
+        configured = settings.GEMINI_MODEL or "gemini-3-flash-preview"
         now = time.monotonic()
         defaults: List[str] = []
         if self._promoted_model and self._promoted_until > now:
             defaults.append(self._promoted_model)
         defaults.extend([
             configured,
+            "gemini-3-flash-preview",
+            "gemini-4-hydrogen",
             "gemini-flash-lite-latest",
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
-            "gemini-3-flash-preview",
-            "gemini-4-hydrogen",
         ])
         seen = set()
         unique = [x for x in defaults if not (x in seen or seen.add(x))]
@@ -118,7 +118,7 @@ class GeminiEngine(InferenceEngine):
             self._promoted_until = 0.0
 
     def _promote(self, model_name: str) -> None:
-        if model_name != (settings.GEMINI_MODEL or "gemini-flash-lite-latest"):
+        if model_name != (settings.GEMINI_MODEL or "gemini-3-flash-preview"):
             self._promoted_model = model_name
             self._promoted_until = time.monotonic() + 300.0
 

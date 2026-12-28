@@ -475,23 +475,23 @@ class LLMToolExtractor:
             self._promoted_until = 0.0
 
     def _promote_model(self, model_name: str) -> None:
-        if model_name != (settings.GEMINI_MODEL or "gemini-flash-lite-latest"):
+        if model_name != (settings.GEMINI_MODEL or "gemini-3-flash-preview"):
             self._promoted_model = model_name
             self._promoted_until = time.monotonic() + 300.0
 
     def _get_gemini_models(self) -> List[str]:
-        configured = settings.GEMINI_MODEL or "gemini-flash-lite-latest"
+        configured = settings.GEMINI_MODEL or "gemini-3-flash-preview"
         now = time.monotonic()
         defaults = []
         if self._promoted_model and self._promoted_until > now:
             defaults.append(self._promoted_model)
         defaults.extend([
             configured,
+            "gemini-3-flash-preview",
+            "gemini-4-hydrogen",
             "gemini-flash-lite-latest",
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
-            "gemini-3-flash-preview",
-            "gemini-4-hydrogen",
         ])
         seen = set()
         unique = [x for x in defaults if not (x in seen or seen.add(x))]

@@ -18,7 +18,7 @@ class WebResearchSettings(BaseSettings):
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "qwen2.5:7b"
     GEMINI_API_KEY: str | None = None
-    GEMINI_MODEL: str = "gemini-flash-lite-latest"
+    GEMINI_MODEL: str = "gemini-3-flash-preview"
 
     model_config = SettingsConfigDict(
         env_file=(".env", str(_ROOT_ENV)),

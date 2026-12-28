@@ -251,7 +251,7 @@ def test_router_defaults_and_gemini4_thinking_config():
 
     fresh_defaults = RouterSettings(_env_file=None)
     assert fresh_defaults.USE_NEURAL_LAYA is False
-    assert fresh_defaults.GEMINI_MODEL == "gemini-flash-lite-latest"
+    assert fresh_defaults.GEMINI_MODEL == "gemini-3-flash-preview"
 
     extractor = LLMToolExtractor()
     unavailable_resp = MagicMock()
@@ -278,7 +278,7 @@ def test_router_defaults_and_gemini4_thinking_config():
                 first_call_json = first_call.kwargs["json"]
                 assert first_call_json["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
                 assert "gemini-4-hydrogen" not in extractor._get_gemini_models()
-                assert extractor._get_gemini_models()[0] == "gemini-flash-lite-latest"
+                assert extractor._get_gemini_models()[0] == "gemini-3-flash-preview"
 
     extracted = extractor._extract_candidate_text({
         "candidates": [{
