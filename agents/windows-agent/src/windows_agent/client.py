@@ -55,7 +55,7 @@ class TaskServiceClient:
         with httpx.Client(verify=shared_ssl_context(), base_url=self.base_url, timeout=10.0) as client:
             resp = client.patch(
                 f"/api/v1/tasks/{task_id}",
-                json=payload.model_dump(exclude_unset=True),
+                json=payload.model_dump(exclude_none=True),
             )
             resp.raise_for_status()
             return TaskResponse(**resp.json())
