@@ -375,6 +375,7 @@ def test_live_setup_declares_open_file_visual_tools_and_prompt_guards():
     decls = {d["name"]: d for d in setup["tools"][0]["functionDeclarations"]}
     assert "open_file" in decls
     assert decls["open_file"]["parameters"]["required"] == ["file_path"]
+    assert "reveal" in decls["open_file"]["parameters"]["properties"]
     assert "delete_visual" in decls
     assert "clear_visuals" in decls
     assert "save_visual" in decls
@@ -400,6 +401,9 @@ def test_live_setup_declares_open_file_visual_tools_and_prompt_guards():
     # Memory fact rule
     assert "MEMORY FACT RULE" in prompt
     assert "recall_memory" in prompt
+    # Language lock against noisy non-Bangla/English transcriptions
+    assert "LANGUAGE LOCK" in prompt
+    assert "Spanish" in prompt
     # Visual tools mentioned in drawing rule
     assert "delete_visual" in prompt and "clear_visuals" in prompt and "save_visual" in prompt
 
@@ -423,17 +427,22 @@ def test_open_file_routes_through_mcp_hub_and_rejects_file_urls(monkeypatch):
     bad = live_relay._open_local_file_via_mcp("file:///C:/Users/saifu/battery-report.html")
     assert bad["ok"] is False and calls == []
 
-    # Routes local Windows path through /mcp/filesystem open_file
+    # Routes local Windows path through /mcp/filesystem open_file (with reveal support)
     ok = live_relay._open_local_file_via_mcp(r"C:\Users\saifu\battery-report.html")
     assert ok["ok"] is True
-    assert calls == [("filesystem", "open_file", {"file_path": r"C:\Users\saifu\battery-report.html"}, {"filesystem"})]
+    assert calls == [("filesystem", "open_file", {"file_path": r"C:\Users\saifu\battery-report.html", "reveal": False}, {"filesystem"})]
+
+    revealed = live_relay._open_local_file_via_mcp(r"C:\Users\saifu\Pictures\cake.svg", reveal=True)
+    assert revealed["ok"] is True and revealed["revealed"] is True
+    assert calls[-1] == ("filesystem", "open_file", {"file_path": r"C:\Users\saifu\Pictures\cake.svg", "reveal": True}, {"filesystem"})
 
 
 def test_voice_relay_handles_open_file_tool_call(monkeypatch, registry):
+    seen = []
     monkeypatch.setattr(
         live_relay,
         "_open_local_file_via_mcp",
-        lambda path: {"ok": True, "path": path, "result": f"Opened {path}"},
+        lambda path, reveal=False: seen.append((path, reveal)) or {"ok": True, "path": path, "revealed": reveal, "result": f"Revealed {path}" if reveal else f"Opened {path}"},
     )
 
     async def scenario(client, upstreams, calls):
@@ -443,13 +452,14 @@ def test_voice_relay_handles_open_file_tool_call(monkeypatch, registry):
                 "functionCalls": [{
                     "id": "of1",
                     "name": "open_file",
-                    "args": {"file_path": r"C:\Users\saifu\battery-report.html"},
+                    "args": {"file_path": r"C:\Users\saifu\battery-report.html", "reveal": True},
                 }]
             }
         })
         await _until(lambda: any("toolResponse" in m for m in up.sent))
         reply = next(m for m in up.sent if "toolResponse" in m)["toolResponse"]["functionResponses"][0]
         assert reply["id"] == "of1" and reply["name"] == "open_file" and reply["response"]["ok"] is True
+        assert seen == [(r"C:\Users\saifu\battery-report.html", True)]
         assert any(e.get("type") == "action_result" and e.get("command") == "open_file" for e in client.events)
 
     _run(monkeypatch, scenario)

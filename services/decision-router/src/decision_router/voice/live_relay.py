@@ -120,15 +120,20 @@ OPEN_FILE = "open_file"
 OPEN_FILE_TOOL: Dict[str, Any] = {
     "name": OPEN_FILE,
     "description": (
-        "Open a local file on this Windows PC (for example a saved report like battery-report.html, a PDF, image, or document) "
-        "via the filesystem MCP tool. NEVER pass file:/// URLs to desktop_action open_url — always use open_file for local files."
+        "Open a local file on this Windows PC (for example a saved report like battery-report.html, a PDF, image, SVG, or document), "
+        "or reveal/select it inside Windows File Explorer by passing reveal=true. "
+        "NEVER pass file:/// URLs to desktop_action open_url — always use open_file for local files."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "file_path": {
                 "type": "STRING",
-                "description": "Exact absolute local file path to open (e.g. C:\\Users\\...\\battery-report.html).",
+                "description": "Exact absolute local file path to open or reveal (e.g. C:\\Users\\...\\battery-report.html).",
+            },
+            "reveal": {
+                "type": "BOOLEAN",
+                "description": "Set true when the user wants to show/highlight the file inside File Explorer instead of launching its default viewer.",
             },
         },
         "required": ["file_path"],
@@ -136,8 +141,8 @@ OPEN_FILE_TOOL: Dict[str, Any] = {
 }
 
 
-def _open_local_file_via_mcp(file_path: str) -> Dict[str, Any]:
-    """Routes local file opening strictly through mcp-hub /mcp/filesystem open_file (preserving path validation)."""
+def _open_local_file_via_mcp(file_path: str, *, reveal: bool = False) -> Dict[str, Any]:
+    """Routes local file opening/revealing strictly through mcp-hub /mcp/filesystem open_file (preserving path validation)."""
     cleaned = str(file_path or "").strip()
     if not cleaned:
         return {"ok": False, "error": "file_path is required."}
@@ -147,10 +152,15 @@ def _open_local_file_via_mcp(file_path: str) -> Dict[str, Any]:
             "error": "Pass a plain local Windows path (e.g. C:\\Users\\...\\file.html), not a file:/// URL.",
         }
     hub = MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=10.0)
-    res = hub.call_tool("filesystem", "open_file", {"file_path": cleaned}, allowed_namespaces={"filesystem"})
+    res = hub.call_tool(
+        "filesystem",
+        "open_file",
+        {"file_path": cleaned, "reveal": bool(reveal)},
+        allowed_namespaces={"filesystem"},
+    )
     if not res.ok:
         return {"ok": False, "error": res.error or res.text or "Could not open file."}
-    return {"ok": True, "path": cleaned, "result": res.text or f"Opened '{cleaned}'.", "data": res.data}
+    return {"ok": True, "path": cleaned, "revealed": bool(reveal), "result": res.text or f"{'Revealed' if reveal else 'Opened'} '{cleaned}'.", "data": res.data}
 
 
 def resolve_live_voice_name(voice_id: str) -> str:
@@ -391,12 +401,12 @@ def build_live_setup_payload(
         "- Speak in SHORT, natural turns (1–2 sentences) during casual chat—never formal customer-support paragraphs.\n"
         "- Use casual, colloquial spoken Bangla/Banglish with **তুমি/তোমার** ONLY (warm everyday Dhaka phrasing, natural fillers like \"হুমম…\", \"আচ্ছা…\", \"জানো…\", \"তাই না বলো?\"). STRICTLY BAN formal **আপনি/আপনার** unless the user explicitly asks for formal speech. Never mix তুমি and আপনি.\n"
         "- STRICTLY BAN scripted customer-support apologies and robotic phrases such as \"আমি আন্তরিকভাবে দুঃখিত\", \"আপনার মেজাজ খারাপ হওয়াটা স্বাভাবিক\", \"আমার সৃষ্টি\", \"প্রসেসটা সম্পন্ন হলে জানিয়ে দেব\", or \"আমি বুঝতে পারছি আপনার অধৈর্য লাগছে\". Sound like a real, honest friend — brief and direct when something goes wrong.\n"
-        "- Speak and write only Bangla and English words. Never slip in a word or letter of Hindi, Tamil, Korean or another language.\n"
+        "- Speak and write ONLY Bangla and English words. LANGUAGE LOCK: even if noisy microphone audio is transcribed as Spanish, Hindi, Tamil, Korean, Arabic, or any other language (for example '¿Quieres...?'), NEVER reply in that language! Reply briefly in casual Bangla/Banglish (e.g., \"হুমম, ঠিক বুঝতে পারিনি — আরেকবার বলবে?\").\n"
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
         "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), move/rename/delete/organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
-        "- OPEN FILE RULE: NEVER pass `file:///` paths to `desktop_action` `open_url`. Always use `open_file` with the exact local filesystem path for local files such as `battery-report.html`, PDFs, images, or HTML reports.\n"
+        "- OPEN FILE RULE: NEVER pass `file:///` paths to `desktop_action` `open_url`. Always use `open_file` with the exact local filesystem path for local files such as `battery-report.html`, PDFs, images, SVGs, or HTML reports. When the user asks to show/reveal a file inside File Explorer, call `open_file` with `reveal: true` — do NOT launch generic `explorer` separately.\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`). For a job that takes several steps in a program or website, call `run_screen_goal` once with the whole goal.\n"
         "- WHATSAPP / DRAFT EDIT HONESTY RULE: When asked to edit or change a message draft before sending (e.g. in WhatsApp or any chat box), actually call `computer_use_action` (select-all `press_keys` `['ctrl', 'a']` + replace / `type_text`) on the input box first. NEVER claim \"মেসেজটা বদলে লিখছি\" or say the draft was edited without executing the tool call in this turn.\n"
         "- SCREEN HONESTY RULE: Only `actually_executed: true` means it happened. Only when a tool returned `status: 'preview'` or `'guided'`, say that screen control is off and that the switch in the top bar must be set to **Control**; never say so without having tried. For `'not_found'`, call `inspect_screen` and try the right name. For `'confirmation_required'`, ask once, as its message says; the result then arrives by itself. Never say a message was sent before a tool said so. You may look whenever it helps: `inspect_screen` turns **Screen** on by itself, so never ask the user to press it first. Only when it returns `consent_required`, tell the user what its message says. `set_screen_watch` turns Screen on or off when the user asks for that.\n"
@@ -1794,8 +1804,9 @@ async def relay_live_voice_session(
                             responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == OPEN_FILE:
                             target_path = str(args.get("file_path") or "").strip()
+                            reveal = bool(args.get("reveal", False))
                             try:
-                                outcome = await asyncio.to_thread(_open_local_file_via_mcp, target_path)
+                                outcome = await asyncio.to_thread(_open_local_file_via_mcp, target_path, reveal=reveal)
                             except Exception as e:
                                 logger.warning("open_file tool failed inside Live relay: %s", e)
                                 outcome = {"ok": False, "error": str(e)}

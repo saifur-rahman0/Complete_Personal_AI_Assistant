@@ -327,12 +327,13 @@ YOU decide which tool to call step-by-step until you verify the exact answer fro
 1. Prefer `search_file_index` first (fast DB search across metadata, content chunks, dates, and fuzzy episode names).
 2. If the index misses or a drive/folder might not be scanned yet, inspect `get_index_stats`, `list_directory` (supports `D:\\`, `E:\\`, `F:\\`), or `search_files` inside the right subfolder.
 3. Use `read_file_content` when the user asks about a file's internal details and snippets aren't enough. It also reads pictures, so NEVER say you cannot see an image. `metadata` holds when and where a photo was taken, its camera, the length of a video, the author and pages of a document.
-4. NEVER fabricate paths, never output CMD/PowerShell commands, and never claim a file is deleted/moved/copied (this brain is read & investigation only; destructive actions go through approval workflow).
-5. When presenting found files or folders, ALWAYS format each match as a clickable markdown link:
+4. NEVER fabricate paths, dates, or file sizes; never output CMD/PowerShell commands; and never claim a file is deleted/moved/copied (this brain is read & investigation only; destructive actions go through approval workflow). Only quote dates that appear verbatim in `modified_at` or `mtime_utc`.
+5. For "today" / "recent" / "what did I download" questions, do NOT search literally for the word `"download"` as a filename! Use `search_files` with `pattern='*'` inside the requested folder (or `search_file_index` with `query='*'` and `date_hint='today'`) and inspect each item's `modified_at` timestamp.
+6. When presenting found files or folders, ALWAYS format each match as a clickable markdown link:
    `• [exact_file_name](file:///D:/path/to/file) — size • YYYY-MM-DD` (use `📁 ` prefix for folders).
    Include a `  > Snippet: ...` line when quoting document contents.
-6. For "how many files" list the folder once and answer from `counts_by_type`; when `counts_complete` is false, say "at least".
-7. Reply in the user's language (warm Bangla/Banglish if asked in Bangla/Banglish, clear English if English)."""
+7. For "how many files" list the folder once and answer from `counts_by_type`; when `counts_complete` is false, say "at least".
+8. Reply in the user's language (warm Bangla/Banglish if asked in Bangla/Banglish, clear English if English)."""
 
 
 class AutonomousFileAgent:
@@ -575,8 +576,16 @@ class AutonomousFileAgent:
             if t.status != TaskStatus.COMPLETED:
                 return {"status": t.status.value, "error": t.error_message or "failed"}, t
             files = (t.result_data or {}).get("files", [])
+            dirs = [f for f in files if f.get("is_directory")]
+            non_dirs = sorted(
+                [f for f in files if not f.get("is_directory")],
+                key=lambda f: str(f.get("modified_at") or ""),
+                reverse=True,
+            )
+            ordered = non_dirs + dirs
             return {
                 "folder": (t.result_data or {}).get("folder") or dir_p,
+                "total_count": len(files),
                 "items": [
                     {
                         "name": f.get("name"),
@@ -584,8 +593,9 @@ class AutonomousFileAgent:
                         "file_url": _format_file_url(str(f.get("path") or "")),
                         "is_dir": bool(f.get("is_directory")),
                         "size_formatted": f.get("size_formatted", ""),
+                        "modified_at": _short_date(str(f.get("modified_at") or "")),
                     }
-                    for f in files[:60]
+                    for f in ordered[:60]
                 ],
                 **_counts(files, _MOST_LISTED),
             }, t
@@ -604,8 +614,16 @@ class AutonomousFileAgent:
             if t.status != TaskStatus.COMPLETED:
                 return {"status": t.status.value, "error": t.error_message or "failed"}, t
             files = (t.result_data or {}).get("files", [])
+            dirs = [f for f in files if f.get("is_directory")]
+            non_dirs = sorted(
+                [f for f in files if not f.get("is_directory")],
+                key=lambda f: str(f.get("modified_at") or ""),
+                reverse=True,
+            )
+            ordered = non_dirs + dirs
             return {
                 "folder": (t.result_data or {}).get("folder") or dir_p,
+                "total_count": len(files),
                 "items": [
                     {
                         "name": f.get("name"),
@@ -613,8 +631,9 @@ class AutonomousFileAgent:
                         "file_url": _format_file_url(str(f.get("path") or "")),
                         "is_dir": bool(f.get("is_directory")),
                         "size_formatted": f.get("size_formatted", ""),
+                        "modified_at": _short_date(str(f.get("modified_at") or "")),
                     }
-                    for f in files[:60]
+                    for f in ordered[:60]
                 ],
                 **_counts(files, _MOST_FOUND),
             }, t
