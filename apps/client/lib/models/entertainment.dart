@@ -242,6 +242,7 @@ class SeasonModel {
   final String overview;
   final String? releaseDate;
   final int? episodeCount;
+  final String status;
   final List<SeasonPartModel> parts;
   final List<EpisodeModel> episodes;
   final int watchedEpisodes;
@@ -256,6 +257,7 @@ class SeasonModel {
     this.overview = '',
     this.releaseDate,
     this.episodeCount,
+    this.status = 'unknown',
     this.parts = const [],
     this.episodes = const [],
     this.watchedEpisodes = 0,
@@ -271,6 +273,7 @@ class SeasonModel {
         overview: j['overview'] as String? ?? '',
         releaseDate: j['release_date'] as String?,
         episodeCount: (j['episode_count'] as num?)?.toInt(),
+        status: j['status'] as String? ?? 'unknown',
         parts: _objList(j['parts'], SeasonPartModel.fromJson),
         episodes: _objList(j['episodes'], EpisodeModel.fromJson),
         watchedEpisodes: (j['watched_episodes'] as num?)?.toInt() ?? 0,

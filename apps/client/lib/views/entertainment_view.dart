@@ -35,6 +35,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
   final _importListCtrl = TextEditingController(text: 'Imported Watchlist');
   String _importFormat = 'csv';
   String _watchlistStatusTab = 'watching';
+  String _franchiseSearch = '';
 
   EntertainmentController get c => widget.controller;
 
@@ -661,11 +662,16 @@ class _EntertainmentViewState extends State<EntertainmentView> {
       );
     }
 
+    final q = _franchiseSearch.trim().toLowerCase();
+    final filteredFranchises = q.isEmpty
+        ? c.franchises
+        : c.franchises.where((f) => f.name.toLowerCase().contains(q) || (f.universeName ?? '').toLowerCase().contains(q)).toList();
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         HudHeading(
-          title: 'Franchises & Universes',
+          title: 'Franchises & Universes (${c.franchises.length})',
           actions: [
             FilledButton.icon(
               onPressed: _openCreateFranchiseDialog,
@@ -674,8 +680,16 @@ class _EntertainmentViewState extends State<EntertainmentView> {
             ),
           ],
         ),
+        const SizedBox(height: 10),
+        TextField(
+          decoration: const InputDecoration(
+            hintText: 'Search franchises (e.g. DC, John Wick, MCU, Stree)...',
+            prefixIcon: Icon(Icons.search_rounded, size: 18),
+          ),
+          onChanged: (v) => setState(() => _franchiseSearch = v),
+        ),
         const SizedBox(height: 12),
-        if (c.franchises.isEmpty)
+        if (filteredFranchises.isEmpty)
           const HudEmpty(
             icon: Icons.account_tree_outlined,
             message: 'Group sequels, prequels, spin-offs, or shared universes here.',
@@ -684,7 +698,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
           HudGrid(
             minWidth: 250,
             children: [
-              for (final f in c.franchises)
+              for (final f in filteredFranchises)
                 HudCard(
                   onTap: () => c.openFranchise(f.id),
                   child: Column(
@@ -1558,6 +1572,19 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
                           const SizedBox(height: 10),
                           Text(s.overview, style: HudText.body),
                         ],
+                        if (d.franchises.isNotEmpty || d.collections.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final fr in d.franchises)
+                                HudBadge('Franchise: ${fr.name}', color: HudColors.tealSoft),
+                              for (final col in d.collections)
+                                HudBadge('Collection: $col', color: HudColors.steel),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -1626,40 +1653,69 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
           for (final season in d.seasons)
             HudCard(
               margin: const EdgeInsets.only(bottom: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  initiallyExpanded: season.parts.isNotEmpty || season.totalTrackableEpisodes <= 5,
+                  title: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '${season.name} (${season.watchedEpisodes}/${season.totalTrackableEpisodes})',
-                          style: HudText.section,
+                      Text(season.name, style: HudText.section),
+                      if (season.totalTrackableEpisodes > 0)
+                        HudBadge(
+                          '${season.watchedEpisodes}/${season.totalTrackableEpisodes} watched',
+                          color: season.watchedEpisodes == season.totalTrackableEpisodes ? HudColors.green : HudColors.teal,
+                        )
+                      else
+                        HudBadge(
+                          season.status == 'upcoming' ? 'Upcoming' : (season.status == 'completed' ? 'Completed' : 'Ep count unknown'),
+                          color: season.status == 'upcoming' ? HudColors.amber : (season.status == 'completed' ? HudColors.green : HudColors.steel),
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => c.markSeasonWatched(s.id, season.id, true),
-                        child: const Text('Mark Season Watched'),
-                      ),
+                      if (season.releaseDate != null && season.releaseDate!.isNotEmpty)
+                        Text(season.releaseDate!, style: HudText.dim),
+                    ],
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (season.totalTrackableEpisodes > 0)
+                        TextButton(
+                          onPressed: () => c.markSeasonWatched(
+                            s.id,
+                            season.id,
+                            season.watchedEpisodes < season.totalTrackableEpisodes,
+                          ),
+                          child: Text(season.watchedEpisodes < season.totalTrackableEpisodes ? 'Mark Watched' : 'Unwatch'),
+                        ),
                       TextButton(
                         onPressed: () => _promptAddEpisode(c, s.id, season),
                         child: const Text('+ Ep'),
                       ),
                     ],
                   ),
-                  if (season.parts.isNotEmpty)
-                    for (final part in season.parts) ...[
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8, bottom: 4),
-                        child: Text(
-                          '${part.name} (${part.watchedEpisodes}/${part.totalTrackableEpisodes})',
-                          style: HudText.strong.copyWith(color: HudColors.tealSoft),
+                  children: [
+                    if (season.parts.isNotEmpty)
+                      for (final part in season.parts) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6, bottom: 4),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${part.name} (${part.watchedEpisodes}/${part.totalTrackableEpisodes})',
+                              style: HudText.strong.copyWith(color: HudColors.tealSoft),
+                            ),
+                          ),
                         ),
-                      ),
-                      for (final ep in part.episodes) _episodeTile(c, s.id, ep),
-                    ],
-                  for (final ep in season.episodes) _episodeTile(c, s.id, ep),
-                ],
+                        for (final ep in part.episodes) _episodeTile(c, s.id, ep),
+                      ],
+                    for (final ep in season.episodes) _episodeTile(c, s.id, ep),
+                  ],
+                ),
               ),
             ),
         ],
