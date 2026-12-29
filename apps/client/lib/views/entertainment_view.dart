@@ -381,7 +381,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                       c.fetchMedia();
                     }),
                     const SizedBox(width: 8),
-                    _dropFilter('Status', c.filterStatus, watchStatusLabels, (v) {
+                    _dropFilter('Status', c.filterStatus, c.statusLabelsMap, (v) {
                       c.filterStatus = v;
                       c.fetchMedia();
                     }),
@@ -512,25 +512,43 @@ class _EntertainmentViewState extends State<EntertainmentView> {
   // ------------------------------------------------------------------
 
   Widget _buildWatchlist() {
-    final matching = c.mediaItems.where((m) => m.watchStatus == _watchlistStatusTab).toList();
+    final labels = c.statusLabelsMap;
+    final activeSlug = labels.containsKey(_watchlistStatusTab)
+        ? _watchlistStatusTab
+        : (labels.keys.isNotEmpty ? labels.keys.first : 'watching');
+    final matching = c.mediaItems.where((m) => m.watchStatus == activeSlug).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
+        Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Row(
             children: [
-              for (final e in watchStatusLabels.entries) ...[
-                HudTab(
-                  label: e.value,
-                  selected: _watchlistStatusTab == e.key,
-                  onTap: () {
-                    setState(() => _watchlistStatusTab = e.key);
-                  },
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final e in labels.entries) ...[
+                        HudTab(
+                          label: e.value,
+                          selected: activeSlug == e.key,
+                          onTap: () {
+                            setState(() => _watchlistStatusTab = e.key);
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 4),
-              ],
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _openManageStatusesDialog,
+                icon: const Icon(Icons.tune_rounded, size: 16),
+                label: const Text('Manage Statuses'),
+              ),
             ],
           ),
         ),
@@ -538,7 +556,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
           child: matching.isEmpty
               ? HudEmpty(
                   icon: Icons.bookmark_border_rounded,
-                  message: 'No titles marked "${watchStatusLabels[_watchlistStatusTab]}". Open any item to update its status.',
+                  message: 'No titles marked "${labels[activeSlug] ?? activeSlug}". Open any item to update its status.',
                 )
               : ListView(
                   padding: const EdgeInsets.all(16),
@@ -578,6 +596,18 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                 },
               ),
               Expanded(child: Text(detail.franchise.name, style: HudText.page)),
+              HudIconButton(
+                icon: Icons.edit_outlined,
+                tooltip: 'Edit franchise',
+                onTap: () => _openEditFranchiseDialog(detail.franchise),
+              ),
+              HudIconButton(
+                icon: Icons.delete_outline_rounded,
+                tooltip: 'Delete franchise',
+                color: HudColors.red,
+                onTap: () => _confirmDeleteFranchise(detail.franchise),
+              ),
+              const SizedBox(width: 6),
               OutlinedButton.icon(
                 onPressed: () => _openAddMemberDialog(detail.franchise.id),
                 icon: const Icon(Icons.add_rounded, size: 16),
@@ -658,7 +688,14 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                           ),
                         ),
                         HudBadge(m.media.statusLabel, color: statusColor(m.media.watchStatus)),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 4),
+                        HudIconButton(
+                          icon: Icons.close_rounded,
+                          tooltip: 'Remove from franchise',
+                          color: HudColors.textDim,
+                          onTap: () => c.removeFranchiseMember(detail.franchise.id, m.media.id),
+                        ),
+                        const SizedBox(width: 4),
                         const Icon(Icons.drag_handle_rounded, color: HudColors.textDim, size: 18),
                       ],
                     ),
@@ -758,6 +795,18 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                 },
               ),
               Expanded(child: Text(detail.collection.name, style: HudText.page)),
+              HudIconButton(
+                icon: Icons.edit_outlined,
+                tooltip: 'Edit collection',
+                onTap: () => _openEditCollectionDialog(detail.collection),
+              ),
+              HudIconButton(
+                icon: Icons.delete_outline_rounded,
+                tooltip: 'Delete collection',
+                color: HudColors.red,
+                onTap: () => _confirmDeleteCollection(detail.collection),
+              ),
+              const SizedBox(width: 6),
               OutlinedButton.icon(
                 onPressed: () => _openAddCollectionItemDialog(detail.collection.id),
                 icon: const Icon(Icons.add_rounded, size: 16),
@@ -765,15 +814,34 @@ class _EntertainmentViewState extends State<EntertainmentView> {
               ),
             ],
           ),
+          if (detail.collection.description.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(detail.collection.description, style: HudText.dim),
+          ],
           const SizedBox(height: 8),
           Text('${detail.collection.watchedCount}/${detail.collection.totalItems} watched', style: HudText.dim),
           const SizedBox(height: 12),
           for (final m in detail.items)
-            EntertainmentMediaCard(
-              media: m,
-              compactList: true,
-              coverBaseUrl: c.coverBaseUrl,
-              onTap: () => c.openMedia(m.id),
+            Row(
+              children: [
+                Expanded(
+                  child: EntertainmentMediaCard(
+                    media: m,
+                    compactList: true,
+                    coverBaseUrl: c.coverBaseUrl,
+                    onTap: () => c.openMedia(m.id),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8, left: 4),
+                  child: HudIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Remove from collection',
+                    color: HudColors.textDim,
+                    onTap: () => c.removeCollectionItem(detail.collection.id, m.id),
+                  ),
+                ),
+              ],
             ),
         ],
       );
@@ -783,8 +851,14 @@ class _EntertainmentViewState extends State<EntertainmentView> {
       padding: const EdgeInsets.all(16),
       children: [
         HudHeading(
-          title: 'Personal Collections',
+          title: 'Personal Collections (${c.collections.length})',
           actions: [
+            OutlinedButton.icon(
+              onPressed: c.isLoading ? null : c.autoOrganizeCollections,
+              icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+              label: const Text('Auto-Organize'),
+            ),
+            const SizedBox(width: 8),
             FilledButton.icon(
               onPressed: _openCreateCollectionDialog,
               icon: const Icon(Icons.add_rounded, size: 16),
@@ -1264,6 +1338,263 @@ class _EntertainmentViewState extends State<EntertainmentView> {
     descCtrl.dispose();
   }
 
+  Future<void> _openEditFranchiseDialog(FranchiseModel fr) async {
+    final nameCtrl = TextEditingController(text: fr.name);
+    final descCtrl = TextEditingController(text: fr.description);
+    final notesCtrl = TextEditingController(text: fr.notes);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit "${fr.name}"'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Name *')),
+            const SizedBox(height: 8),
+            TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Description')),
+            const SizedBox(height: 8),
+            TextField(controller: notesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      await c.updateFranchise(fr.id, nameCtrl.text.trim(), descCtrl.text.trim(), notesCtrl.text.trim());
+    }
+    nameCtrl.dispose();
+    descCtrl.dispose();
+    notesCtrl.dispose();
+  }
+
+  Future<void> _confirmDeleteFranchise(FranchiseModel fr) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete franchise "${fr.name}"?'),
+        content: const Text('Movies and shows inside stay safely in your library; only this franchise grouping is removed.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(color: HudColors.red)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await c.deleteFranchise(fr.id);
+  }
+
+  Future<void> _openEditCollectionDialog(CollectionModel col) async {
+    final nameCtrl = TextEditingController(text: col.name);
+    final descCtrl = TextEditingController(text: col.description);
+    final notesCtrl = TextEditingController(text: col.notes);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit "${col.name}"'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Name *')),
+            const SizedBox(height: 8),
+            TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Description')),
+            const SizedBox(height: 8),
+            TextField(controller: notesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      await c.updateCollection(col.id, nameCtrl.text.trim(), descCtrl.text.trim(), notesCtrl.text.trim());
+    }
+    nameCtrl.dispose();
+    descCtrl.dispose();
+    notesCtrl.dispose();
+  }
+
+  Future<void> _confirmDeleteCollection(CollectionModel col) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete collection "${col.name}"?'),
+        content: const Text('Media items stay safely in your library; only this collection list is removed.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(color: HudColors.red)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await c.deleteCollection(col.id);
+  }
+
+  Color _parseHexColor(String hex, {Color fallback = HudColors.sky}) {
+    final clean = hex.replaceAll('#', '').trim();
+    final value = int.tryParse(clean.length == 6 ? 'FF$clean' : clean, radix: 16);
+    return value == null ? fallback : Color(value);
+  }
+
+  Future<void> _openManageStatusesDialog() async {
+    const palette = ['#62B8F5', '#2DD4BF', '#34D399', '#FBBF24', '#F87171', '#A78BFA', '#F472B6'];
+    final labelCtrl = TextEditingController();
+    var chosenColor = palette.first;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: c,
+        builder: (context, _) => StatefulBuilder(
+          builder: (context, setD) => AlertDialog(
+            title: const Text('Manage Watch Statuses'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final st in c.statuses)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: _parseHexColor(st.colorHex),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(st.label, style: HudText.body)),
+                            Text(st.slug, style: HudText.dim),
+                            const SizedBox(width: 6),
+                            HudIconButton(
+                              icon: Icons.edit_outlined,
+                              tooltip: 'Rename / recolor',
+                              onTap: () => _openEditStatusDialog(st, palette),
+                            ),
+                            if (!st.isDefault)
+                              HudIconButton(
+                                icon: Icons.delete_outline_rounded,
+                                tooltip: 'Delete status',
+                                color: HudColors.red,
+                                onTap: () => c.deleteWatchStatusDef(st.id),
+                              ),
+                          ],
+                        ),
+                      ),
+                    const Divider(height: 20),
+                    const Text('Add New Status', style: HudText.strong),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: labelCtrl,
+                      decoration: const InputDecoration(hintText: 'e.g. Plan to Download, Waiting for Sequel'),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final hex in palette)
+                          GestureDetector(
+                            onTap: () => setD(() => chosenColor = hex),
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: _parseHexColor(hex),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: chosenColor == hex ? Colors.white : Colors.transparent,
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+              FilledButton(
+                onPressed: () async {
+                  final lbl = labelCtrl.text.trim();
+                  if (lbl.isEmpty) return;
+                  await c.createWatchStatus(lbl, colorHex: chosenColor);
+                  labelCtrl.clear();
+                },
+                child: const Text('Add Status'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    labelCtrl.dispose();
+  }
+
+  Future<void> _openEditStatusDialog(WatchStatusModel st, List<String> palette) async {
+    final lblCtrl = TextEditingController(text: st.label);
+    var colorHex = st.colorHex;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) => AlertDialog(
+          title: Text('Edit "${st.label}"'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: lblCtrl, decoration: const InputDecoration(labelText: 'Label *')),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final hex in palette)
+                    GestureDetector(
+                      onTap: () => setD(() => colorHex = hex),
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: _parseHexColor(hex),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: colorHex == hex ? Colors.white : Colors.transparent,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && lblCtrl.text.trim().isNotEmpty) {
+      await c.updateWatchStatusDef(st.id, lblCtrl.text.trim(), colorHex);
+    }
+    lblCtrl.dispose();
+  }
+
   Future<void> _openAddMemberDialog(String franchiseId) async {
     if (c.mediaItems.isEmpty) return;
     String chosen = c.mediaItems.first.id;
@@ -1354,9 +1685,16 @@ class _ManualMediaForm extends StatefulWidget {
 }
 
 class _ManualMediaFormState extends State<_ManualMediaForm> {
+  static const _seriesTypes = {'tv_series', 'web_series', 'anime', 'tv_show', 'reality_show'};
+  static const _newFranchiseSentinel = '__new_franchise__';
+  static const _newCollectionSentinel = '__new_collection__';
+
   final _title = TextEditingController();
   final _year = TextEditingController();
   final _runtime = TextEditingController();
+  final _director = TextEditingController();
+  final _totalSeasons = TextEditingController();
+  final _epsPerSeason = TextEditingController();
   final _genres = TextEditingController();
   final _industries = TextEditingController();
   final _languages = TextEditingController();
@@ -1365,12 +1703,20 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
   final _overview = TextEditingController();
   String _type = 'movie';
   String _status = 'want_to_watch';
+  String? _franchiseId;
+  String? _collectionId;
+  bool _saving = false;
+
+  bool get _isSeries => _seriesTypes.contains(_type);
 
   @override
   void dispose() {
     _title.dispose();
     _year.dispose();
     _runtime.dispose();
+    _director.dispose();
+    _totalSeasons.dispose();
+    _epsPerSeason.dispose();
     _genres.dispose();
     _industries.dispose();
     _languages.dispose();
@@ -1382,13 +1728,52 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
 
   List<String> _split(String raw) => [for (final s in raw.split(',')) if (s.trim().isNotEmpty) s.trim()];
 
+  Future<String?> _quickCreateDialog(String title, Future<String?> Function(String name, String desc) onCreate) async {
+    final nameCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Name *')),
+            const SizedBox(height: 8),
+            TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Description')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
+        ],
+      ),
+    );
+    String? createdId;
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      createdId = await onCreate(nameCtrl.text.trim(), descCtrl.text.trim());
+    }
+    nameCtrl.dispose();
+    descCtrl.dispose();
+    return createdId;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final c = widget.controller;
+    final labels = c.statusLabelsMap;
+    final statusVal = labels.containsKey(_status) ? _status : (labels.keys.isNotEmpty ? labels.keys.first : 'want_to_watch');
+    final frVal = (_franchiseId != null && c.franchises.any((f) => f.id == _franchiseId)) ? _franchiseId : null;
+    final colVal = (_collectionId != null && c.collections.any((col) => col.id == _collectionId)) ? _collectionId : null;
+
     return HudCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Add Manually', style: HudText.section),
+          Text(
+            _isSeries ? 'Add Series / Show Manually' : 'Add Movie / Media Manually',
+            style: HudText.section,
+          ),
           const SizedBox(height: 10),
           TextField(controller: _title, decoration: const InputDecoration(labelText: 'Title *')),
           const SizedBox(height: 8),
@@ -1406,16 +1791,135 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
                 ),
               ),
               SizedBox(
-                width: 170,
+                width: 175,
                 child: DropdownButtonFormField<String>(
-                  initialValue: _status,
+                  initialValue: statusVal,
                   decoration: const InputDecoration(labelText: 'Watch Status'),
-                  items: [for (final e in watchStatusLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                  onChanged: (v) => setState(() => _status = v ?? 'want_to_watch'),
+                  items: [for (final e in labels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                  onChanged: (v) => setState(() => _status = v ?? statusVal),
                 ),
               ),
-              SizedBox(width: 110, child: TextField(controller: _year, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Year'))),
-              SizedBox(width: 120, child: TextField(controller: _runtime, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Runtime (m)'))),
+              SizedBox(
+                width: 105,
+                child: TextField(
+                  controller: _year,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Year'),
+                ),
+              ),
+              if (!_isSeries) ...[
+                SizedBox(
+                  width: 120,
+                  child: TextField(
+                    controller: _runtime,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Runtime (m)'),
+                  ),
+                ),
+                SizedBox(
+                  width: 190,
+                  child: TextField(
+                    controller: _director,
+                    decoration: const InputDecoration(labelText: 'Director'),
+                  ),
+                ),
+              ] else ...[
+                SizedBox(
+                  width: 125,
+                  child: TextField(
+                    controller: _totalSeasons,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Total Seasons'),
+                  ),
+                ),
+                SizedBox(
+                  width: 135,
+                  child: TextField(
+                    controller: _epsPerSeason,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Eps / Season'),
+                  ),
+                ),
+                SizedBox(
+                  width: 130,
+                  child: TextField(
+                    controller: _runtime,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Ep Runtime (m)'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              SizedBox(
+                width: 260,
+                child: DropdownButtonFormField<String?>(
+                  key: ValueKey('fr_${frVal ?? "none"}_${c.franchises.length}'),
+                  initialValue: frVal,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Add to Franchise (optional)'),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('None (Standalone)')),
+                    for (final f in c.franchises)
+                      DropdownMenuItem<String?>(
+                        value: f.id,
+                        child: Text(f.name, overflow: TextOverflow.ellipsis),
+                      ),
+                    const DropdownMenuItem<String?>(
+                      value: _newFranchiseSentinel,
+                      child: Text('+ New Franchise...'),
+                    ),
+                  ],
+                  onChanged: (v) async {
+                    if (v == _newFranchiseSentinel) {
+                      final newId = await _quickCreateDialog(
+                        'New Franchise',
+                        (n, d) async => (await c.createFranchise(n, d))?.id,
+                      );
+                      if (mounted) setState(() => _franchiseId = newId);
+                    } else {
+                      setState(() => _franchiseId = v);
+                    }
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 260,
+                child: DropdownButtonFormField<String?>(
+                  key: ValueKey('col_${colVal ?? "none"}_${c.collections.length}'),
+                  initialValue: colVal,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Add to Collection (optional)'),
+                  items: [
+                    const DropdownMenuItem<String?>(value: null, child: Text('None')),
+                    for (final col in c.collections)
+                      DropdownMenuItem<String?>(
+                        value: col.id,
+                        child: Text(col.name, overflow: TextOverflow.ellipsis),
+                      ),
+                    const DropdownMenuItem<String?>(
+                      value: _newCollectionSentinel,
+                      child: Text('+ New Collection...'),
+                    ),
+                  ],
+                  onChanged: (v) async {
+                    if (v == _newCollectionSentinel) {
+                      final newId = await _quickCreateDialog(
+                        'New Collection',
+                        (n, d) async => (await c.createCollection(n, d))?.id,
+                      );
+                      if (mounted) setState(() => _collectionId = newId);
+                    } else {
+                      setState(() => _collectionId = v);
+                    }
+                  },
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -1432,26 +1936,71 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
           TextField(controller: _overview, maxLines: 3, decoration: const InputDecoration(labelText: 'Overview')),
           const SizedBox(height: 12),
           FilledButton(
-            onPressed: () async {
-              final title = _title.text.trim();
-              if (title.isEmpty) return;
-              final created = await widget.controller.createMedia({
-                'title': title,
-                'content_type': _type,
-                'overview': _overview.text.trim(),
-                if (int.tryParse(_year.text) != null) 'release_year': int.parse(_year.text),
-                if (int.tryParse(_runtime.text) != null) 'runtime_minutes': int.parse(_runtime.text),
-                'genres': _split(_genres.text),
-                'industries': _split(_industries.text),
-                'languages': _split(_languages.text),
-                'countries': _split(_countries.text),
-                if (_posterUrl.text.trim().isNotEmpty) 'poster_url': _posterUrl.text.trim(),
-                'add_to_watchlist': true,
-                'watchlist_status': _status,
-              });
-              if (created != null) widget.onSaved();
-            },
-            child: const Text('Save to Library'),
+            onPressed: _saving
+                ? null
+                : () async {
+                    final title = _title.text.trim();
+                    if (title.isEmpty) return;
+                    setState(() => _saving = true);
+                    try {
+                      final created = await c.createMedia({
+                        'title': title,
+                        'content_type': _type,
+                        'overview': _overview.text.trim(),
+                        if (int.tryParse(_year.text) != null) 'release_year': int.parse(_year.text),
+                        if (int.tryParse(_runtime.text) != null) 'runtime_minutes': int.parse(_runtime.text),
+                        if (!_isSeries && _director.text.trim().isNotEmpty) 'director': _director.text.trim(),
+                        'genres': _split(_genres.text),
+                        'industries': _split(_industries.text),
+                        'languages': _split(_languages.text),
+                        'countries': _split(_countries.text),
+                        if (_posterUrl.text.trim().isNotEmpty) 'poster_url': _posterUrl.text.trim(),
+                        'add_to_watchlist': true,
+                        'watchlist_status': statusVal,
+                      });
+                      if (created != null) {
+                        final mediaId = created.summary.id;
+                        if (_franchiseId != null) {
+                          await c.addFranchiseMember(_franchiseId!, mediaId);
+                        }
+                        if (_collectionId != null) {
+                          await c.addCollectionItem(_collectionId!, mediaId);
+                        }
+                        if (_isSeries) {
+                          final nSeasons = (int.tryParse(_totalSeasons.text.trim()) ?? 0).clamp(0, 30);
+                          final nEps = (int.tryParse(_epsPerSeason.text.trim()) ?? 0).clamp(0, 100);
+                          final epRuntime = int.tryParse(_runtime.text.trim());
+                          for (var sIdx = 1; sIdx <= nSeasons; sIdx++) {
+                            final sid = await c.addSeason(
+                              mediaId,
+                              sIdx,
+                              'Season $sIdx',
+                              episodeCount: nEps > 0 ? nEps : null,
+                              releaseDate: sIdx == 1 && _year.text.trim().isNotEmpty ? _year.text.trim() : null,
+                              reload: false,
+                            );
+                            if (sid != null && nEps > 0) {
+                              for (var eIdx = 1; eIdx <= nEps; eIdx++) {
+                                await c.addEpisode(
+                                  mediaId,
+                                  sid,
+                                  eIdx,
+                                  'Episode $eIdx',
+                                  runtime: epRuntime,
+                                  reload: false,
+                                );
+                              }
+                            }
+                          }
+                        }
+                        await c.refreshAll();
+                        widget.onSaved();
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
+                  },
+            child: Text(_saving ? 'Saving...' : 'Save to Library'),
           ),
         ],
       ),
@@ -1614,7 +2163,7 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
-                  for (final e in watchStatusLabels.entries)
+                  for (final e in c.statusLabelsMap.entries)
                     ChoiceChip(
                       label: Text(e.value),
                       selected: s.watchStatus == e.key,

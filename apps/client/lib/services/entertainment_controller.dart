@@ -20,6 +20,7 @@ class EntertainmentController extends ChangeNotifier {
   int mediaTotalPages = 1;
 
   List<EntertainmentTaxonomy> taxonomies = [];
+  List<WatchStatusModel> statuses = [];
   List<FranchiseModel> franchises = [];
   List<CollectionModel> collections = [];
   List<WatchHistoryModel> history = [];
@@ -55,6 +56,10 @@ class EntertainmentController extends ChangeNotifier {
   List<String> taxNames(String category) =>
       [for (final t in taxonomies) if (t.category == category) t.name];
 
+  Map<String, String> get statusLabelsMap => statuses.isNotEmpty
+      ? {for (final s in statuses) s.slug: s.label}
+      : watchStatusLabels;
+
   Future<void> refreshAll() async {
     isLoading = true;
     error = null;
@@ -67,6 +72,7 @@ class EntertainmentController extends ChangeNotifier {
         _request('GET', 'entertainment/collections'),
         _request('GET', 'entertainment/reminders'),
         _request('GET', 'entertainment/tmdb/status'),
+        _request('GET', 'entertainment/statuses'),
       ]);
       if (_disposed) return;
       dashboard = DashboardModel.fromJson(results[0] as Map<String, dynamic>);
@@ -87,6 +93,10 @@ class EntertainmentController extends ChangeNotifier {
           EntertainmentReminderModel.fromJson(x as Map<String, dynamic>),
       ];
       tmdbConfigured = (results[5] as Map<String, dynamic>)['configured'] as bool? ?? false;
+      statuses = [
+        for (final x in results[6] as List<dynamic>)
+          WatchStatusModel.fromJson(x as Map<String, dynamic>),
+      ];
       await fetchMedia();
     } catch (e) {
       error = 'Could not load entertainment library: $e';
@@ -273,18 +283,27 @@ class EntertainmentController extends ChangeNotifier {
   }
 
   // Seasons / Optional Parts / Episodes
-  Future<void> addSeason(String mediaId, int number, String name, {int? episodeCount, String? releaseDate}) async {
+  Future<String?> addSeason(
+    String mediaId,
+    int number,
+    String name, {
+    int? episodeCount,
+    String? releaseDate,
+    bool reload = true,
+  }) async {
     try {
-      await _request('POST', 'entertainment/media/$mediaId/seasons', body: {
+      final res = await _request('POST', 'entertainment/media/$mediaId/seasons', body: {
         'season_number': number,
         'name': name,
         'episode_count': ?episodeCount,
         'release_date': ?releaseDate,
-      });
-      await openMedia(mediaId);
+      }) as Map<String, dynamic>;
+      if (reload) await openMedia(mediaId);
+      return res['id'] as String?;
     } catch (e) {
       error = 'Could not add season: $e';
       _notify();
+      return null;
     }
   }
 
@@ -320,7 +339,15 @@ class EntertainmentController extends ChangeNotifier {
     }
   }
 
-  Future<void> addEpisode(String mediaId, String seasonId, int epNumber, String name, {String? partId, int? runtime}) async {
+  Future<void> addEpisode(
+    String mediaId,
+    String seasonId,
+    int epNumber,
+    String name, {
+    String? partId,
+    int? runtime,
+    bool reload = true,
+  }) async {
     try {
       await _request('POST', 'entertainment/seasons/$seasonId/episodes', body: {
         'episode_number': epNumber,
@@ -328,7 +355,7 @@ class EntertainmentController extends ChangeNotifier {
         'part_id': ?partId,
         'runtime_minutes': ?runtime,
       });
-      await openMedia(mediaId);
+      if (reload) await openMedia(mediaId);
     } catch (e) {
       error = 'Could not add episode: $e';
       _notify();
@@ -358,12 +385,50 @@ class EntertainmentController extends ChangeNotifier {
   }
 
   // Franchises & Orders
-  Future<void> createFranchise(String name, String description) async {
+  Future<FranchiseModel?> createFranchise(String name, String description) async {
     try {
-      await _request('POST', 'entertainment/franchises', body: {'name': name, 'description': description});
+      final res = await _request('POST', 'entertainment/franchises', body: {'name': name, 'description': description}) as Map<String, dynamic>;
+      final created = FranchiseModel.fromJson(res);
       await refreshAll();
+      return created;
     } catch (e) {
       error = 'Could not create franchise: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<void> updateFranchise(String franchiseId, String name, String description, String notes) async {
+    try {
+      await _request('PATCH', 'entertainment/franchises/$franchiseId', body: {'name': name, 'description': description, 'notes': notes});
+      notice = 'Updated franchise.';
+      await openFranchise(franchiseId);
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not update franchise: $e';
+      _notify();
+    }
+  }
+
+  Future<void> deleteFranchise(String franchiseId) async {
+    try {
+      await _request('DELETE', 'entertainment/franchises/$franchiseId');
+      selectedFranchise = null;
+      notice = 'Deleted franchise.';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not delete franchise: $e';
+      _notify();
+    }
+  }
+
+  Future<void> removeFranchiseMember(String franchiseId, String mediaId) async {
+    try {
+      final res = await _request('DELETE', 'entertainment/franchises/$franchiseId/members/$mediaId') as Map<String, dynamic>;
+      selectedFranchise = FranchiseDetailModel.fromJson(res);
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not remove from franchise: $e';
       _notify();
     }
   }
@@ -404,12 +469,101 @@ class EntertainmentController extends ChangeNotifier {
   }
 
   // Collections
-  Future<void> createCollection(String name, String description) async {
+  Future<CollectionModel?> createCollection(String name, String description) async {
     try {
-      await _request('POST', 'entertainment/collections', body: {'name': name, 'description': description});
+      final res = await _request('POST', 'entertainment/collections', body: {'name': name, 'description': description}) as Map<String, dynamic>;
+      final created = CollectionModel.fromJson(res);
       await refreshAll();
+      return created;
     } catch (e) {
       error = 'Could not create collection: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<void> updateCollection(String collectionId, String name, String description, String notes) async {
+    try {
+      await _request('PATCH', 'entertainment/collections/$collectionId', body: {'name': name, 'description': description, 'notes': notes});
+      notice = 'Updated collection.';
+      await openCollection(collectionId);
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not update collection: $e';
+      _notify();
+    }
+  }
+
+  Future<void> deleteCollection(String collectionId) async {
+    try {
+      await _request('DELETE', 'entertainment/collections/$collectionId');
+      selectedCollection = null;
+      notice = 'Deleted collection.';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not delete collection: $e';
+      _notify();
+    }
+  }
+
+  Future<void> removeCollectionItem(String collectionId, String mediaId) async {
+    try {
+      final res = await _request('DELETE', 'entertainment/collections/$collectionId/items/$mediaId') as Map<String, dynamic>;
+      selectedCollection = CollectionDetailModel.fromJson(res);
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not remove from collection: $e';
+      _notify();
+    }
+  }
+
+  Future<void> autoOrganizeCollections() async {
+    isLoading = true;
+    error = null;
+    _notify();
+    try {
+      final res = await _request('POST', 'entertainment/collections/auto-organize') as Map<String, dynamic>;
+      notice = res['message'] as String? ?? 'Collections updated.';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not auto-organize collections: $e';
+      _notify();
+    } finally {
+      isLoading = false;
+      _notify();
+    }
+  }
+
+  // Customizable Watch Statuses
+  Future<void> createWatchStatus(String label, {String colorHex = '#62B8F5'}) async {
+    try {
+      await _request('POST', 'entertainment/statuses', body: {'label': label, 'color_hex': colorHex});
+      notice = 'Added status "$label".';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not add status: $e';
+      _notify();
+    }
+  }
+
+  Future<void> updateWatchStatusDef(String statusId, String label, String colorHex) async {
+    try {
+      await _request('PATCH', 'entertainment/statuses/$statusId', body: {'label': label, 'color_hex': colorHex});
+      notice = 'Updated status "$label".';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not update status: $e';
+      _notify();
+    }
+  }
+
+  Future<void> deleteWatchStatusDef(String statusId) async {
+    try {
+      await _request('DELETE', 'entertainment/statuses/$statusId');
+      notice = 'Deleted status.';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not delete status: $e';
       _notify();
     }
   }

@@ -42,6 +42,33 @@ const Map<String, String> relationshipLabels = {
   'part_of': 'Part Of',
 };
 
+class WatchStatusModel {
+  final String id;
+  final String slug;
+  final String label;
+  final String colorHex;
+  final int sortOrder;
+  final bool isDefault;
+
+  const WatchStatusModel({
+    required this.id,
+    required this.slug,
+    required this.label,
+    this.colorHex = '#62B8F5',
+    this.sortOrder = 0,
+    this.isDefault = false,
+  });
+
+  factory WatchStatusModel.fromJson(Map<String, dynamic> j) => WatchStatusModel(
+        id: j['id'] as String? ?? '',
+        slug: j['slug'] as String? ?? '',
+        label: j['label'] as String? ?? '',
+        colorHex: j['color_hex'] as String? ?? '#62B8F5',
+        sortOrder: (j['sort_order'] as num?)?.toInt() ?? 0,
+        isDefault: j['is_default'] as bool? ?? false,
+      );
+}
+
 class EntertainmentTaxonomy {
   final String id;
   final String category;
@@ -555,6 +582,7 @@ class CollectionModel {
   final String id;
   final String name;
   final String description;
+  final String notes;
   final int totalItems;
   final int watchedCount;
   final double? completionPct;
@@ -563,6 +591,7 @@ class CollectionModel {
     required this.id,
     required this.name,
     this.description = '',
+    this.notes = '',
     this.totalItems = 0,
     this.watchedCount = 0,
     this.completionPct,
@@ -572,6 +601,7 @@ class CollectionModel {
         id: j['id'] as String? ?? '',
         name: j['name'] as String? ?? '',
         description: j['description'] as String? ?? '',
+        notes: j['notes'] as String? ?? '',
         totalItems: (j['total_items'] as num?)?.toInt() ?? 0,
         watchedCount: (j['watched_count'] as num?)?.toInt() ?? 0,
         completionPct: (j['completion_pct'] as num?)?.toDouble(),
