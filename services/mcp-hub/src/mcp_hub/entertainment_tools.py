@@ -508,7 +508,7 @@ def _link_tmdb(a: LinkTmdbArgs, correlation_id: Optional[str] = None) -> Dict[st
 
 def _bulk_sync_tmdb(a: BulkTmdbSyncArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
     res = _call("POST", "/tmdb/bulk-sync", body=a.model_dump(), correlation_id=correlation_id, timeout=120.0)
-    msg = (
+    msg = res.get("message") or (
         f"TMDb sync done: {res.get('synced', 0)} synced, {res.get('unmatched', 0)} unmatched, "
         f"{res.get('errors', 0)} errors, {res.get('remaining', 0)} remaining."
     )

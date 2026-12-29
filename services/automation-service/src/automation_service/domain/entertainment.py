@@ -9,10 +9,11 @@ import json
 import math
 import random
 import re
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from automation_service.domain.entertainment_covers import CoverStorage, cover_storage, is_local_cover_url
-from automation_service.integrations.tmdb import TmdbClient, TmdbNotConfiguredError
+from automation_service.integrations.tmdb import TmdbClient, TmdbNotConfiguredError, TmdbUnreachableError
 from automation_service.repository.sqlite_entertainment import (
     SqliteEntertainmentRepository,
     sqlite_entertainment,
@@ -1652,26 +1653,53 @@ class EntertainmentService:
         synced = 0
         unmatched = 0
         errors = 0
+        processed = 0
+        consecutive_unreachable = 0
+        stopped_early = False
+        stop_reason = ""
+        time_budget_s = 45.0
+        started = time.monotonic()
         for row in batch:
+            if processed > 0 and (time.monotonic() - started) >= time_budget_s:
+                stopped_early = True
+                stop_reason = f"Reached {int(time_budget_s)}s batch time budget."
+                break
+            processed += 1
             try:
                 res = self.auto_sync_media_from_tmdb(row["id"], user_id=user_id)
+                consecutive_unreachable = 0
                 if res.synced:
                     synced += 1
                 else:
                     unmatched += 1
                     self.repo.set_cache(f"tmdb_unmatched:{row['id']}", {"reason": res.message}, ttl_seconds=7 * 86400)
+            except TmdbUnreachableError as exc:
+                errors += 1
+                consecutive_unreachable += 1
+                if consecutive_unreachable >= 2:
+                    stopped_early = True
+                    stop_reason = str(exc)
+                    break
             except Exception:
+                consecutive_unreachable = 0
                 errors += 1
 
-        remaining = max(0, len(candidates) - len(batch))
+        remaining = max(0, len(candidates) - processed)
+        msg = (
+            f"TMDb sync done: {synced} synced, {unmatched} unmatched, {errors} errors, {remaining} remaining."
+            if not stopped_early
+            else f"TMDb sync paused early ({stop_reason}) — {synced} synced, {unmatched} unmatched, {errors} errors, {remaining} remaining."
+        )
         return {
-            "processed": len(batch),
+            "processed": processed,
             "synced": synced,
             "unmatched": unmatched,
             "errors": errors,
             "skipped_already_linked": skipped,
             "skipped_previously_unmatched": skipped_cached_unmatched,
             "remaining": remaining,
+            "stopped_early": stopped_early,
+            "message": msg,
         }
 
     # ------------------------------------------------------------------

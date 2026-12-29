@@ -711,3 +711,34 @@ def test_bulk_sync_tmdb_skips_cached_unmatched_titles(tmp_path: Path):
     assert r2["remaining"] == 0
 
 
+def test_tmdb_unreachable_stops_bulk_sync_early_without_caching_unmatched(tmp_path: Path):
+    from automation_service.integrations.tmdb import TmdbUnreachableError
+
+    def failing_handler(url: str, params: Dict[str, Any], headers: Dict[str, str]):
+        raise httpx.ReadTimeout("timed out")
+
+    repo = SqliteEntertainmentRepository(db_path=tmp_path / "offline.db")
+    tmdb = TmdbClient(repo, api_key="test-key", client_factory=lambda: _FakeClient(failing_handler))
+    svc = EntertainmentService(repo=repo, tmdb_client=tmdb)
+
+    # Interactive search raises TmdbUnreachableError clearly
+    with pytest.raises(TmdbUnreachableError):
+        tmdb.search("Dune")
+
+    m1 = svc.create_media(MediaCreate(title="Dune"))
+    m2 = svc.create_media(MediaCreate(title="Interstellar"))
+    m3 = svc.create_media(MediaCreate(title="Arrival"))
+
+    res = svc.bulk_sync_tmdb(limit=10, only_unlinked=True)
+    assert res["stopped_early"] is True
+    assert res["processed"] == 2
+    assert res["errors"] == 2
+    assert res["unmatched"] == 0
+    assert res["remaining"] == 1
+    assert "unreachable" in res["message"].lower() or "timed out" in res["message"].lower()
+    # Must NOT poison tmdb_unmatched cache on network failures
+    for mid in (m1.id, m2.id, m3.id):
+        assert repo.get_cache(f"tmdb_unmatched:{mid}") is None
+
+
+

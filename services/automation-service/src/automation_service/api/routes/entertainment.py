@@ -14,7 +14,7 @@ from automation_service.domain.entertainment import (
     entertainment_service,
 )
 from automation_service.domain.entertainment_covers import cover_storage
-from automation_service.integrations.tmdb import TmdbApiError, TmdbNotConfiguredError
+from automation_service.integrations.tmdb import TmdbApiError, TmdbNotConfiguredError, TmdbUnreachableError
 from contracts.entertainment.models import (
     AnalyticsResponse,
     BulkEpisodeWatchRequest,
@@ -96,6 +96,8 @@ def _handle(fn):
     except DuplicateMediaError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except TmdbNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except TmdbUnreachableError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     except TmdbApiError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))

@@ -17,13 +17,19 @@ router = APIRouter(prefix="/api/v1/entertainment", tags=["entertainment"])
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _COVER_FILE_RE = re.compile(r"^[a-z0-9_-]{3,80}\.(jpg|jpeg|png|webp|gif)$")
 _READ_TIMEOUT_S = 10.0
+_TMDB_TIMEOUT_S = 25.0
 _WRITE_TIMEOUT_S = 30.0
 _BULK_TIMEOUT_S = 120.0
+_TMDB_PATHS = {
+    "entertainment/tmdb/search",
+    "entertainment/tmdb/find",
+}
 _BULK_PATHS = {
     "entertainment/import/confirm",
     "entertainment/import/preview",
     "entertainment/covers/backfill",
     "entertainment/tmdb/bulk-sync",
+    "entertainment/collections/auto-organize",
 }
 
 
@@ -52,7 +58,12 @@ async def _forward_ent(request: Request, subpath: str) -> Any:
     if uid:
         headers["X-User-Id"] = uid
 
-    timeout = _BULK_TIMEOUT_S if target_path in _BULK_PATHS else (_READ_TIMEOUT_S if is_read else _WRITE_TIMEOUT_S)
+    timeout = (
+        _BULK_TIMEOUT_S
+        if target_path in _BULK_PATHS
+        else (_TMDB_TIMEOUT_S if target_path in _TMDB_PATHS else (_READ_TIMEOUT_S if is_read else _WRITE_TIMEOUT_S))
+    )
+    retries = 0 if target_path in _TMDB_PATHS else (2 if is_read else 0)
     try:
         response = await proxy_request(
             settings.AUTOMATION_SERVICE_URL,
@@ -62,7 +73,7 @@ async def _forward_ent(request: Request, subpath: str) -> Any:
             json_body=body,
             headers=headers or None,
             timeout=timeout,
-            retries=2 if is_read else 0,
+            retries=retries,
         )
     except httpx.HTTPError as exc:
         detail_msg = f"{type(exc).__name__}: {exc}".rstrip(": ")

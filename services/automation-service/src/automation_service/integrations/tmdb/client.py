@@ -30,6 +30,13 @@ class TmdbApiError(RuntimeError):
     """Raised when TMDb returns an unrecoverable API error."""
 
 
+class TmdbUnreachableError(TmdbApiError):
+    """Raised when TMDb cannot be reached (offline, DNS failure, or read/connect timeout)."""
+
+
+_NETWORK_EXC = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout, httpx.NetworkError)
+
+
 class TmdbClient:
     def __init__(
         self,
@@ -49,7 +56,7 @@ class TmdbClient:
         self._image_base = (image_base_url or settings.TMDB_IMAGE_BASE_URL or "https://image.tmdb.org/t/p").rstrip("/")
         self._cache_ttl = cache_ttl_seconds if cache_ttl_seconds is not None else int(settings.TMDB_CACHE_TTL_SECONDS)
         self._client_factory = client_factory or (
-            lambda: httpx.Client(verify=shared_ssl_context(), timeout=12.0)
+            lambda: httpx.Client(verify=shared_ssl_context(), timeout=8.0)
         )
 
     @property
@@ -61,7 +68,14 @@ class TmdbClient:
             return None
         return f"{self._image_base}/{size}{path}" if path.startswith("/") else path
 
-    def _get_json(self, endpoint: str, params: Optional[Dict[str, Any]] = None, *, use_cache: bool = True) -> Dict[str, Any]:
+    def _get_json(
+        self,
+        endpoint: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        use_cache: bool = True,
+        max_retries: int = 2,
+    ) -> Dict[str, Any]:
         if not self.is_configured:
             raise TmdbNotConfiguredError(
                 "TMDb credentials are not configured. Set TMDB_API_KEY or TMDB_READ_ACCESS_TOKEN in .env on the backend."
@@ -80,20 +94,26 @@ class TmdbClient:
             req_params["api_key"] = self._api_key.strip()
 
         url = f"{self._base_url}/{endpoint.lstrip('/')}"
+        attempts = max(1, int(max_retries))
         last_err: Optional[Exception] = None
-        for attempt in range(3):
+        network_failed = False
+        for attempt in range(attempts):
             try:
                 with self._client_factory() as client:
                     resp = client.get(url, params=req_params, headers=headers)
                 if resp.status_code == 429:
-                    wait = min(4.0, 0.5 * (2**attempt))
+                    wait = min(3.0, 0.5 * (2**attempt))
                     logger.warning("TMDb HTTP 429 on %s; backing off %.1fs", endpoint, wait)
-                    time.sleep(wait)
+                    if attempt < attempts - 1:
+                        time.sleep(wait)
                     last_err = TmdbApiError("TMDb rate limit exceeded (429).")
+                    network_failed = False
                     continue
                 if resp.status_code >= 500:
                     last_err = TmdbApiError(f"TMDb server error ({resp.status_code}).")
-                    time.sleep(0.3 * (attempt + 1))
+                    network_failed = False
+                    if attempt < attempts - 1:
+                        time.sleep(0.3 * (attempt + 1))
                     continue
                 if resp.status_code >= 400:
                     raise TmdbApiError(f"TMDb request failed ({resp.status_code}).")
@@ -101,10 +121,20 @@ class TmdbClient:
                 if use_cache and isinstance(data, dict):
                     self._repo.set_cache(cache_key, data, ttl_seconds=self._cache_ttl)
                 return data
+            except _NETWORK_EXC as exc:
+                last_err = exc
+                network_failed = True
+                if attempt < attempts - 1:
+                    time.sleep(0.25 * (attempt + 1))
             except (httpx.HTTPError, ValueError) as exc:
                 last_err = exc
-                if attempt < 2:
-                    time.sleep(0.3 * (attempt + 1))
+                network_failed = False
+                if attempt < attempts - 1:
+                    time.sleep(0.25 * (attempt + 1))
+        if network_failed:
+            raise TmdbUnreachableError(
+                f"TMDb is currently unreachable or timed out ({type(last_err).__name__}). Check your internet connection and try again."
+            )
         raise TmdbApiError(f"TMDb request failed after retries: {last_err}")
 
     def _infer_content_type(self, media_type: str, genres: List[str], orig_lang: Optional[str]) -> ContentType:
