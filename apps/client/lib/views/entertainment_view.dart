@@ -1470,6 +1470,11 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
               onTap: () => c.toggleFavorite(s.id),
             ),
             HudIconButton(
+              icon: Icons.edit_outlined,
+              tooltip: 'Edit media',
+              onTap: () => _promptEditMedia(c, d),
+            ),
+            HudIconButton(
               icon: Icons.image_outlined,
               tooltip: 'Save cover pic',
               onTap: () => _promptSaveCover(c, s.id),
@@ -1704,6 +1709,129 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
         subtitle: ep.runtimeMinutes != null ? Text('${ep.runtimeMinutes}m', style: HudText.dim) : null,
         onChanged: (v) => c.setEpisodeWatched(mediaId, ep.id, v ?? false),
       );
+
+  Future<void> _promptEditMedia(EntertainmentController c, MediaDetailModel d) async {
+    final s = d.summary;
+    final titleCtrl = TextEditingController(text: s.title);
+    final origTitleCtrl = TextEditingController(text: s.originalTitle ?? '');
+    final yearCtrl = TextEditingController(text: s.releaseYear?.toString() ?? '');
+    final dateCtrl = TextEditingController(text: s.releaseDate ?? '');
+    final runtimeCtrl = TextEditingController(text: s.runtimeMinutes?.toString() ?? '');
+    final directorCtrl = TextEditingController(text: d.director ?? '');
+    final origLangCtrl = TextEditingController(text: s.originalLanguage ?? '');
+    final genresCtrl = TextEditingController(text: s.genres.join(', '));
+    final industriesCtrl = TextEditingController(text: s.industries.join(', '));
+    final languagesCtrl = TextEditingController(text: s.languages.join(', '));
+    final countriesCtrl = TextEditingController(text: s.countries.join(', '));
+    final posterCtrl = TextEditingController(text: s.posterUrl ?? '');
+    final backdropCtrl = TextEditingController(text: s.backdropUrl ?? '');
+    final overviewCtrl = TextEditingController(text: s.overview);
+    var selectedType = s.contentType;
+
+    List<String> splitCsv(String raw) => [for (final x in raw.split(',')) if (x.trim().isNotEmpty) x.trim()];
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) => AlertDialog(
+          title: Text('Edit "${s.title}"'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Title *')),
+                  const SizedBox(height: 8),
+                  TextField(controller: origTitleCtrl, decoration: const InputDecoration(labelText: 'Original Title')),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    initialValue: contentTypeLabels.containsKey(selectedType) ? selectedType : 'movie',
+                    decoration: const InputDecoration(labelText: 'Content Type'),
+                    items: [for (final e in contentTypeLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                    onChanged: (v) => setD(() => selectedType = v ?? selectedType),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: TextField(controller: yearCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Release Year'))),
+                      const SizedBox(width: 8),
+                      Expanded(child: TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'Release Date (YYYY-MM-DD)'))),
+                      const SizedBox(width: 8),
+                      Expanded(child: TextField(controller: runtimeCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Runtime (min)'))),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: TextField(controller: directorCtrl, decoration: const InputDecoration(labelText: 'Director / Creator'))),
+                      const SizedBox(width: 8),
+                      Expanded(child: TextField(controller: origLangCtrl, decoration: const InputDecoration(labelText: 'Original Language'))),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(controller: genresCtrl, decoration: const InputDecoration(labelText: 'Genres (comma separated)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: industriesCtrl, decoration: const InputDecoration(labelText: 'Industries (comma separated)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: languagesCtrl, decoration: const InputDecoration(labelText: 'Languages (comma separated)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: countriesCtrl, decoration: const InputDecoration(labelText: 'Countries (comma separated)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: posterCtrl, decoration: const InputDecoration(labelText: 'Cover / Poster URL (saved locally)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: backdropCtrl, decoration: const InputDecoration(labelText: 'Backdrop URL (saved locally)')),
+                  const SizedBox(height: 8),
+                  TextField(controller: overviewCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Overview')),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save Changes')),
+          ],
+        ),
+      ),
+    );
+
+    if (ok == true && titleCtrl.text.trim().isNotEmpty) {
+      final body = <String, dynamic>{
+        'title': titleCtrl.text.trim(),
+        'content_type': selectedType,
+        'original_title': origTitleCtrl.text.trim().isEmpty ? null : origTitleCtrl.text.trim(),
+        'release_date': dateCtrl.text.trim().isEmpty ? null : dateCtrl.text.trim(),
+        'release_year': int.tryParse(yearCtrl.text.trim()),
+        'runtime_minutes': int.tryParse(runtimeCtrl.text.trim()),
+        'director': directorCtrl.text.trim().isEmpty ? null : directorCtrl.text.trim(),
+        'original_language': origLangCtrl.text.trim().isEmpty ? null : origLangCtrl.text.trim(),
+        'genres': splitCsv(genresCtrl.text),
+        'industries': splitCsv(industriesCtrl.text),
+        'languages': splitCsv(languagesCtrl.text),
+        'countries': splitCsv(countriesCtrl.text),
+        'overview': overviewCtrl.text.trim(),
+        if (posterCtrl.text.trim().isNotEmpty) 'poster_url': posterCtrl.text.trim(),
+        if (backdropCtrl.text.trim().isNotEmpty) 'backdrop_url': backdropCtrl.text.trim(),
+        'mark_manual': true,
+      };
+      await c.updateMedia(s.id, body);
+    }
+
+    titleCtrl.dispose();
+    origTitleCtrl.dispose();
+    yearCtrl.dispose();
+    dateCtrl.dispose();
+    runtimeCtrl.dispose();
+    directorCtrl.dispose();
+    origLangCtrl.dispose();
+    genresCtrl.dispose();
+    industriesCtrl.dispose();
+    languagesCtrl.dispose();
+    countriesCtrl.dispose();
+    posterCtrl.dispose();
+    backdropCtrl.dispose();
+    overviewCtrl.dispose();
+  }
 
   Future<void> _promptSaveCover(EntertainmentController c, String mediaId) async {
     final urlCtrl = TextEditingController();

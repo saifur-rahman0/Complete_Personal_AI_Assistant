@@ -163,5 +163,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Part 1 (1/2)'), findsOneWidget);
     expect(find.text('Watch E2'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Edit media'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit "Attack on Titan"'), findsOneWidget);
+    expect(find.text('Save Changes'), findsOneWidget);
   });
 }
