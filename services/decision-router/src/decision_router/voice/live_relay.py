@@ -1691,18 +1691,90 @@ async def relay_live_voice_session(
                                 })
                             responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == MANAGE_ENTERTAINMENT:
-                            with agent_activity(AgentRole.SCHEDULER_AGENT.value, entertainment_title(args)) as activity:
-                                outcome = await _change_once(fn_name, args, lambda: run_entertainment(args))
-                                activity.summary, activity.failed = outcome["message"][:300], not outcome["ok"]
-                            logger.info("Live manage_entertainment: %s ok=%s", args.get("operation"), outcome["ok"])
-                            if outcome["ok"] and not is_reading_entertainment(args) and not outcome.get("already_done"):
-                                await client_ws.send_json({
-                                    "type": "action_result",
-                                    "command": entertainment_title(args),
-                                    "text": outcome["message"],
-                                    "task": None,
-                                })
-                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                            ent_op = str(args.get("operation") or "").strip().lower()
+                            if ent_op in ("bulk_sync_tmdb", "backfill_covers", "auto_organize_collections"):
+                                # Run detached in _RUNNING_DELEGATES so turning Speak OFF never cancels the job.
+                                # Use a brain_* task_id so agent_orchestrator.list_status() keeps it marked working
+                                # and register in live_workflow_registry so Jarvis never forgets it across turns.
+                                job_label = entertainment_title(args)
+                                wid = f"brain_ent_{uuid4().hex[:8]}"
+                                agent_orchestrator.mark_worker_started(
+                                    AgentRole.SCHEDULER_AGENT.value,
+                                    task_id=wid,
+                                    task_title=job_label,
+                                )
+                                live_workflow_registry.start(wid, AgentRole.SCHEDULER_AGENT.value, job_label)
+                                _ent_args_copy = dict(args)
+
+                                async def _run_ent_bg(
+                                    _a: Dict[str, Any] = _ent_args_copy,
+                                    _lbl: str = job_label,
+                                    _wid: str = wid,
+                                ) -> None:
+                                    try:
+                                        res = await asyncio.to_thread(run_entertainment, _a)
+                                        ok_flag = bool(res["ok"])
+                                        msg_txt = str(res["message"])[:300]
+                                        agent_orchestrator.mark_worker_finished(
+                                            AgentRole.SCHEDULER_AGENT.value,
+                                            summary=msg_txt,
+                                            failed=not ok_flag,
+                                        )
+                                        live_workflow_registry.finish(
+                                            _wid, "completed" if ok_flag else "failed", msg_txt
+                                        )
+                                        logger.info("Background manage_entertainment done: %s ok=%s", _lbl, ok_flag)
+                                        try:
+                                            await client_ws.send_json({
+                                                "type": "task_completed",
+                                                "workflow_id": _wid,
+                                                "agent": AgentRole.SCHEDULER_AGENT.value,
+                                                "ok": ok_flag,
+                                                "text": msg_txt,
+                                            })
+                                            live_workflow_registry.mark_delivered(_wid)
+                                        except Exception:
+                                            pass
+                                    except asyncio.CancelledError:
+                                        agent_orchestrator.mark_worker_finished(
+                                            AgentRole.SCHEDULER_AGENT.value,
+                                            summary=f"Stopped: {_lbl}",
+                                            failed=True,
+                                        )
+                                        live_workflow_registry.finish(_wid, "cancelled", f"Stopped: {_lbl}")
+                                        raise
+                                    except Exception as exc:
+                                        err_txt = f"Failed: {str(exc)[:200]}"
+                                        agent_orchestrator.mark_worker_finished(
+                                            AgentRole.SCHEDULER_AGENT.value,
+                                            summary=err_txt,
+                                            failed=True,
+                                        )
+                                        live_workflow_registry.finish(_wid, "failed", err_txt)
+
+                                bg_task = asyncio.create_task(_run_ent_bg())
+                                _RUNNING_DELEGATES.add(bg_task)
+                                bg_task.add_done_callback(_RUNNING_DELEGATES.discard)
+                                outcome = {
+                                    "ok": True,
+                                    "status": "running",
+                                    "workflow_id": wid,
+                                    "message": f"Started '{job_label}' in the background (id={wid}). It stays active on the Agents tab even if Speak is turned off.",
+                                }
+                                responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                            else:
+                                with agent_activity(AgentRole.SCHEDULER_AGENT.value, entertainment_title(args)) as activity:
+                                    outcome = await _change_once(fn_name, args, lambda: run_entertainment(args))
+                                    activity.summary, activity.failed = outcome["message"][:300], not outcome["ok"]
+                                logger.info("Live manage_entertainment: %s ok=%s", args.get("operation"), outcome["ok"])
+                                if outcome["ok"] and not is_reading_entertainment(args) and not outcome.get("already_done"):
+                                    await client_ws.send_json({
+                                        "type": "action_result",
+                                        "command": entertainment_title(args),
+                                        "text": outcome["message"],
+                                        "task": None,
+                                    })
+                                responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == MANAGE_SKILL:
                             with agent_activity(AgentRole.MEMORY_AGENT.value, skill_title(args)) as activity:
                                 outcome = await asyncio.to_thread(run_skill, args)

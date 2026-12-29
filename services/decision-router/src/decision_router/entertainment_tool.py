@@ -52,6 +52,7 @@ _OPERATIONS: Dict[str, tuple[str, Dict[str, str]]] = {
     "sync_tmdb": ("sync_tmdb", {"media_id": "media_id"}),
     "link_tmdb": ("link_tmdb", {"media_id": "media_id", "tmdb_id": "tmdb_id", "content_type": "media_type"}),
     "bulk_sync_tmdb": ("bulk_sync_tmdb", {"limit": "limit"}),
+    "auto_organize_collections": ("auto_organize_collections", {}),
     "backfill_covers": ("backfill_covers", {}),
 }
 
@@ -139,7 +140,7 @@ def build_entertainment_call(args: Dict[str, Any]) -> tuple[str, Dict[str, Any]]
 def run_entertainment(args: Dict[str, Any], call_tool: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
     try:
         tool, tool_args = build_entertainment_call(args)
-        timeout = 120.0 if tool in ("bulk_sync_tmdb", "backfill_covers") else 20.0
+        timeout = 120.0 if tool in ("bulk_sync_tmdb", "backfill_covers", "auto_organize_collections") else 20.0
         call = call_tool or MCPClientHub(hub_base_url=settings.MCP_HUB_URL, timeout_s=timeout).call_tool
         result = call("entertainment", tool, tool_args, allowed_namespaces={"entertainment"})
     except Exception as e:
@@ -162,6 +163,7 @@ def is_reading_entertainment(args: Dict[str, Any]) -> bool:
 ENTERTAINMENT_VOICE_RULES: List[str] = [
     "- ENTERTAINMENT RULE: You have FULL access to manage the user's Entertainment Library database via `manage_entertainment` (add/edit/delete movies, series, seasons, years, parts, episodes, franchises, collections, reminders, ratings, notes, watch status, analytics, random picker, and TMDb search/import/link/sync). "
     "Search first (`operation='search'`) if you need an ID before editing/updating/deleting. "
+    "When asked to organize or update movie collections ('কালেকশন আপডেট করো', 'কালেকশন সাজাও'), call `manage_entertainment(operation='auto_organize_collections')` — NEVER just call `collections` and claim they are updated! "
     "CRITICAL HONESTY: Movie collections and metadata live in the Entertainment database — NOT in PC files/folders (NEVER blame 'file access issues' for collections!). "
-    "To fill missing languages, countries, genres, or covers in bulk, actually call `manage_entertainment(operation='bulk_sync_tmdb', limit=20)` — NEVER say 'আমি কাজটা করছি' or 'কাজ শুরু করে দিয়েছি' without calling the tool in THIS turn and getting `ok: true`.\n",
+    "To fill missing languages, countries, genres, or covers in bulk, actually call `manage_entertainment(operation='bulk_sync_tmdb', limit=25)`. NEVER say 'আমি কাজটা করছি' or 'কাজ শুরু করে দিয়েছি' without calling the tool in THIS turn.\n",
 ]

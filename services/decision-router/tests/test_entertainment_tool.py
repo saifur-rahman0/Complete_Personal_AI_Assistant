@@ -47,3 +47,10 @@ def test_build_and_run_entertainment_call():
     b_tool, b_args = build_entertainment_call({"operation": "bulk_sync_tmdb", "limit": 25})
     assert b_tool == "bulk_sync_tmdb"
     assert b_args == {"limit": 25}
+
+    o_tool, o_args = build_entertainment_call({"operation": "auto_organize_collections"})
+    assert o_tool == "auto_organize_collections"
+    assert o_args == {}
+    assert is_reading_entertainment({"operation": "auto_organize_collections"}) is False
+    assert entertainment_title({"operation": "auto_organize_collections"}) == "Entertainment: auto organize collections"
+

@@ -520,6 +520,11 @@ def _backfill_covers(_a: Any, correlation_id: Optional[str] = None) -> Dict[str,
     return {"message": f"Cached {res.get('downloaded', 0)} cover(s) locally ({res.get('already_local', 0)} already saved).", **res}
 
 
+def _auto_organize_collections(_a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+    res = _call("POST", "/collections/auto-organize", correlation_id=correlation_id, timeout=60.0)
+    return {"message": res.get("message") or "Collections organized.", **res}
+
+
 def register_entertainment_tools(server: MCPNamespaceServer) -> None:
     tool = server.register_tool
     tool("search_media", "Search and filter the personal entertainment library.", _search_media, args_model=SearchMediaArgs, read_only=True)
@@ -563,4 +568,5 @@ def register_entertainment_tools(server: MCPNamespaceServer) -> None:
     tool("sync_tmdb", "Auto-match & sync one title with TMDb, caching cover image locally.", _sync_tmdb, args_model=MediaIdArgs)
     tool("link_tmdb", "Explicitly link a local media record to a chosen TMDb ID and save its cover locally.", _link_tmdb, args_model=LinkTmdbArgs)
     tool("bulk_sync_tmdb", "Auto-match & sync a batch of unlinked titles with TMDb and save covers locally.", _bulk_sync_tmdb, args_model=BulkTmdbSyncArgs)
+    tool("auto_organize_collections", "Actually create and populate smart genre/favorites/top-rated collections from the library database.", _auto_organize_collections)
     tool("backfill_covers", "Download and cache all remaining remote cover images locally.", _backfill_covers)
