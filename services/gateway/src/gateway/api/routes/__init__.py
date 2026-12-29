@@ -3,6 +3,7 @@ from gateway.api.routes.agents import router as agents_router
 from gateway.api.routes.chats import router as chats_router
 from gateway.api.routes.devices import router as devices_router
 from gateway.api.routes.dispatch import router as dispatch_router
+from gateway.api.routes.entertainment import router as entertainment_router
 from gateway.api.routes.files import router as files_router
 from gateway.api.routes.health import router as health_router
 from gateway.api.routes.memory import router as memory_router
@@ -24,6 +25,7 @@ api_router.include_router(files_router)
 api_router.include_router(tasks_router)
 api_router.include_router(reminders_router)
 api_router.include_router(notes_router)
+api_router.include_router(entertainment_router)
 api_router.include_router(memory_router)
 api_router.include_router(research_router)
 api_router.include_router(devices_router)

@@ -18,6 +18,7 @@ from mcp_core.server import MCPNamespaceServer
 from mcp_hub.config import settings
 from mcp_hub.document_lookup import find_info_in_files
 from mcp_hub.events import mcp_event_hub
+from mcp_hub.entertainment_tools import register_entertainment_tools
 from mcp_hub.memory_tools import register_memory_tools
 from mcp_hub.note_tools import register_note_tools
 from mcp_hub.planner_tools import register_planner_tools
@@ -749,6 +750,15 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
 
     register_memory_tools(mem)
 
+    # 5b. /mcp/entertainment
+    ent = MCPNamespaceServer(
+        "entertainment",
+        description="Personal entertainment library, watchlist, franchises, episodes, and random watch picker.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    register_entertainment_tools(ent)
+
     # 6. /mcp/workflows
     wfs = MCPNamespaceServer(
         "workflows",
@@ -781,6 +791,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
         "desktop": desk,
         "tasks": tasks,
         "notes": notes,
+        "entertainment": ent,
         "web": web,
         "memory": mem,
         "workflows": wfs,
