@@ -562,3 +562,52 @@ def test_auto_and_bulk_sync_tmdb_matches_unlinked_and_preserves_personal_state(t
     assert reloaded.watch_status == WatchStatus.COMPLETED
     assert any(e.provider == "tmdb" and e.external_id == "157336" for e in reloaded.external_ids)
 
+
+def test_link_media_to_tmdb_overrides_title_and_keeps_personal_state(tmp_path: Path):
+    def handler(url: str, params: Dict[str, Any], headers: Dict[str, str]):
+        if "movie/76600" in url:
+            return _FakeResponse(
+                200,
+                {
+                    "id": 76600,
+                    "title": "Avatar: The Way of Water",
+                    "overview": "Set more than a decade after the events of the first film...",
+                    "release_date": "2022-12-14",
+                    "runtime": 192,
+                    "original_language": "en",
+                    "vote_average": 7.6,
+                    "genres": [{"name": "Sci-Fi"}, {"name": "Adventure"}],
+                    "production_countries": [{"name": "United States"}],
+                },
+            )
+        return _FakeResponse(404, {})
+
+    repo = SqliteEntertainmentRepository(db_path=tmp_path / "link.db")
+    tmdb = TmdbClient(repo, api_key="test-key", client_factory=lambda: _FakeClient(handler))
+    svc = EntertainmentService(repo=repo, tmdb_client=tmdb)
+
+    m = svc.create_media(MediaCreate(title="Avatar 2", add_to_watchlist=True, watchlist_status=WatchStatus.COMPLETED))
+    svc.upsert_rating(m.id, RatingUpsertRequest(score=9))
+    linked = svc.link_media_to_tmdb(m.id, "76600", ContentType.MOVIE, overwrite_manual=True)
+    assert linked.title == "Avatar: The Way of Water"
+    assert linked.runtime_minutes == 192
+    assert linked.personal_rating == 9
+    assert linked.watch_status == WatchStatus.COMPLETED
+    assert any(e.provider == "tmdb" and e.external_id == "76600" for e in linked.external_ids)
+
+
+def test_cover_storage_concurrent_writes_are_safe(tmp_path: Path):
+    import concurrent.futures
+    from automation_service.domain.entertainment_covers import CoverStorage
+
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc`\x00\x00\x00"
+        b"\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    covers = CoverStorage(covers_dir=tmp_path / "covers")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        results = list(ex.map(lambda _: covers.save_bytes(tiny_png, content_type="image/png", prefix="poster"), range(16)))
+    assert len(set(results)) == 1
+    assert list((tmp_path / "covers").glob("*.tmp")) == []
+

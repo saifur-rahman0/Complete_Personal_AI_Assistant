@@ -504,6 +504,38 @@ class EntertainmentController extends ChangeNotifier {
     }
   }
 
+  Future<List<TmdbSearchHit>> searchTmdbForPicker(String query, {String mediaType = 'multi'}) async {
+    final res = await _request(
+      'GET',
+      Uri(path: 'entertainment/tmdb/search', queryParameters: {'q': query, 'media_type': mediaType}).toString(),
+    );
+    return [for (final x in res as List<dynamic>) TmdbSearchHit.fromJson(x as Map<String, dynamic>)];
+  }
+
+  Future<bool> linkMediaToTmdb(String mediaId, String tmdbId, String mediaType) async {
+    isLoading = true;
+    error = null;
+    _notify();
+    try {
+      final res = await _request('POST', 'entertainment/media/$mediaId/link-tmdb', body: {
+        'tmdb_id': tmdbId,
+        'media_type': mediaType,
+        'overwrite_manual': true,
+      }) as Map<String, dynamic>;
+      selectedMedia = MediaDetailModel.fromJson(res);
+      notice = 'Linked to TMDb and saved cover image locally.';
+      await refreshAll();
+      return true;
+    } catch (e) {
+      error = 'Could not link TMDb match: $e';
+      _notify();
+      return false;
+    } finally {
+      isLoading = false;
+      _notify();
+    }
+  }
+
   Future<void> importTmdb(TmdbSearchHit hit) async {
     try {
       final res = await _request('POST', 'entertainment/tmdb/import', body: {

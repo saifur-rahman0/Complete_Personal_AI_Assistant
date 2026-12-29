@@ -235,6 +235,25 @@ def auto_sync_media_tmdb(media_id: str, x_user_id: Optional[str] = Header(defaul
     return _handle(lambda: entertainment_service.auto_sync_media_from_tmdb(media_id, user_id=_uid(x_user_id)))
 
 
+class LinkTmdbRequest(BaseModel):
+    tmdb_id: str
+    media_type: ContentType = ContentType.MOVIE
+    overwrite_manual: bool = True
+
+
+@router.post("/media/{media_id}/link-tmdb", response_model=MediaDetail)
+def link_media_tmdb(media_id: str, req: LinkTmdbRequest, x_user_id: Optional[str] = Header(default=None)):
+    return _handle(
+        lambda: entertainment_service.link_media_to_tmdb(
+            media_id,
+            req.tmdb_id,
+            req.media_type,
+            user_id=_uid(x_user_id),
+            overwrite_manual=req.overwrite_manual,
+        )
+    )
+
+
 class BulkTmdbSyncRequest(BaseModel):
     limit: int = 30
     only_unlinked: bool = True

@@ -90,17 +90,29 @@ class ApiService {
 
   Future<dynamic> _httpRequest(String method, String url, {Map<String, dynamic>? body}) async {
     final uri = Uri.parse(url);
-    final request = await _client.openUrl(method, uri);
-    if (body != null) {
-      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-      request.add(utf8.encode(jsonEncode(body)));
+    final isGet = method.toUpperCase() == 'GET';
+    for (var attempt = 0; attempt < (isGet ? 2 : 1); attempt++) {
+      try {
+        final request = await _client.openUrl(method, uri);
+        if (body != null) {
+          request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+          request.add(utf8.encode(jsonEncode(body)));
+        }
+        final response = await request.close();
+        final responseBody = await response.transform(utf8.decoder).join();
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          return responseBody.isNotEmpty ? jsonDecode(responseBody) : {};
+        }
+        throw HttpException('HTTP ${response.statusCode}: $responseBody', uri: uri);
+      } on HttpException catch (e) {
+        final closed = e.message.toLowerCase().contains('connection closed');
+        if (isGet && closed && attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          continue;
+        }
+        rethrow;
+      }
     }
-    final response = await request.close();
-    final responseBody = await response.transform(utf8.decoder).join();
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      return responseBody.isNotEmpty ? jsonDecode(responseBody) : {};
-    }
-    throw HttpException('HTTP ${response.statusCode}: $responseBody', uri: uri);
   }
 
   /// Tasks, reminders and notes; see `PlannerController` and `NotesController`.

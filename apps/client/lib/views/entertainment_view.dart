@@ -1808,7 +1808,11 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
     final posterCtrl = TextEditingController(text: s.posterUrl ?? '');
     final backdropCtrl = TextEditingController(text: s.backdropUrl ?? '');
     final overviewCtrl = TextEditingController(text: s.overview);
+    final tmdbQueryCtrl = TextEditingController(text: s.title);
     var selectedType = s.contentType;
+    var tmdbHits = <TmdbSearchHit>[];
+    var tmdbSearching = false;
+    String? tmdbErr;
 
     List<String> splitCsv(String raw) => [for (final x in raw.split(',')) if (x.trim().isNotEmpty) x.trim()];
 
@@ -1818,11 +1822,128 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
         builder: (context, setD) => AlertDialog(
           title: Text('Edit "${s.title}"'),
           content: SizedBox(
-            width: 520,
+            width: 560,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 6),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (c.tmdbConfigured) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: HudColors.field,
+                        borderRadius: HudRadius.medium,
+                        border: Border.all(color: HudColors.line),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Find in TMDb', style: HudText.strong),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: tmdbQueryCtrl,
+                                  decoration: const InputDecoration(
+                                    hintText: 'e.g. Avatar: The Way of Water',
+                                    isDense: true,
+                                  ),
+                                  onSubmitted: (_) async {
+                                    final q = tmdbQueryCtrl.text.trim();
+                                    if (q.isEmpty) return;
+                                    setD(() {
+                                      tmdbSearching = true;
+                                      tmdbErr = null;
+                                    });
+                                    try {
+                                      final hits = await c.searchTmdbForPicker(q);
+                                      setD(() => tmdbHits = hits);
+                                    } catch (e) {
+                                      setD(() => tmdbErr = '$e');
+                                    } finally {
+                                      setD(() => tmdbSearching = false);
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton(
+                                onPressed: tmdbSearching
+                                    ? null
+                                    : () async {
+                                        final q = tmdbQueryCtrl.text.trim();
+                                        if (q.isEmpty) return;
+                                        setD(() {
+                                          tmdbSearching = true;
+                                          tmdbErr = null;
+                                        });
+                                        try {
+                                          final hits = await c.searchTmdbForPicker(q);
+                                          setD(() => tmdbHits = hits);
+                                        } catch (e) {
+                                          setD(() => tmdbErr = '$e');
+                                        } finally {
+                                          setD(() => tmdbSearching = false);
+                                        }
+                                      },
+                                child: Text(tmdbSearching ? '...' : 'Search TMDb'),
+                              ),
+                            ],
+                          ),
+                          if (tmdbErr != null) ...[
+                            const SizedBox(height: 6),
+                            Text(tmdbErr!, style: HudText.dim.copyWith(color: HudColors.red)),
+                          ],
+                          for (final hit in tmdbHits.take(6))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Row(
+                                children: [
+                                  if (hit.posterUrl != null && hit.posterUrl!.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: ClipRRect(
+                                        borderRadius: HudRadius.small,
+                                        child: Image.network(
+                                          hit.posterUrl!,
+                                          width: 30,
+                                          height: 44,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => const SizedBox(width: 30, height: 44),
+                                        ),
+                                      ),
+                                    ),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text('${hit.title} (${hit.releaseYear ?? "n/a"})', maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.strong),
+                                        Text(
+                                          '${contentTypeLabels[hit.mediaType] ?? hit.mediaType}'
+                                          '${hit.externalRating != null ? " • TMDb ${hit.externalRating!.toStringAsFixed(1)}" : ""}',
+                                          style: HudText.dim,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () async {
+                                      final linked = await c.linkMediaToTmdb(s.id, hit.tmdbId, hit.mediaType);
+                                      if (linked && ctx.mounted) Navigator.pop(ctx, false);
+                                    },
+                                    child: const Text('Use Match'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                   TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Title *')),
                   const SizedBox(height: 8),
                   TextField(controller: origTitleCtrl, decoration: const InputDecoration(labelText: 'Original Title')),
@@ -1913,6 +2034,7 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
     posterCtrl.dispose();
     backdropCtrl.dispose();
     overviewCtrl.dispose();
+    tmdbQueryCtrl.dispose();
   }
 
   Future<void> _promptSaveCover(EntertainmentController c, String mediaId) async {

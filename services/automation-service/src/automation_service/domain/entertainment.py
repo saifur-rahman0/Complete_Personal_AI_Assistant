@@ -1508,6 +1508,62 @@ class EntertainmentService:
             message=f"Matched TMDb #{best.tmdb_id} ('{best.title}') and cached cover image locally.",
         )
 
+    def link_media_to_tmdb(
+        self,
+        media_id: str,
+        tmdb_id: str,
+        media_type: ContentType,
+        *,
+        user_id: str = "default",
+        overwrite_manual: bool = True,
+    ) -> MediaDetail:
+        """Explicitly links a media item to a user-chosen TMDb ID, downloads covers locally,
+        and preserves all personal tracking data (status, rating, favorites, notes, collections, franchises)."""
+        row = self.repo.get_media_row(media_id, user_id)
+        if not row:
+            raise EntertainmentNotFoundError(f"Media '{media_id}' not found.")
+        owner = self.repo.find_media_by_external_id("tmdb", tmdb_id, user_id)
+        if owner and owner != media_id:
+            raise DuplicateMediaError(f"TMDb ID '{tmdb_id}' is already linked to another title (id={owner}).")
+
+        details = self.tmdb.fetch_details(tmdb_id, media_type)
+        manual = set() if overwrite_manual else set(_loads_list(row["manually_edited_fields_json"]))
+        updates: Dict[str, Any] = {"metadata_synced_at": _utc_now(), "metadata_provider": "tmdb"}
+        for field in _PROTECTED_SYNC_FIELDS:
+            if field in ("genres", "countries", "languages") or field in manual:
+                continue
+            if field in details and details[field] is not None:
+                val = details[field]
+                if field == "poster_url" and val:
+                    val = self.covers.download_url(val, prefix="poster")
+                elif field == "backdrop_url" and val:
+                    val = self.covers.download_url(val, prefix="backdrop")
+                updates[field] = val
+        if "director" not in manual and details.get("director"):
+            updates["director"] = details["director"]
+        if details.get("production_companies"):
+            updates["production_companies"] = details["production_companies"]
+        if details.get("cast"):
+            updates["cast"] = details["cast"]
+        if details.get("crew"):
+            updates["crew"] = details["crew"]
+
+        genres = None if "genres" in manual else details.get("genres", [])
+        countries = None if "countries" in manual else details.get("countries", [])
+        languages = None if "languages" in manual else details.get("languages", [])
+        self.repo.update_media_record(
+            media_id,
+            user_id,
+            updates=updates,
+            genres=genres,
+            countries=countries,
+            languages=languages,
+            external_ids=[ExternalIdInput(**e) for e in details.get("external_ids", [])],
+        )
+        if media_type in _SERIES_TYPES and details.get("seasons"):
+            self._enrich_existing_seasons_from_tmdb(media_id, tmdb_id, media_type, prefetched=details["seasons"])
+        return self.get_media_detail(media_id, user_id=user_id)
+
     def _enrich_existing_seasons_from_tmdb(
         self,
         media_id: str,

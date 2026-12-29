@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 from typing import Callable, Optional
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import httpx
 from core_security.http_tls import shared_ssl_context
@@ -130,9 +131,20 @@ class CoverStorage:
         filename = f"{_clean_prefix(prefix)}_{digest}.{ext}"
         dest = self.covers_dir / filename
         if not dest.exists():
-            tmp = dest.with_suffix(dest.suffix + ".tmp")
-            tmp.write_bytes(data)
-            tmp.replace(dest)
+            tmp = self.covers_dir / f".{filename}.{uuid4().hex[:8]}.tmp"
+            try:
+                tmp.write_bytes(data)
+                if not dest.exists():
+                    tmp.replace(dest)
+            except (PermissionError, FileExistsError):
+                if not dest.exists():
+                    raise
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
         return f"{COVER_API_PREFIX}{filename}"
 
     def save_base64(self, image_base64: str, *, content_type: str = "", prefix: str = "poster") -> str:

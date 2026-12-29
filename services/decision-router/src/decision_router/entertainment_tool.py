@@ -50,6 +50,7 @@ _OPERATIONS: Dict[str, tuple[str, Dict[str, str]]] = {
     "tmdb_search": ("tmdb_search", {"query": "q"}),
     "tmdb_import": ("tmdb_import", {"tmdb_id": "tmdb_id", "content_type": "media_type", "status": "watchlist_status"}),
     "sync_tmdb": ("sync_tmdb", {"media_id": "media_id"}),
+    "link_tmdb": ("link_tmdb", {"media_id": "media_id", "tmdb_id": "tmdb_id", "content_type": "media_type"}),
     "bulk_sync_tmdb": ("bulk_sync_tmdb", {"limit": "limit"}),
     "backfill_covers": ("backfill_covers", {}),
 }
@@ -159,6 +160,8 @@ def is_reading_entertainment(args: Dict[str, Any]) -> bool:
 
 
 ENTERTAINMENT_VOICE_RULES: List[str] = [
-    "- ENTERTAINMENT RULE: You have FULL access to manage the user's Entertainment Library via `manage_entertainment` (add/edit/delete movies, series, seasons, years, parts, episodes, franchises, collections, reminders, ratings, notes, watch status, analytics, random picker, and TMDb sync/import). "
-    "Search first (`operation='search'`) if you need an ID before editing/updating/deleting. Only report success when `ok: true`.\n",
+    "- ENTERTAINMENT RULE: You have FULL access to manage the user's Entertainment Library database via `manage_entertainment` (add/edit/delete movies, series, seasons, years, parts, episodes, franchises, collections, reminders, ratings, notes, watch status, analytics, random picker, and TMDb search/import/link/sync). "
+    "Search first (`operation='search'`) if you need an ID before editing/updating/deleting. "
+    "CRITICAL HONESTY: Movie collections and metadata live in the Entertainment database — NOT in PC files/folders (NEVER blame 'file access issues' for collections!). "
+    "To fill missing languages, countries, genres, or covers in bulk, actually call `manage_entertainment(operation='bulk_sync_tmdb', limit=20)` — NEVER say 'আমি কাজটা করছি' or 'কাজ শুরু করে দিয়েছি' without calling the tool in THIS turn and getting `ok: true`.\n",
 ]

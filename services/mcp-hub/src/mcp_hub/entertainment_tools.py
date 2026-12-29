@@ -239,9 +239,17 @@ def _call(
     *,
     params: Optional[Dict[str, Any]] = None,
     correlation_id: Optional[str] = None,
+    timeout: float = 15.0,
 ) -> Any:
     cleaned = {k: v for k, v in (params or {}).items() if v is not None}
-    return planner_tools.service_call(method, f"/api/v1/entertainment{path}", body, params=cleaned, correlation_id=correlation_id)
+    return planner_tools.service_call(
+        method,
+        f"/api/v1/entertainment{path}",
+        body,
+        params=cleaned,
+        correlation_id=correlation_id,
+        timeout=timeout,
+    )
 
 
 def _search_media(a: SearchMediaArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
@@ -472,17 +480,34 @@ def _tmdb_search(a: TmdbSearchArgs, correlation_id: Optional[str] = None) -> Dic
 
 
 def _tmdb_import(a: TmdbImportArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    res = _call("POST", "/tmdb/import", body=a.model_dump(), correlation_id=correlation_id)
+    res = _call("POST", "/tmdb/import", body=a.model_dump(), correlation_id=correlation_id, timeout=30.0)
     return {"message": f"Imported '{res.get('title')}' from TMDb with local cover image.", **res}
 
 
 def _sync_tmdb(a: MediaIdArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    res = _call("POST", f"/media/{a.media_id}/auto-sync-tmdb", correlation_id=correlation_id)
+    res = _call("POST", f"/media/{a.media_id}/auto-sync-tmdb", correlation_id=correlation_id, timeout=30.0)
     return {"message": res.get("message") or "Metadata synced.", **res}
 
 
+class LinkTmdbArgs(BaseModel):
+    media_id: str = Field(..., min_length=1)
+    tmdb_id: str = Field(..., min_length=1, max_length=40)
+    media_type: str = Field(default="movie", description=_TYPES_HELP)
+
+
+def _link_tmdb(a: LinkTmdbArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
+    res = _call(
+        "POST",
+        f"/media/{a.media_id}/link-tmdb",
+        body={"tmdb_id": a.tmdb_id, "media_type": a.media_type, "overwrite_manual": True},
+        correlation_id=correlation_id,
+        timeout=30.0,
+    )
+    return {"message": f"Linked '{res.get('title')}' to TMDb #{a.tmdb_id} and saved cover locally.", **res}
+
+
 def _bulk_sync_tmdb(a: BulkTmdbSyncArgs, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    res = _call("POST", "/tmdb/bulk-sync", body=a.model_dump(), correlation_id=correlation_id)
+    res = _call("POST", "/tmdb/bulk-sync", body=a.model_dump(), correlation_id=correlation_id, timeout=120.0)
     msg = (
         f"TMDb sync done: {res.get('synced', 0)} synced, {res.get('unmatched', 0)} unmatched, "
         f"{res.get('errors', 0)} errors, {res.get('remaining', 0)} remaining."
@@ -491,7 +516,7 @@ def _bulk_sync_tmdb(a: BulkTmdbSyncArgs, correlation_id: Optional[str] = None) -
 
 
 def _backfill_covers(_a: Any, correlation_id: Optional[str] = None) -> Dict[str, Any]:
-    res = _call("POST", "/covers/backfill", correlation_id=correlation_id)
+    res = _call("POST", "/covers/backfill", correlation_id=correlation_id, timeout=120.0)
     return {"message": f"Cached {res.get('downloaded', 0)} cover(s) locally ({res.get('already_local', 0)} already saved).", **res}
 
 
@@ -536,5 +561,6 @@ def register_entertainment_tools(server: MCPNamespaceServer) -> None:
     tool("tmdb_search", "Search TMDb for movies or TV series to import.", _tmdb_search, args_model=TmdbSearchArgs, read_only=True)
     tool("tmdb_import", "Import a movie or series from TMDb (saves cover image locally).", _tmdb_import, args_model=TmdbImportArgs)
     tool("sync_tmdb", "Auto-match & sync one title with TMDb, caching cover image locally.", _sync_tmdb, args_model=MediaIdArgs)
+    tool("link_tmdb", "Explicitly link a local media record to a chosen TMDb ID and save its cover locally.", _link_tmdb, args_model=LinkTmdbArgs)
     tool("bulk_sync_tmdb", "Auto-match & sync a batch of unlinked titles with TMDb and save covers locally.", _bulk_sync_tmdb, args_model=BulkTmdbSyncArgs)
     tool("backfill_covers", "Download and cache all remaining remote cover images locally.", _backfill_covers)
