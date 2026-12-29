@@ -1,3 +1,4 @@
+from automation_service.api.routes.entertainment import router as entertainment_router
 from automation_service.api.routes.file_index import router as file_index_router
 from automation_service.api.routes.jobs import router as jobs_router
 from automation_service.api.routes.memory import router as memory_router
@@ -12,4 +13,5 @@ __all__ = [
     "jobs_router",
     "notes_router",
     "todos_router",
+    "entertainment_router",
 ]

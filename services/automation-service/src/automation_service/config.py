@@ -18,6 +18,12 @@ class AutomationSettings(BaseSettings):
     MEMORY_DB_PATH: str | None = None
     # Session notes and copies are deleted for good this many days after they were archived. 0 keeps them all.
     ARCHIVE_KEEP_DAYS: int = 3
+    # Optional TMDb credentials (kept strictly on the backend; never exposed to Flutter)
+    TMDB_API_KEY: str | None = None
+    TMDB_READ_ACCESS_TOKEN: str | None = None
+    TMDB_BASE_URL: str = "https://api.themoviedb.org/3"
+    TMDB_IMAGE_BASE_URL: str = "https://image.tmdb.org/t/p"
+    TMDB_CACHE_TTL_SECONDS: int = 86400
 
     model_config = SettingsConfigDict(
         env_file=(".env", str(_ROOT_ENV)),
