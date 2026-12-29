@@ -1348,6 +1348,258 @@ class EntertainmentService:
             message="Metadata synchronized while preserving manual edits and personal tracking data.",
         )
 
+    @staticmethod
+    def _clean_search_title(title: str) -> Tuple[str, Optional[int]]:
+        """Strips a trailing release year (e.g. 'Inception 2010' -> ('Inception', 2010))."""
+        raw = " ".join((title or "").split()).strip()
+        m = re.search(r"\s+\(?((?:19|20)\d{2})\)?$", raw)
+        if m:
+            return raw[:m.start()].strip(" -–:|,"), int(m.group(1))
+        return raw, None
+
+    @staticmethod
+    def _norm_match_title(text: str) -> str:
+        return re.sub(r"[^a-z0-9\u0980-\u09ff]+", " ", (text or "").lower()).strip()
+
+    def _pick_best_tmdb_match(
+        self,
+        title: str,
+        release_year: Optional[int],
+        content_type: ContentType,
+        candidates: List[TmdbSearchResult],
+        *,
+        user_id: str = "default",
+        exclude_media_id: Optional[str] = None,
+    ) -> Optional[TmdbSearchResult]:
+        if not candidates:
+            return None
+        clean_title, _ = self._clean_search_title(title)
+        target_norm = self._norm_match_title(clean_title)
+        is_series = content_type in _SERIES_TYPES
+        scored: List[Tuple[int, TmdbSearchResult]] = []
+        for cand in candidates:
+            owner = self.repo.find_media_by_external_id("tmdb", cand.tmdb_id, user_id)
+            if owner and owner != exclude_media_id:
+                continue
+            cand_norm = self._norm_match_title(cand.title)
+            orig_norm = self._norm_match_title(cand.original_title or "")
+            score = 0
+            if cand_norm == target_norm or (orig_norm and orig_norm == target_norm):
+                score += 100
+            elif target_norm and (target_norm in cand_norm or cand_norm in target_norm):
+                score += 45
+            else:
+                target_words = set(target_norm.split())
+                cand_words = set(cand_norm.split())
+                if target_words and cand_words:
+                    overlap = len(target_words & cand_words) / len(target_words)
+                    if overlap < 0.6:
+                        continue
+                    score += int(overlap * 35)
+            cand_is_series = cand.media_type in _SERIES_TYPES
+            if cand_is_series == is_series:
+                score += 20
+            if release_year is not None and cand.release_year is not None:
+                diff = abs(cand.release_year - release_year)
+                if diff == 0:
+                    score += 40
+                elif diff == 1:
+                    score += 18
+                elif diff > 3 and score < 100:
+                    score -= 30
+            if cand.poster_url:
+                score += 4
+            if score >= 45:
+                scored.append((score, cand))
+        if not scored:
+            return None
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return scored[0][1]
+
+    def auto_sync_media_from_tmdb(self, media_id: str, *, user_id: str = "default") -> TmdbSyncResult:
+        """Matches an unlinked title on TMDb, links its external ID, saves covers locally, and syncs metadata."""
+        row = self.repo.get_media_row(media_id, user_id)
+        if not row:
+            raise EntertainmentNotFoundError(f"Media '{media_id}' not found.")
+        ext_ids = self.repo.get_external_ids(media_id)
+        tmdb_ext = next((e for e in ext_ids if e.provider == "tmdb"), None)
+        if tmdb_ext:
+            result = self.sync_media_from_tmdb(media_id, user_id=user_id)
+            if result.synced and ContentType(row["content_type"]) in _SERIES_TYPES:
+                self._enrich_existing_seasons_from_tmdb(media_id, tmdb_ext.external_id, ContentType(row["content_type"]))
+            return result
+
+        ctype = ContentType(row["content_type"])
+        clean_title, inferred_year = self._clean_search_title(row["title"])
+        target_year = row["release_year"] or inferred_year
+        search_type = "tv" if ctype in _SERIES_TYPES else "movie"
+        hits = self.tmdb.search(clean_title, media_type=search_type)
+        if not hits:
+            hits = self.tmdb.search(clean_title, media_type="multi")
+        best = self._pick_best_tmdb_match(
+            clean_title,
+            target_year,
+            ctype,
+            hits,
+            user_id=user_id,
+            exclude_media_id=media_id,
+        )
+        if not best:
+            return TmdbSyncResult(
+                media_id=media_id,
+                synced=False,
+                message=f"No confident TMDb match found for '{row['title']}'.",
+            )
+
+        details = self.tmdb.fetch_details(best.tmdb_id, ctype)
+        manual = set(_loads_list(row["manually_edited_fields_json"]))
+        updates: Dict[str, Any] = {"metadata_synced_at": _utc_now(), "metadata_provider": "tmdb"}
+        updated_fields: List[str] = []
+        preserved: List[str] = []
+        for field in _PROTECTED_SYNC_FIELDS:
+            if field in ("genres", "countries", "languages"):
+                continue
+            if field in manual:
+                preserved.append(field)
+            elif field in details and details[field] is not None:
+                val = details[field]
+                if field == "poster_url" and val:
+                    val = self.covers.download_url(val, prefix="poster")
+                elif field == "backdrop_url" and val:
+                    val = self.covers.download_url(val, prefix="backdrop")
+                updates[field] = val
+                updated_fields.append(field)
+
+        genres = None
+        if "genres" in manual:
+            preserved.append("genres")
+        elif details.get("genres"):
+            genres = details["genres"]
+            updated_fields.append("genres")
+        countries = None
+        if "countries" in manual:
+            preserved.append("countries")
+        elif details.get("countries"):
+            countries = details["countries"]
+            updated_fields.append("countries")
+        languages = None
+        if "languages" in manual:
+            preserved.append("languages")
+        elif details.get("languages"):
+            languages = details["languages"]
+            updated_fields.append("languages")
+
+        self.repo.update_media_record(
+            media_id,
+            user_id,
+            updates=updates,
+            genres=genres,
+            countries=countries,
+            languages=languages,
+            external_ids=[ExternalIdInput(**e) for e in details.get("external_ids", [])],
+        )
+        if ctype in _SERIES_TYPES and details.get("seasons"):
+            self._enrich_existing_seasons_from_tmdb(media_id, best.tmdb_id, ctype, prefetched=details["seasons"])
+        return TmdbSyncResult(
+            media_id=media_id,
+            synced=True,
+            updated_fields=sorted(updated_fields),
+            preserved_manual_fields=sorted(set(preserved)),
+            message=f"Matched TMDb #{best.tmdb_id} ('{best.title}') and cached cover image locally.",
+        )
+
+    def _enrich_existing_seasons_from_tmdb(
+        self,
+        media_id: str,
+        tmdb_id: str,
+        ctype: ContentType,
+        *,
+        prefetched: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        seasons_data = prefetched
+        if seasons_data is None:
+            try:
+                seasons_data = self.tmdb.fetch_details(tmdb_id, ctype).get("seasons") or []
+            except Exception:
+                return
+        existing = {s.season_number: s for s in self.repo.list_seasons_tree(media_id)}
+        for s in seasons_data:
+            s_num = int(s.get("season_number", 0))
+            if s_num <= 0:
+                continue
+            poster = self.covers.download_url(s.get("poster_url"), prefix="season") if s.get("poster_url") else None
+            if s_num in existing:
+                cur = existing[s_num]
+                patch: Dict[str, Any] = {}
+                if not cur.release_date and s.get("release_date"):
+                    patch["release_date"] = s["release_date"]
+                if not cur.overview and s.get("overview"):
+                    patch["overview"] = s["overview"]
+                if not cur.poster_url and poster:
+                    patch["poster_url"] = poster
+                if cur.episode_count is None and s.get("episode_count"):
+                    patch["episode_count"] = s["episode_count"]
+                if patch:
+                    self.repo.update_season(cur.id, patch)
+            else:
+                self.repo.create_season(
+                    media_id,
+                    season_number=s_num,
+                    name=s.get("name") or f"Season {s_num}",
+                    overview=s.get("overview") or "",
+                    poster_url=poster,
+                    release_date=s.get("release_date"),
+                    episode_count=s.get("episode_count"),
+                )
+
+    def bulk_sync_tmdb(
+        self,
+        *,
+        user_id: str = "default",
+        limit: int = 30,
+        only_unlinked: bool = True,
+    ) -> Dict[str, Any]:
+        """Auto-matches and syncs a bounded batch of library items against TMDb."""
+        if not self.tmdb.is_configured:
+            raise TmdbNotConfiguredError(
+                "TMDb credentials are not configured on the backend (.env)."
+            )
+        batch_cap = max(1, min(200, int(limit)))
+        rows = self.repo.list_media_rows(user_id)
+        candidates: List[Any] = []
+        skipped = 0
+        for row in rows:
+            ext_ids = self.repo.get_external_ids(row["id"])
+            has_tmdb = any(e.provider == "tmdb" for e in ext_ids)
+            if only_unlinked and has_tmdb:
+                skipped += 1
+                continue
+            candidates.append(row)
+
+        batch = candidates[:batch_cap]
+        synced = 0
+        unmatched = 0
+        errors = 0
+        for row in batch:
+            try:
+                res = self.auto_sync_media_from_tmdb(row["id"], user_id=user_id)
+                if res.synced:
+                    synced += 1
+                else:
+                    unmatched += 1
+            except Exception:
+                errors += 1
+
+        remaining = max(0, len(candidates) - len(batch))
+        return {
+            "processed": len(batch),
+            "synced": synced,
+            "unmatched": unmatched,
+            "errors": errors,
+            "skipped_already_linked": skipped,
+            "remaining": remaining,
+        }
+
     # ------------------------------------------------------------------
     # Cover Images (Local Disk Storage & Backfill)
     # ------------------------------------------------------------------

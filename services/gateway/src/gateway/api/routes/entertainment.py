@@ -19,7 +19,12 @@ _COVER_FILE_RE = re.compile(r"^[a-z0-9_-]{3,80}\.(jpg|jpeg|png|webp|gif)$")
 _READ_TIMEOUT_S = 10.0
 _WRITE_TIMEOUT_S = 30.0
 _BULK_TIMEOUT_S = 120.0
-_BULK_PATHS = {"entertainment/import/confirm", "entertainment/import/preview", "entertainment/covers/backfill"}
+_BULK_PATHS = {
+    "entertainment/import/confirm",
+    "entertainment/import/preview",
+    "entertainment/covers/backfill",
+    "entertainment/tmdb/bulk-sync",
+}
 
 
 def _validate_subpath(subpath: str) -> str:

@@ -513,3 +513,52 @@ def test_confirm_import_bulk_is_fast_and_idempotent(tmp_path: Path):
     assert r2.skipped == 200
     assert svc.list_media().total == 200
 
+
+def test_auto_and_bulk_sync_tmdb_matches_unlinked_and_preserves_personal_state(tmp_path: Path):
+    def handler(url: str, params: Dict[str, Any], headers: Dict[str, str]):
+        if "search/movie" in url:
+            return _FakeResponse(
+                200,
+                {
+                    "results": [
+                        {"id": 157336, "media_type": "movie", "title": "Interstellar", "release_date": "2014-11-05", "vote_average": 8.4}
+                    ]
+                },
+            )
+        if "movie/157336" in url:
+            return _FakeResponse(
+                200,
+                {
+                    "id": 157336,
+                    "title": "Interstellar",
+                    "overview": "Earth's future...",
+                    "release_date": "2014-11-05",
+                    "runtime": 169,
+                    "original_language": "en",
+                    "vote_average": 8.4,
+                    "genres": [{"name": "Sci-Fi"}],
+                    "production_countries": [{"name": "United States"}],
+                },
+            )
+        return _FakeResponse(404, {})
+
+    repo = SqliteEntertainmentRepository(db_path=tmp_path / "autosync.db")
+    tmdb = TmdbClient(repo, api_key="test-key", client_factory=lambda: _FakeClient(handler))
+    svc = EntertainmentService(repo=repo, tmdb_client=tmdb)
+
+    # Create unlinked movie with personal rating & completed status
+    m = svc.create_media(MediaCreate(title="Interstellar 2014", add_to_watchlist=True, watchlist_status=WatchStatus.COMPLETED))
+    svc.upsert_rating(m.id, RatingUpsertRequest(score=10, review="All-time fav"))
+
+    bulk = svc.bulk_sync_tmdb(limit=10, only_unlinked=True)
+    assert bulk["synced"] == 1
+    assert bulk["unmatched"] == 0
+    assert bulk["remaining"] == 0
+
+    reloaded = svc.get_media_detail(m.id)
+    assert reloaded.metadata_provider == "tmdb"
+    assert reloaded.runtime_minutes == 169
+    assert reloaded.personal_rating == 10
+    assert reloaded.watch_status == WatchStatus.COMPLETED
+    assert any(e.provider == "tmdb" and e.external_id == "157336" for e in reloaded.external_ids)
+

@@ -227,7 +227,28 @@ def create_season(media_id: str, req: SeasonCreate, x_user_id: Optional[str] = H
 
 @router.post("/media/{media_id}/sync-tmdb", response_model=TmdbSyncResult)
 def sync_media_tmdb(media_id: str, x_user_id: Optional[str] = Header(default=None)):
-    return _handle(lambda: entertainment_service.sync_media_from_tmdb(media_id, user_id=_uid(x_user_id)))
+    return _handle(lambda: entertainment_service.auto_sync_media_from_tmdb(media_id, user_id=_uid(x_user_id)))
+
+
+@router.post("/media/{media_id}/auto-sync-tmdb", response_model=TmdbSyncResult)
+def auto_sync_media_tmdb(media_id: str, x_user_id: Optional[str] = Header(default=None)):
+    return _handle(lambda: entertainment_service.auto_sync_media_from_tmdb(media_id, user_id=_uid(x_user_id)))
+
+
+class BulkTmdbSyncRequest(BaseModel):
+    limit: int = 30
+    only_unlinked: bool = True
+
+
+@router.post("/tmdb/bulk-sync")
+def bulk_sync_tmdb(req: BulkTmdbSyncRequest = BulkTmdbSyncRequest(), x_user_id: Optional[str] = Header(default=None)):
+    return _handle(
+        lambda: entertainment_service.bulk_sync_tmdb(
+            user_id=_uid(x_user_id),
+            limit=req.limit,
+            only_unlinked=req.only_unlinked,
+        )
+    )
 
 
 # ---------------------------------------------------------------------------

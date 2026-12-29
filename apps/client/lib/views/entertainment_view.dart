@@ -154,6 +154,12 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                     icon: const Icon(Icons.add_rounded, size: 18),
                     label: const Text('Add Media'),
                   ),
+                  if (c.tmdbConfigured)
+                    HudIconButton(
+                      icon: Icons.cloud_sync_outlined,
+                      tooltip: 'Sync next 25 titles with TMDb',
+                      onTap: c.isLoading ? null : () => c.bulkSyncTmdb(limit: 25),
+                    ),
                   HudIconButton(
                     icon: Icons.download_for_offline_outlined,
                     tooltip: 'Save all remote covers locally',
@@ -1508,11 +1514,11 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
               tooltip: 'Save cover pic',
               onTap: () => _promptSaveCover(c, s.id),
             ),
-            if (d.hasTmdbId)
+            if (c.tmdbConfigured || d.hasTmdbId)
               HudIconButton(
                 icon: Icons.sync_rounded,
-                tooltip: 'Sync TMDb metadata',
-                onTap: () => c.syncMediaTmdb(s.id),
+                tooltip: 'Auto-match & sync with TMDb',
+                onTap: c.isLoading ? null : () => c.syncMediaTmdb(s.id),
               ),
             HudIconButton(
               icon: Icons.delete_outline_rounded,

@@ -39,3 +39,11 @@ def test_build_and_run_entertainment_call():
     assert res["ok"] is True
     assert captured["ns"] == "entertainment"
     assert captured["allowed"] == {"entertainment"}
+
+    s_tool, s_args = build_entertainment_call({"operation": "update_season", "season_id": "sea_1", "release_date": "2024", "status": "completed"})
+    assert s_tool == "update_season"
+    assert s_args == {"season_id": "sea_1", "release_date": "2024", "status": "completed"}
+
+    b_tool, b_args = build_entertainment_call({"operation": "bulk_sync_tmdb", "limit": 25})
+    assert b_tool == "bulk_sync_tmdb"
+    assert b_args == {"limit": 25}

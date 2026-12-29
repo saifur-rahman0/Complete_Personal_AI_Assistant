@@ -521,12 +521,35 @@ class EntertainmentController extends ChangeNotifier {
   }
 
   Future<void> syncMediaTmdb(String mediaId) async {
+    isLoading = true;
+    _notify();
     try {
-      final res = await _request('POST', 'entertainment/media/$mediaId/sync-tmdb') as Map<String, dynamic>;
+      final res = await _request('POST', 'entertainment/media/$mediaId/auto-sync-tmdb') as Map<String, dynamic>;
       notice = res['message'] as String? ?? 'Metadata synced.';
       await openMedia(mediaId);
+      await refreshAll();
     } catch (e) {
       error = 'TMDb sync failed: $e';
+      _notify();
+    } finally {
+      isLoading = false;
+      _notify();
+    }
+  }
+
+  Future<void> bulkSyncTmdb({int limit = 25}) async {
+    isLoading = true;
+    error = null;
+    _notify();
+    try {
+      final res = await _request('POST', 'entertainment/tmdb/bulk-sync', body: {'limit': limit, 'only_unlinked': true}) as Map<String, dynamic>;
+      notice = 'TMDb synced ${res['synced'] ?? 0} title(s) (${res['unmatched'] ?? 0} unmatched, ${res['remaining'] ?? 0} remaining).';
+      await refreshAll();
+    } catch (e) {
+      error = 'Bulk TMDb sync failed: $e';
+      _notify();
+    } finally {
+      isLoading = false;
       _notify();
     }
   }
