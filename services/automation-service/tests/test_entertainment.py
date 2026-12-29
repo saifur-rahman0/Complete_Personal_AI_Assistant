@@ -611,3 +611,103 @@ def test_cover_storage_concurrent_writes_are_safe(tmp_path: Path):
     assert len(set(results)) == 1
     assert list((tmp_path / "covers").glob("*.tmp")) == []
 
+
+def test_custom_watch_status_crud_and_assignment(tmp_path: Path):
+    from contracts.entertainment.models import CustomWatchStatusCreate, CustomWatchStatusUpdate
+
+    svc = _make_svc(tmp_path)
+    defaults = svc.list_watch_statuses()
+    assert len(defaults) >= 6
+    assert any(s.slug == "watching" and s.is_default for s in defaults)
+
+    created = svc.create_watch_status(CustomWatchStatusCreate(label="Plan to Download", color_hex="#A78BFA"))
+    assert created.slug == "plan_to_download"
+    assert created.is_default is False
+
+    updated = svc.update_watch_status(created.id, CustomWatchStatusUpdate(label="Queued Download", color_hex="#F472B6"))
+    assert updated.label == "Queued Download"
+    assert updated.color_hex == "#F472B6"
+
+    m = svc.create_media(MediaCreate(title="Dune Part Three", add_to_watchlist=True, watchlist_status=created.slug))
+    assert svc.get_media_detail(m.id).watch_status == created.slug
+    assert svc.list_media(watch_status=created.slug).total == 1
+
+    svc.delete_watch_status(created.id)
+    assert all(s.id != created.id for s in svc.list_watch_statuses())
+
+
+def test_auto_organize_collections_populates_real_collections(tmp_path: Path):
+    svc = _make_svc(tmp_path)
+    m1 = svc.create_media(
+        MediaCreate(
+            title="Interstellar",
+            genres=["Sci-Fi", "Drama"],
+            add_to_watchlist=True,
+            watchlist_status="completed",
+        )
+    )
+    svc.upsert_rating(m1.id, RatingUpsertRequest(score=10))
+    svc.toggle_favorite(m1.id)
+
+    m2 = svc.create_media(
+        MediaCreate(
+            title="Spirited Away",
+            content_type=ContentType.ANIME,
+            genres=["Animation", "Fantasy"],
+        )
+    )
+
+    res = svc.auto_organize_collections()
+    assert res["collections_updated"] >= 4
+    assert res["links_added"] >= 4
+    cols = {c.name: c for c in svc.list_collections()}
+    assert "Sci-Fi & Mind-Bending" in cols
+    assert "Top Rated (8+)" in cols
+    assert "Favorites" in cols
+    assert "Animation & Anime" in cols
+
+    # Running a second time is idempotent
+    res2 = svc.auto_organize_collections()
+    assert res2["links_added"] == 0
+    assert cols["Animation & Anime"].total_items == 1
+    assert m2.id
+
+
+def test_bulk_sync_tmdb_skips_cached_unmatched_titles(tmp_path: Path):
+    calls: list[str] = []
+
+    def handler(url: str, params: Dict[str, Any], headers: Dict[str, str]):
+        q = str(params.get("query") or "")
+        calls.append(q)
+        if "Inception" in q:
+            return _FakeResponse(
+                200,
+                {"results": [{"id": 27205, "media_type": "movie", "title": "Inception", "release_date": "2010-07-16"}]},
+            )
+        if "movie/27205" in url:
+            return _FakeResponse(
+                200,
+                {"id": 27205, "title": "Inception", "release_date": "2010-07-16", "runtime": 148, "genres": [{"name": "Sci-Fi"}]},
+            )
+        return _FakeResponse(200, {"results": []})
+
+    repo = SqliteEntertainmentRepository(db_path=tmp_path / "skip_unmatched.db")
+    tmdb = TmdbClient(repo, api_key="test-key", client_factory=lambda: _FakeClient(handler))
+    svc = EntertainmentService(repo=repo, tmdb_client=tmdb)
+
+    # First created is Inception; second (newer created_at DESC) is an unmatchable title.
+    svc.create_media(MediaCreate(title="Inception"))
+    svc.create_media(MediaCreate(title="Sonic 4 (19 March, 2027)"))
+
+    # Batch 1 processes Sonic 4 (unmatched -> cached and skipped on next batch).
+    r1 = svc.bulk_sync_tmdb(limit=1, only_unlinked=True)
+    assert r1["unmatched"] == 1
+    assert r1["synced"] == 0
+
+    # Batch 2 advances to Inception instead of repeating Sonic 4 forever.
+    r2 = svc.bulk_sync_tmdb(limit=1, only_unlinked=True)
+    assert r2["synced"] == 1
+    assert r2["unmatched"] == 0
+    assert r2["remaining"] == 0
+
+

@@ -24,6 +24,9 @@ from contracts.entertainment.models import (
     CollectionResponse,
     CollectionUpdate,
     ContentType,
+    CustomWatchStatus,
+    CustomWatchStatusCreate,
+    CustomWatchStatusUpdate,
     DashboardResponse,
     EntertainmentNoteCreate,
     EntertainmentNoteResponse,
@@ -136,7 +139,7 @@ def list_media(
     release_year: Optional[int] = None,
     min_year: Optional[int] = None,
     max_year: Optional[int] = None,
-    watch_status: Optional[WatchStatus] = None,
+    watch_status: Optional[str] = None,
     min_rating: Optional[int] = Query(default=None, ge=1, le=10),
     max_rating: Optional[int] = Query(default=None, ge=1, le=10),
     franchise_id: Optional[str] = None,
@@ -420,6 +423,37 @@ def list_collections(x_user_id: Optional[str] = Header(default=None)):
 @router.post("/collections", response_model=CollectionResponse, status_code=status.HTTP_201_CREATED)
 def create_collection(req: CollectionCreate, x_user_id: Optional[str] = Header(default=None)):
     return _handle(lambda: entertainment_service.create_collection(req, user_id=_uid(x_user_id)))
+
+
+@router.post("/collections/auto-organize")
+def auto_organize_collections(x_user_id: Optional[str] = Header(default=None)):
+    return _handle(lambda: entertainment_service.auto_organize_collections(user_id=_uid(x_user_id)))
+
+
+# ---------------------------------------------------------------------------
+# Customizable Watch Statuses
+# ---------------------------------------------------------------------------
+
+
+@router.get("/statuses", response_model=List[CustomWatchStatus])
+def list_statuses(x_user_id: Optional[str] = Header(default=None)):
+    return _handle(lambda: entertainment_service.list_watch_statuses(user_id=_uid(x_user_id)))
+
+
+@router.post("/statuses", response_model=CustomWatchStatus, status_code=status.HTTP_201_CREATED)
+def create_status(req: CustomWatchStatusCreate, x_user_id: Optional[str] = Header(default=None)):
+    return _handle(lambda: entertainment_service.create_watch_status(req, user_id=_uid(x_user_id)))
+
+
+@router.patch("/statuses/{status_id}", response_model=CustomWatchStatus)
+def update_status(status_id: str, req: CustomWatchStatusUpdate, x_user_id: Optional[str] = Header(default=None)):
+    return _handle(lambda: entertainment_service.update_watch_status(status_id, req, user_id=_uid(x_user_id)))
+
+
+@router.delete("/statuses/{status_id}")
+def delete_status(status_id: str, x_user_id: Optional[str] = Header(default=None)):
+    _handle(lambda: entertainment_service.delete_watch_status(status_id, user_id=_uid(x_user_id)))
+    return {"ok": True}
 
 
 @router.get("/collections/{collection_id}", response_model=CollectionDetailResponse)

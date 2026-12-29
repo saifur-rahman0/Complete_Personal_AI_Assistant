@@ -26,6 +26,9 @@ from contracts.entertainment.models import (
     CollectionResponse,
     CollectionUpdate,
     ContentType,
+    CustomWatchStatus,
+    CustomWatchStatusCreate,
+    CustomWatchStatusUpdate,
     DashboardResponse,
     DistributionBucket,
     EntertainmentNoteCreate,
@@ -253,7 +256,7 @@ class EntertainmentService:
             industries=maps["taxonomies"]["industry"].get(mid, []),
             languages=maps["taxonomies"]["language"].get(mid, []),
             countries=maps["taxonomies"]["country"].get(mid, []),
-            watch_status=WatchStatus(wl["status"]) if wl else None,
+            watch_status=str(wl["status"]) if wl else None,
             priority=PriorityLevel(wl["priority"]) if wl else None,
             personal_rating=int(rt["score"]) if rt else None,
             external_rating=maps["ext_ratings"].get(mid),
@@ -539,7 +542,8 @@ class EntertainmentService:
         if max_year is not None:
             items = [i for i in items if i.release_year is not None and i.release_year <= max_year]
         if watch_status:
-            items = [i for i in items if i.watch_status == watch_status]
+            ws_val = watch_status.value if isinstance(watch_status, WatchStatus) else str(watch_status)
+            items = [i for i in items if i.watch_status == ws_val]
         if min_rating is not None:
             items = [i for i in items if i.personal_rating is not None and i.personal_rating >= min_rating]
         if max_rating is not None:
@@ -591,11 +595,11 @@ class EntertainmentService:
             completed_at=req.completed_at,
             rewatch_count=req.rewatch_count,
         )
-        if req.record_history and req.status in (WatchStatus.COMPLETED, WatchStatus.REWATCHING):
+        if req.record_history and str(req.status) in (WatchStatus.COMPLETED.value, WatchStatus.REWATCHING.value):
             self.repo.add_watch_history(
                 user_id,
                 media_id,
-                completion_status=req.status.value,
+                completion_status=str(req.status),
                 rewatch_number=rec.rewatch_count,
                 notes=req.notes,
             )
@@ -1350,12 +1354,19 @@ class EntertainmentService:
 
     @staticmethod
     def _clean_search_title(title: str) -> Tuple[str, Optional[int]]:
-        """Strips a trailing release year (e.g. 'Inception 2010' -> ('Inception', 2010))."""
+        """Strips trailing release years and parenthetical dates (e.g. 'Sonic 4 (19 March, 2027)' -> ('Sonic 4', 2027))."""
         raw = " ".join((title or "").split()).strip()
+        year: Optional[int] = None
+        m_paren_yr = re.search(r"\([^)]*\b((?:19|20)\d{2})\b[^)]*\)", raw)
+        if m_paren_yr:
+            year = int(m_paren_yr.group(1))
+            raw = (raw[:m_paren_yr.start()] + raw[m_paren_yr.end():]).strip()
         m = re.search(r"\s+\(?((?:19|20)\d{2})\)?$", raw)
         if m:
-            return raw[:m.start()].strip(" -–:|,"), int(m.group(1))
-        return raw, None
+            if year is None:
+                year = int(m.group(1))
+            raw = raw[:m.start()].strip(" -–:|,")
+        return raw.strip(" -–:|,"), year
 
     @staticmethod
     def _norm_match_title(text: str) -> str:
@@ -1614,8 +1625,9 @@ class EntertainmentService:
         user_id: str = "default",
         limit: int = 30,
         only_unlinked: bool = True,
+        skip_unmatched_cache: bool = True,
     ) -> Dict[str, Any]:
-        """Auto-matches and syncs a bounded batch of library items against TMDb."""
+        """Auto-matches and syncs a bounded batch of library items against TMDb, skipping previously unmatched items so every batch makes forward progress."""
         if not self.tmdb.is_configured:
             raise TmdbNotConfiguredError(
                 "TMDb credentials are not configured on the backend (.env)."
@@ -1624,11 +1636,15 @@ class EntertainmentService:
         rows = self.repo.list_media_rows(user_id)
         candidates: List[Any] = []
         skipped = 0
+        skipped_cached_unmatched = 0
         for row in rows:
             ext_ids = self.repo.get_external_ids(row["id"])
             has_tmdb = any(e.provider == "tmdb" for e in ext_ids)
             if only_unlinked and has_tmdb:
                 skipped += 1
+                continue
+            if skip_unmatched_cache and self.repo.get_cache(f"tmdb_unmatched:{row['id']}") is not None:
+                skipped_cached_unmatched += 1
                 continue
             candidates.append(row)
 
@@ -1643,6 +1659,7 @@ class EntertainmentService:
                     synced += 1
                 else:
                     unmatched += 1
+                    self.repo.set_cache(f"tmdb_unmatched:{row['id']}", {"reason": res.message}, ttl_seconds=7 * 86400)
             except Exception:
                 errors += 1
 
@@ -1653,7 +1670,66 @@ class EntertainmentService:
             "unmatched": unmatched,
             "errors": errors,
             "skipped_already_linked": skipped,
+            "skipped_previously_unmatched": skipped_cached_unmatched,
             "remaining": remaining,
+        }
+
+    # ------------------------------------------------------------------
+    # Customizable Watch Statuses & Smart Collection Organizer
+    # ------------------------------------------------------------------
+
+    def list_watch_statuses(self, *, user_id: str = "default") -> List[CustomWatchStatus]:
+        return self.repo.list_watch_statuses(user_id)
+
+    def create_watch_status(self, req: CustomWatchStatusCreate, *, user_id: str = "default") -> CustomWatchStatus:
+        return self.repo.create_watch_status(user_id, req.label, req.color_hex, req.sort_order)
+
+    def update_watch_status(self, status_id: str, req: CustomWatchStatusUpdate, *, user_id: str = "default") -> CustomWatchStatus:
+        res = self.repo.update_watch_status(status_id, user_id, req.model_dump(exclude_unset=True))
+        if not res:
+            raise EntertainmentNotFoundError(f"Watch status '{status_id}' not found.")
+        return res
+
+    def delete_watch_status(self, status_id: str, *, user_id: str = "default") -> bool:
+        if not self.repo.delete_watch_status(status_id, user_id):
+            raise EntertainmentNotFoundError(f"Watch status '{status_id}' not found.")
+        return True
+
+    def auto_organize_collections(self, *, user_id: str = "default") -> Dict[str, Any]:
+        """Creates and populates smart cross-cutting collections directly from real DB genres, ratings, and favorites."""
+        summaries_map, _ = self._summary_map(user_id)
+        items = list(summaries_map.values())
+        rules: List[Tuple[str, str, Any]] = [
+            ("Sci-Fi & Mind-Bending", "Auto-organized Sci-Fi movies and series.", lambda m: any(g.lower() in ("sci-fi", "science fiction") for g in m.genres)),
+            ("Action & Thriller", "Auto-organized Action and Thriller titles.", lambda m: any(g.lower() in ("action", "thriller", "action & adventure") for g in m.genres)),
+            ("Drama & Romance", "Auto-organized Drama and Romance titles.", lambda m: any(g.lower() in ("drama", "romance") for g in m.genres)),
+            ("Comedy & Family", "Auto-organized Comedy and Family titles.", lambda m: any(g.lower() in ("comedy", "family") for g in m.genres)),
+            ("Horror & Mystery", "Auto-organized Horror, Mystery, and Crime titles.", lambda m: any(g.lower() in ("horror", "mystery", "crime") for g in m.genres)),
+            ("Animation & Anime", "Auto-organized Animation and Anime titles.", lambda m: m.content_type == ContentType.ANIME or any(g.lower() == "animation" for g in m.genres)),
+            ("Top Rated (8+)", "Titles rated 8/10 or higher personally or on TMDb.", lambda m: (m.personal_rating or 0) >= 8 or (m.external_rating or 0) >= 8.0),
+            ("Favorites", "All your favorited titles.", lambda m: m.is_favorite),
+        ]
+        updated: List[Dict[str, Any]] = []
+        total_links = 0
+        for cname, desc, pred in rules:
+            matched = [m for m in items if pred(m)]
+            if not matched:
+                continue
+            col = self.repo.ensure_collection(user_id, cname)
+            self.repo.update_collection(col["id"], user_id, {"description": desc})
+            existing_ids = set(self.repo.list_collection_media_ids(col["id"]))
+            added = 0
+            for m in matched:
+                if m.id not in existing_ids:
+                    self.repo.add_collection_item(col["id"], m.id)
+                    added += 1
+                    total_links += 1
+            updated.append({"name": cname, "matched": len(matched), "added": added})
+        return {
+            "collections_updated": len(updated),
+            "links_added": total_links,
+            "collections": updated,
+            "message": f"Updated {len(updated)} smart collection(s) and added {total_links} item link(s)." if updated else "No tagged titles yet — sync with TMDb first to populate genres.",
         }
 
     # ------------------------------------------------------------------

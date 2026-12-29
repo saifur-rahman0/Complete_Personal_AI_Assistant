@@ -19,6 +19,7 @@ from uuid import uuid4
 from contracts.db import connect_sqlite_wal, resolve_unified_db_path
 from contracts.entertainment.models import (
     ContentType,
+    CustomWatchStatus,
     EntertainmentNoteResponse,
     EntertainmentReminderResponse,
     EpisodeResponse,
@@ -58,6 +59,16 @@ _DEFAULT_TAXONOMIES: Dict[TaxonomyCategory, List[str]] = {
         "Drama", "Fantasy", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller",
     ],
 }
+
+
+_DEFAULT_WATCH_STATUSES: List[Tuple[str, str, str, int]] = [
+    ("want_to_watch", "Want to Watch", "#62B8F5", 0),
+    ("watching", "Watching", "#2DD4BF", 1),
+    ("completed", "Completed", "#52CC7E", 2),
+    ("on_hold", "On Hold", "#F2B84B", 3),
+    ("dropped", "Dropped", "#F4737C", 4),
+    ("rewatching", "Rewatching", "#86EADD", 5),
+]
 
 
 def _slugify(name: str) -> str:
@@ -418,6 +429,18 @@ def _schema_statements() -> List[str]:
             expires_at TEXT NOT NULL
         );
         """,
+        """
+        CREATE TABLE IF NOT EXISTS entertainment_watch_statuses (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL DEFAULT 'default',
+            slug TEXT NOT NULL,
+            label TEXT NOT NULL,
+            color_hex TEXT NOT NULL DEFAULT '#62B8F5',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (user_id, slug)
+        );
+        """,
     ]
 
 
@@ -455,6 +478,89 @@ class SqliteEntertainmentRepository:
                         """,
                         (f"tax_{cat.value}_{slug}", cat.value, name, slug),
                     )
+            for slug, label, color_hex, sort_order in _DEFAULT_WATCH_STATUSES:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO entertainment_watch_statuses
+                        (id, user_id, slug, label, color_hex, sort_order, is_default)
+                    VALUES (?, 'default', ?, ?, ?, ?, 1)
+                    """,
+                    (f"wst_default_{slug}", slug, label, color_hex, sort_order),
+                )
+
+    # ------------------------------------------------------------------
+    # Customizable Watch Statuses
+    # ------------------------------------------------------------------
+
+    def list_watch_statuses(self, user_id: str = "default") -> List[CustomWatchStatus]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT * FROM entertainment_watch_statuses WHERE user_id = ? ORDER BY sort_order, label COLLATE NOCASE",
+                (user_id,),
+            ).fetchall()
+            if not rows and user_id != "default":
+                rows = conn.execute(
+                    "SELECT * FROM entertainment_watch_statuses WHERE user_id = 'default' ORDER BY sort_order, label COLLATE NOCASE"
+                ).fetchall()
+        return [
+            CustomWatchStatus(
+                id=r["id"],
+                slug=r["slug"],
+                label=r["label"],
+                color_hex=r["color_hex"],
+                sort_order=int(r["sort_order"] or 0),
+                is_default=bool(r["is_default"]),
+            )
+            for r in rows
+        ]
+
+    def create_watch_status(self, user_id: str, label: str, color_hex: str = "#62B8F5", sort_order: int = 100) -> CustomWatchStatus:
+        clean = " ".join((label or "").split()).strip()
+        slug = _slugify(clean).replace("-", "_")
+        sid = f"wst_{uuid4().hex[:10]}"
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO entertainment_watch_statuses (id, user_id, slug, label, color_hex, sort_order, is_default)
+                VALUES (?, ?, ?, ?, ?, ?, 0)
+                """,
+                (sid, user_id, slug, clean, color_hex or "#62B8F5", sort_order),
+            )
+        return CustomWatchStatus(id=sid, slug=slug, label=clean, color_hex=color_hex or "#62B8F5", sort_order=sort_order, is_default=False)
+
+    def update_watch_status(self, status_id: str, user_id: str, updates: Dict[str, Any]) -> Optional[CustomWatchStatus]:
+        with self._lock, closing(self._connect()) as conn, conn:
+            row = conn.execute(
+                "SELECT * FROM entertainment_watch_statuses WHERE id = ? AND user_id = ?",
+                (status_id, user_id),
+            ).fetchone()
+            if not row:
+                return None
+            sets: List[str] = []
+            params: List[Any] = []
+            for k in ("label", "color_hex", "sort_order"):
+                if k in updates and updates[k] is not None:
+                    sets.append(f"{k} = ?")
+                    params.append(updates[k])
+            if sets:
+                params.extend([status_id, user_id])
+                conn.execute(f"UPDATE entertainment_watch_statuses SET {', '.join(sets)} WHERE id = ? AND user_id = ?", params)
+            r = conn.execute("SELECT * FROM entertainment_watch_statuses WHERE id = ?", (status_id,)).fetchone()
+        return CustomWatchStatus(
+            id=r["id"],
+            slug=r["slug"],
+            label=r["label"],
+            color_hex=r["color_hex"],
+            sort_order=int(r["sort_order"] or 0),
+            is_default=bool(r["is_default"]),
+        )
+
+    def delete_watch_status(self, status_id: str, user_id: str = "default") -> bool:
+        with self._lock, closing(self._connect()) as conn, conn:
+            return conn.execute(
+                "DELETE FROM entertainment_watch_statuses WHERE id = ? AND user_id = ?",
+                (status_id, user_id),
+            ).rowcount > 0
 
     # ------------------------------------------------------------------
     # Taxonomies
@@ -894,6 +1000,7 @@ class SqliteEntertainmentRepository:
         rewatch_count: Optional[int],
     ) -> WatchlistRecord:
         now = _utc_now()
+        status_val = status.value if isinstance(status, WatchStatus) else str(status)
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
@@ -903,13 +1010,13 @@ class SqliteEntertainmentRepository:
             if existing:
                 old_status = existing["status"]
                 new_rewatch = rewatch_count if rewatch_count is not None else int(existing["rewatch_count"] or 0)
-                if status == WatchStatus.REWATCHING and old_status != WatchStatus.REWATCHING.value and rewatch_count is None:
+                if status_val == WatchStatus.REWATCHING.value and old_status != WatchStatus.REWATCHING.value and rewatch_count is None:
                     new_rewatch += 1
                 new_started = started_at or _parse_dt(existing["started_at"])
-                if status in (WatchStatus.WATCHING, WatchStatus.REWATCHING) and not new_started:
+                if status_val in (WatchStatus.WATCHING.value, WatchStatus.REWATCHING.value) and not new_started:
                     new_started = now
                 new_completed = completed_at or _parse_dt(existing["completed_at"])
-                if status == WatchStatus.COMPLETED and not completed_at:
+                if status_val == WatchStatus.COMPLETED.value and not completed_at:
                     new_completed = now
                 conn.execute(
                     """
@@ -919,7 +1026,7 @@ class SqliteEntertainmentRepository:
                     WHERE id = ?
                     """,
                     (
-                        status.value,
+                        status_val,
                         priority.value,
                         notes,
                         _iso(new_started),
@@ -932,9 +1039,9 @@ class SqliteEntertainmentRepository:
                 row = conn.execute("SELECT * FROM entertainment_watchlist WHERE id = ?", (existing["id"],)).fetchone()
             else:
                 wid = f"wl_{uuid4().hex[:12]}"
-                new_started = started_at or (now if status in (WatchStatus.WATCHING, WatchStatus.REWATCHING) else None)
-                new_completed = completed_at or (now if status == WatchStatus.COMPLETED else None)
-                new_rewatch = rewatch_count if rewatch_count is not None else (1 if status == WatchStatus.REWATCHING else 0)
+                new_started = started_at or (now if status_val in (WatchStatus.WATCHING.value, WatchStatus.REWATCHING.value) else None)
+                new_completed = completed_at or (now if status_val == WatchStatus.COMPLETED.value else None)
+                new_rewatch = rewatch_count if rewatch_count is not None else (1 if status_val == WatchStatus.REWATCHING.value else 0)
                 conn.execute(
                     """
                     INSERT INTO entertainment_watchlist
@@ -945,7 +1052,7 @@ class SqliteEntertainmentRepository:
                         wid,
                         user_id,
                         media_id,
-                        status.value,
+                        status_val,
                         priority.value,
                         notes,
                         _iso(new_started),
@@ -972,7 +1079,7 @@ class SqliteEntertainmentRepository:
             id=r["id"],
             user_id=r["user_id"],
             media_id=r["media_id"],
-            status=WatchStatus(r["status"]),
+            status=str(r["status"]),
             priority=PriorityLevel(r["priority"]),
             notes=r["notes"] or "",
             started_at=_parse_dt(r["started_at"]),

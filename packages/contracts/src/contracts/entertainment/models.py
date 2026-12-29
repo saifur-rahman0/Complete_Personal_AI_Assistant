@@ -150,7 +150,7 @@ class MediaBase(BaseModel):
 
 class MediaCreate(MediaBase):
     add_to_watchlist: bool = False
-    watchlist_status: WatchStatus = WatchStatus.WANT_TO_WATCH
+    watchlist_status: str = WatchStatus.WANT_TO_WATCH.value
     watchlist_priority: PriorityLevel = PriorityLevel.MEDIUM
 
 
@@ -183,8 +183,29 @@ class MediaUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class CustomWatchStatus(BaseModel):
+    id: str
+    slug: str
+    label: str
+    color_hex: str = "#62B8F5"
+    sort_order: int = 0
+    is_default: bool = False
+
+
+class CustomWatchStatusCreate(BaseModel):
+    label: str = Field(..., min_length=1, max_length=60)
+    color_hex: str = Field(default="#62B8F5", max_length=20)
+    sort_order: int = 100
+
+
+class CustomWatchStatusUpdate(BaseModel):
+    label: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    color_hex: Optional[str] = Field(default=None, max_length=20)
+    sort_order: Optional[int] = None
+
+
 class WatchlistUpsertRequest(BaseModel):
-    status: WatchStatus = WatchStatus.WANT_TO_WATCH
+    status: str = WatchStatus.WANT_TO_WATCH.value
     priority: PriorityLevel = PriorityLevel.MEDIUM
     notes: str = ""
     started_at: Optional[datetime] = None
@@ -197,7 +218,7 @@ class WatchlistRecord(BaseModel):
     id: str
     user_id: str
     media_id: str
-    status: WatchStatus
+    status: str
     priority: PriorityLevel
     notes: str = ""
     started_at: Optional[datetime] = None
@@ -556,7 +577,7 @@ class MediaSummary(BaseModel):
     industries: List[str] = Field(default_factory=list)
     languages: List[str] = Field(default_factory=list)
     countries: List[str] = Field(default_factory=list)
-    watch_status: Optional[WatchStatus] = None
+    watch_status: Optional[str] = None
     priority: Optional[PriorityLevel] = None
     personal_rating: Optional[int] = None
     external_rating: Optional[float] = None
