@@ -17,6 +17,7 @@ const appPageGroups = <(String, List<AppPage>)>[
     [
       AppPage(9, Icons.check_circle_outline_rounded, 'Tasks'),
       AppPage(10, Icons.sticky_note_2_outlined, 'Notes'),
+      AppPage(11, Icons.movie_outlined, 'Entertainment'),
       AppPage(3, Icons.psychology_outlined, 'Memory'),
     ],
   ),

@@ -10,9 +10,11 @@ import 'package:personal_ai_assistant_apps/models/task.dart';
 import 'package:personal_ai_assistant_apps/models/visual.dart';
 import 'package:personal_ai_assistant_apps/models/today_item.dart';
 import 'package:personal_ai_assistant_apps/services/api_service.dart';
+import 'package:personal_ai_assistant_apps/services/entertainment_controller.dart';
 import 'package:personal_ai_assistant_apps/services/notes_controller.dart';
 import 'package:personal_ai_assistant_apps/services/planner_controller.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
+import 'package:personal_ai_assistant_apps/views/entertainment_view.dart';
 import 'package:personal_ai_assistant_apps/views/notes_view.dart';
 import 'package:personal_ai_assistant_apps/views/planner_view.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/planner_editor.dart';
@@ -48,6 +50,7 @@ class _HomeViewState extends State<HomeView> {
   List<ApprovalItem> _pendingApprovals = [];
   late final PlannerController _planner = PlannerController(apiService.plannerRequest)..addListener(_onPlannerChanged);
   late final NotesController _notes = NotesController(apiService.plannerRequest);
+  late final EntertainmentController _entertainment = EntertainmentController(apiService.plannerRequest);
   List<MemoryEntryItem> _memories = [];
   List<Map<String, dynamic>> _pairedDevices = [];
   List<Map<String, dynamic>> _auditLogs = [];
@@ -101,6 +104,7 @@ class _HomeViewState extends State<HomeView> {
 
   static const _plannerTab = 9;
   static const _notesTab = 10;
+  static const _entertainmentTab = 11;
 
   int _selectedTab = 0;
 
@@ -429,6 +433,7 @@ class _HomeViewState extends State<HomeView> {
     _clockTimer?.cancel();
     _planner.dispose();
     _notes.dispose();
+    _entertainment.dispose();
     _pendingTaskPollTimer?.cancel();
     _chatScrollController.dispose();
     _historySearchController.dispose();
@@ -1332,6 +1337,8 @@ class _HomeViewState extends State<HomeView> {
           planner: _planner,
           onOpenLink: apiService.openLink,
         );
+      case _entertainmentTab:
+        return EntertainmentView(controller: _entertainment);
       default:
         return const SizedBox.shrink();
     }
