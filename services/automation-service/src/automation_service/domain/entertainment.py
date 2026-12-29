@@ -11,6 +11,7 @@ import random
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from automation_service.domain.entertainment_covers import CoverStorage, cover_storage, is_local_cover_url
 from automation_service.integrations.tmdb import TmdbClient, TmdbNotConfiguredError
 from automation_service.repository.sqlite_entertainment import (
     SqliteEntertainmentRepository,
@@ -203,9 +204,24 @@ class EntertainmentService:
         self,
         repo: Optional[SqliteEntertainmentRepository] = None,
         tmdb_client: Optional[TmdbClient] = None,
+        covers: Optional[CoverStorage] = None,
     ) -> None:
         self.repo = repo or sqlite_entertainment
         self.tmdb = tmdb_client or TmdbClient(self.repo)
+        self.covers = covers or (
+            CoverStorage(covers_dir=self.repo.db_path.parent / "entertainment_covers")
+            if repo is not None
+            else cover_storage
+        )
+
+    def _localize_cover_fields(
+        self,
+        poster_url: Optional[str],
+        backdrop_url: Optional[str],
+    ) -> Tuple[Optional[str], Optional[str]]:
+        local_poster = self.covers.download_url(poster_url, prefix="poster") if poster_url else None
+        local_backdrop = self.covers.download_url(backdrop_url, prefix="backdrop") if backdrop_url else None
+        return local_poster, local_backdrop
 
     # ------------------------------------------------------------------
     # Hydration helpers
@@ -316,6 +332,7 @@ class EntertainmentService:
                 raise DuplicateMediaError(
                     f"Media with {ext.provider}:{ext.external_id} already exists (id={existing_id})."
                 )
+        poster_url, backdrop_url = self._localize_cover_fields(req.poster_url, req.backdrop_url)
         media_id = self.repo.create_media_record(
             user_id=user_id,
             fields={
@@ -323,8 +340,8 @@ class EntertainmentService:
                 "original_title": req.original_title,
                 "content_type": req.content_type,
                 "overview": req.overview,
-                "poster_url": req.poster_url,
-                "backdrop_url": req.backdrop_url,
+                "poster_url": poster_url,
+                "backdrop_url": backdrop_url,
                 "release_date": req.release_date,
                 "release_year": req.release_year,
                 "runtime_minutes": req.runtime_minutes,
@@ -423,6 +440,11 @@ class EntertainmentService:
                 manual_fields.append("languages")
             if countries is not None:
                 manual_fields.append("countries")
+
+        if "poster_url" in payload and payload["poster_url"]:
+            payload["poster_url"] = self.covers.download_url(payload["poster_url"], prefix="poster")
+        if "backdrop_url" in payload and payload["backdrop_url"]:
+            payload["backdrop_url"] = self.covers.download_url(payload["backdrop_url"], prefix="backdrop")
 
         self.repo.update_media_record(
             media_id,
@@ -1228,12 +1250,13 @@ class EntertainmentService:
             for s in details["seasons"]:
                 if s["season_number"] == 0:
                     continue
+                season_poster = self.covers.download_url(s["poster_url"], prefix="season") if s.get("poster_url") else None
                 season = self.repo.create_season(
                     media.id,
                     season_number=s["season_number"],
                     name=s["name"],
                     overview=s["overview"],
-                    poster_url=s["poster_url"],
+                    poster_url=season_poster,
                     release_date=s["release_date"],
                     episode_count=s["episode_count"],
                 )
@@ -1268,7 +1291,12 @@ class EntertainmentService:
             if field in manual:
                 preserved.append(field)
             elif field in details and details[field] is not None:
-                updates[field] = details[field]
+                val = details[field]
+                if field == "poster_url" and val:
+                    val = self.covers.download_url(val, prefix="poster")
+                elif field == "backdrop_url" and val:
+                    val = self.covers.download_url(val, prefix="backdrop")
+                updates[field] = val
                 updated_fields.append(field)
         genres = None
         if "genres" in manual:
@@ -1305,6 +1333,60 @@ class EntertainmentService:
             preserved_manual_fields=sorted(set(preserved)),
             message="Metadata synchronized while preserving manual edits and personal tracking data.",
         )
+
+    # ------------------------------------------------------------------
+    # Cover Images (Local Disk Storage & Backfill)
+    # ------------------------------------------------------------------
+
+    def save_media_cover(
+        self,
+        media_id: str,
+        *,
+        user_id: str = "default",
+        kind: str = "poster",
+        image_base64: Optional[str] = None,
+        content_type: str = "",
+        url: Optional[str] = None,
+    ) -> MediaDetail:
+        if kind not in ("poster", "backdrop"):
+            raise ValueError("kind must be 'poster' or 'backdrop'.")
+        if not self.repo.get_media_row(media_id, user_id):
+            raise EntertainmentNotFoundError(f"Media '{media_id}' not found.")
+        if image_base64:
+            saved_url = self.covers.save_base64(image_base64, content_type=content_type, prefix=kind)
+        elif url:
+            saved_url = self.covers.download_url(url, prefix=kind)
+            if not saved_url:
+                raise ValueError("Provide a valid cover image URL or base64 payload.")
+        else:
+            raise ValueError("Provide either image_base64 or url.")
+        field = "poster_url" if kind == "poster" else "backdrop_url"
+        self.repo.update_media_record(media_id, user_id, updates={field: saved_url}, mark_manual_fields=[field])
+        return self.get_media_detail(media_id, user_id=user_id)
+
+    def backfill_remote_covers(self, *, user_id: str = "default") -> Dict[str, int]:
+        rows = self.repo.list_media_rows(user_id)
+        downloaded = 0
+        already_local = 0
+        failed = 0
+        for row in rows:
+            updates: Dict[str, Any] = {}
+            for field, prefix in (("poster_url", "poster"), ("backdrop_url", "backdrop")):
+                val = row[field]
+                if not val:
+                    continue
+                if is_local_cover_url(val):
+                    already_local += 1
+                    continue
+                local = self.covers.download_url(val, prefix=prefix)
+                if local and is_local_cover_url(local):
+                    updates[field] = local
+                    downloaded += 1
+                else:
+                    failed += 1
+            if updates:
+                self.repo.update_media_record(row["id"], user_id, updates=updates)
+        return {"downloaded": downloaded, "already_local": already_local, "failed": failed}
 
     # ------------------------------------------------------------------
     # Microsoft To Do Importer

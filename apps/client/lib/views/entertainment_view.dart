@@ -152,6 +152,11 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                     label: const Text('Add Media'),
                   ),
                   HudIconButton(
+                    icon: Icons.download_for_offline_outlined,
+                    tooltip: 'Save all remote covers locally',
+                    onTap: c.backfillCovers,
+                  ),
+                  HudIconButton(
                     icon: Icons.refresh_rounded,
                     tooltip: 'Refresh library',
                     onTap: c.refreshAll,
@@ -217,6 +222,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
           EntertainmentMediaCard(
             media: d.randomSuggestion!,
             compactList: true,
+            coverBaseUrl: c.coverBaseUrl,
             onTap: () => c.openMedia(d.randomSuggestion!.id),
             onToggleFavorite: () => c.toggleFavorite(d.randomSuggestion!.id),
           ),
@@ -231,6 +237,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
               for (final m in d.continueWatching)
                 EntertainmentMediaCard(
                   media: m,
+                  coverBaseUrl: c.coverBaseUrl,
                   onTap: () => c.openMedia(m.id),
                   onToggleFavorite: () => c.toggleFavorite(m.id),
                 ),
@@ -252,6 +259,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
               for (final m in d.recentlyAdded.take(6))
                 EntertainmentMediaCard(
                   media: m,
+                  coverBaseUrl: c.coverBaseUrl,
                   onTap: () => c.openMedia(m.id),
                   onToggleFavorite: () => c.toggleFavorite(m.id),
                 ),
@@ -419,6 +427,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                           for (final m in c.mediaItems)
                             EntertainmentMediaCard(
                               media: m,
+                              coverBaseUrl: c.coverBaseUrl,
                               onTap: () => c.openMedia(m.id),
                               onToggleFavorite: () => c.toggleFavorite(m.id),
                             ),
@@ -429,6 +438,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                         EntertainmentMediaCard(
                           media: m,
                           compactList: true,
+                          coverBaseUrl: c.coverBaseUrl,
                           onTap: () => c.openMedia(m.id),
                           onToggleFavorite: () => c.toggleFavorite(m.id),
                         ),
@@ -528,6 +538,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                       EntertainmentMediaCard(
                         media: m,
                         compactList: true,
+                        coverBaseUrl: c.coverBaseUrl,
                         onTap: () => c.openMedia(m.id),
                         onToggleFavorite: () => c.toggleFavorite(m.id),
                       ),
@@ -728,6 +739,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
             EntertainmentMediaCard(
               media: m,
               compactList: true,
+              coverBaseUrl: c.coverBaseUrl,
               onTap: () => c.openMedia(m.id),
             ),
         ],
@@ -1136,6 +1148,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                         EntertainmentMediaCard(
                           media: pick,
                           compactList: true,
+                          coverBaseUrl: c.coverBaseUrl,
                           onTap: () {
                             Navigator.pop(ctx);
                             c.openMedia(pick.id);
@@ -1313,6 +1326,7 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
   final _industries = TextEditingController();
   final _languages = TextEditingController();
   final _countries = TextEditingController();
+  final _posterUrl = TextEditingController();
   final _overview = TextEditingController();
   String _type = 'movie';
   String _status = 'want_to_watch';
@@ -1326,6 +1340,7 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
     _industries.dispose();
     _languages.dispose();
     _countries.dispose();
+    _posterUrl.dispose();
     _overview.dispose();
     super.dispose();
   }
@@ -1377,6 +1392,8 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
           const SizedBox(height: 8),
           TextField(controller: _countries, decoration: const InputDecoration(labelText: 'Countries')),
           const SizedBox(height: 8),
+          TextField(controller: _posterUrl, decoration: const InputDecoration(labelText: 'Cover / Poster URL (downloaded & saved locally)')),
+          const SizedBox(height: 8),
           TextField(controller: _overview, maxLines: 3, decoration: const InputDecoration(labelText: 'Overview')),
           const SizedBox(height: 12),
           FilledButton(
@@ -1393,6 +1410,7 @@ class _ManualMediaFormState extends State<_ManualMediaForm> {
                 'industries': _split(_industries.text),
                 'languages': _split(_languages.text),
                 'countries': _split(_countries.text),
+                if (_posterUrl.text.trim().isNotEmpty) 'poster_url': _posterUrl.text.trim(),
                 'add_to_watchlist': true,
                 'watchlist_status': _status,
               });
@@ -1451,6 +1469,11 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
               color: s.isFavorite ? HudColors.red : HudColors.textDim,
               onTap: () => c.toggleFavorite(s.id),
             ),
+            HudIconButton(
+              icon: Icons.image_outlined,
+              tooltip: 'Save cover pic',
+              onTap: () => _promptSaveCover(c, s.id),
+            ),
             if (d.hasTmdbId)
               HudIconButton(
                 icon: Icons.sync_rounded,
@@ -1486,22 +1509,53 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  HudBadge(s.typeLabel, color: HudColors.sky),
-                  if (s.releaseYear != null) HudBadge('${s.releaseYear}'),
-                  if (s.runtimeMinutes != null) HudBadge('${s.runtimeMinutes}m'),
-                  for (final g in s.genres) HudBadge(g, color: HudColors.teal),
-                  for (final ind in s.industries) HudBadge(ind, color: HudColors.amber),
-                  if (s.externalRating != null) HudBadge('TMDb ${s.externalRating!.toStringAsFixed(1)}', color: HudColors.steel),
+                  if (resolveEntertainmentCoverUrl(s.posterUrl, baseUrl: c.coverBaseUrl) case final coverUrl?)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 14),
+                      child: ClipRRect(
+                        borderRadius: HudRadius.medium,
+                        child: Image.network(
+                          coverUrl,
+                          width: 96,
+                          height: 140,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            width: 96,
+                            height: 140,
+                            color: HudColors.raised,
+                            child: const Icon(Icons.broken_image_outlined, color: HudColors.textDim),
+                          ),
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            HudBadge(s.typeLabel, color: HudColors.sky),
+                            if (s.releaseYear != null) HudBadge('${s.releaseYear}'),
+                            if (s.runtimeMinutes != null) HudBadge('${s.runtimeMinutes}m'),
+                            for (final g in s.genres) HudBadge(g, color: HudColors.teal),
+                            for (final ind in s.industries) HudBadge(ind, color: HudColors.amber),
+                            if (s.externalRating != null) HudBadge('TMDb ${s.externalRating!.toStringAsFixed(1)}', color: HudColors.steel),
+                          ],
+                        ),
+                        if (s.overview.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(s.overview, style: HudText.body),
+                        ],
+                      ],
+                    ),
+                  ),
                 ],
               ),
-              if (s.overview.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(s.overview, style: HudText.body),
-              ],
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
@@ -1650,6 +1704,28 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
         subtitle: ep.runtimeMinutes != null ? Text('${ep.runtimeMinutes}m', style: HudText.dim) : null,
         onChanged: (v) => c.setEpisodeWatched(mediaId, ep.id, v ?? false),
       );
+
+  Future<void> _promptSaveCover(EntertainmentController c, String mediaId) async {
+    final urlCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Save Cover Picture'),
+        content: TextField(
+          controller: urlCtrl,
+          decoration: const InputDecoration(labelText: 'Image URL (saved locally on disk)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save Cover')),
+        ],
+      ),
+    );
+    if (ok == true && urlCtrl.text.trim().isNotEmpty) {
+      await c.saveCoverFromUrl(mediaId, urlCtrl.text.trim());
+    }
+    urlCtrl.dispose();
+  }
 
   Future<void> _promptAddEpisode(EntertainmentController c, String mediaId, SeasonModel season) async {
     final nameCtrl = TextEditingController();

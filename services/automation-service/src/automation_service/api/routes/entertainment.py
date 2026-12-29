@@ -5,12 +5,15 @@ from __future__ import annotations
 from typing import List, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from automation_service.domain.entertainment import (
     DuplicateMediaError,
     EntertainmentNotFoundError,
     entertainment_service,
 )
+from automation_service.domain.entertainment_covers import cover_storage
 from automation_service.integrations.tmdb import TmdbApiError, TmdbNotConfiguredError
 from contracts.entertainment.models import (
     AnalyticsResponse,
@@ -463,3 +466,43 @@ def import_preview(req: ImportPreviewRequest, x_user_id: Optional[str] = Header(
 @router.post("/import/confirm", response_model=ImportConfirmResponse)
 def import_confirm(req: ImportConfirmRequest, x_user_id: Optional[str] = Header(default=None)):
     return _handle(lambda: entertainment_service.confirm_import(req, user_id=_uid(x_user_id)))
+
+
+# ---------------------------------------------------------------------------
+# Local Cover Image Storage
+# ---------------------------------------------------------------------------
+
+
+class CoverUploadRequest(BaseModel):
+    kind: str = "poster"
+    url: Optional[str] = None
+    image_base64: Optional[str] = None
+    content_type: str = ""
+
+
+@router.get("/covers/{filename}")
+def get_cover_file(filename: str):
+    found = cover_storage.get_file(filename)
+    if not found:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cover image not found.")
+    path, media_type = found
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.post("/media/{media_id}/cover", response_model=MediaDetail)
+def save_media_cover(media_id: str, req: CoverUploadRequest, x_user_id: Optional[str] = Header(default=None)):
+    return _handle(
+        lambda: entertainment_service.save_media_cover(
+            media_id,
+            user_id=_uid(x_user_id),
+            kind=req.kind,
+            image_base64=req.image_base64,
+            content_type=req.content_type,
+            url=req.url,
+        )
+    )
+
+
+@router.post("/covers/backfill")
+def backfill_covers(x_user_id: Optional[str] = Header(default=None)):
+    return _handle(lambda: entertainment_service.backfill_remote_covers(user_id=_uid(x_user_id)))

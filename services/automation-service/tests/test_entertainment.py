@@ -404,3 +404,78 @@ def test_fastapi_entertainment_routes(tmp_path: Path, monkeypatch):
     assert client.get("/api/v1/entertainment/analytics").json()["total_media"] == 1
     assert client.delete(f"/api/v1/entertainment/media/{mid}").status_code == 200
     assert client.get(f"/api/v1/entertainment/media/{mid}").status_code == 404
+
+
+def test_cover_storage_download_serve_upload_and_backfill(tmp_path: Path, monkeypatch):
+    from automation_service.domain.entertainment_covers import CoverStorage, COVER_API_PREFIX
+
+    # Valid tiny 1x1 PNG bytes
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc`\x00\x00\x00"
+        b"\x02\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    class _ImgResp:
+        status_code = 200
+        headers = {"content-type": "image/png"}
+        content = tiny_png
+
+    class _ImgClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, headers=None):
+            return _ImgResp()
+
+    covers = CoverStorage(covers_dir=tmp_path / "covers", client_factory=_ImgClient)
+    repo = SqliteEntertainmentRepository(db_path=tmp_path / "covers.db")
+    svc = EntertainmentService(repo=repo, covers=covers)
+
+    # Creating media with a remote poster URL downloads & saves it locally
+    created = svc.create_media(
+        MediaCreate(
+            title="Cover Test Movie",
+            poster_url="https://image.tmdb.org/t/p/w500/example.png",
+        )
+    )
+    assert created.poster_url is not None and created.poster_url.startswith(COVER_API_PREFIX)
+    fname = created.poster_url.split("/")[-1]
+    found = covers.get_file(fname)
+    assert found is not None and found[0].exists() and found[1] == "image/png"
+
+    # Reject path traversal on cover serving
+    assert covers.get_file("../secret.png") is None
+    assert covers.get_file("sub/cover.png") is None
+
+    # Base64 upload updates poster_url and marks field manual
+    import base64
+    updated = svc.save_media_cover(
+        created.id,
+        kind="poster",
+        image_base64=base64.b64encode(tiny_png).decode("ascii"),
+        content_type="image/png",
+    )
+    assert updated.poster_url is not None and updated.poster_url.startswith(COVER_API_PREFIX)
+    assert "poster_url" in updated.manually_edited_fields
+
+    # Route serves raw bytes cleanly
+    monkeypatch.setattr(ent_routes, "cover_storage", covers)
+    monkeypatch.setattr(ent_routes, "entertainment_service", svc)
+    app = FastAPI()
+    app.include_router(ent_routes.router)
+    client = TestClient(app)
+    r = client.get(updated.poster_url)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+    assert r.content == tiny_png
+
+    # Backfill converts legacy remote URLs to local cached files
+    repo.update_media_record(created.id, "default", updates={"poster_url": "https://image.tmdb.org/t/p/w500/legacy.png"})
+    bf = svc.backfill_remote_covers()
+    assert bf["downloaded"] == 1
+    assert svc.get_media_detail(created.id).poster_url.startswith(COVER_API_PREFIX)
+

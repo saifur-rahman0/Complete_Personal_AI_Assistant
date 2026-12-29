@@ -3,6 +3,18 @@ import 'package:personal_ai_assistant_apps/models/entertainment.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
 import 'package:personal_ai_assistant_apps/widgets/hud/hud_panel.dart';
 
+String? resolveEntertainmentCoverUrl(String? url, {String? baseUrl}) {
+  if (url == null) return null;
+  final trimmed = url.trim();
+  if (trimmed.isEmpty) return null;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+  if (trimmed.startsWith('/') && baseUrl != null && baseUrl.trim().isNotEmpty) {
+    final root = baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl;
+    return '$root$trimmed';
+  }
+  return trimmed;
+}
+
 Color statusColor(String? status) => switch (status) {
       'completed' => HudColors.green,
       'watching' || 'rewatching' => HudColors.teal,
@@ -16,6 +28,7 @@ class EntertainmentMediaCard extends StatelessWidget {
   final bool compactList;
   final VoidCallback onTap;
   final VoidCallback? onToggleFavorite;
+  final String? coverBaseUrl;
 
   const EntertainmentMediaCard({
     super.key,
@@ -23,10 +36,11 @@ class EntertainmentMediaCard extends StatelessWidget {
     required this.onTap,
     this.compactList = false,
     this.onToggleFavorite,
+    this.coverBaseUrl,
   });
 
   Widget _poster({double width = 56, double height = 80}) {
-    final url = media.posterUrl;
+    final url = resolveEntertainmentCoverUrl(media.posterUrl, baseUrl: coverBaseUrl);
     return ClipRRect(
       borderRadius: HudRadius.small,
       child: Container(

@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 import httpx
 
 from gateway.config import settings
@@ -15,6 +15,7 @@ from gateway.proxy import proxy_request
 router = APIRouter(prefix="/api/v1/entertainment", tags=["entertainment"])
 
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_COVER_FILE_RE = re.compile(r"^[a-z0-9_-]{3,80}\.(jpg|jpeg|png|webp|gif)$")
 _READ_TIMEOUT_S = 10.0
 _WRITE_TIMEOUT_S = 20.0
 
@@ -65,6 +66,30 @@ async def _forward_ent(request: Request, subpath: str) -> Any:
         detail = data.get("detail", data) if isinstance(data, dict) else data
         raise HTTPException(status_code=response.status_code, detail=detail)
     return data
+
+
+@router.get("/covers/{filename}", summary="Serve locally saved movie/series cover image")
+async def entertainment_cover(filename: str):
+    clean = filename.strip().lower()
+    if not _COVER_FILE_RE.match(clean) or ".." in clean:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invalid cover filename.")
+    try:
+        upstream = await proxy_request(
+            settings.AUTOMATION_SERVICE_URL,
+            "GET",
+            f"/api/v1/entertainment/covers/{clean}",
+            timeout=_READ_TIMEOUT_S,
+            retries=1,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"The entertainment service did not answer: {exc}")
+    if upstream.status_code >= 400:
+        raise HTTPException(status_code=upstream.status_code, detail="Cover image not found.")
+    return Response(
+        content=upstream.content,
+        media_type=upstream.headers.get("content-type", "application/octet-stream"),
+        headers={"Cache-Control": upstream.headers.get("cache-control", "public, max-age=86400")},
+    )
 
 
 @router.api_route("", methods=["GET", "POST"], summary="Entertainment root endpoint")

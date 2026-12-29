@@ -50,7 +50,10 @@ class _HomeViewState extends State<HomeView> {
   List<ApprovalItem> _pendingApprovals = [];
   late final PlannerController _planner = PlannerController(apiService.plannerRequest)..addListener(_onPlannerChanged);
   late final NotesController _notes = NotesController(apiService.plannerRequest);
-  late final EntertainmentController _entertainment = EntertainmentController(apiService.plannerRequest);
+  late final EntertainmentController _entertainment = EntertainmentController(
+    apiService.plannerRequest,
+    coverBaseUrl: apiService.gatewayBaseUrl,
+  );
   List<MemoryEntryItem> _memories = [];
   List<Map<String, dynamic>> _pairedDevices = [];
   List<Map<String, dynamic>> _auditLogs = [];

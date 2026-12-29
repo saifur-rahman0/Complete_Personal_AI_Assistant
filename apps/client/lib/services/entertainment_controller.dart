@@ -6,6 +6,7 @@ import 'package:personal_ai_assistant_apps/services/planner_controller.dart';
 /// Reuses `apiService.plannerRequest` (gateway `/api/v1/entertainment/...`).
 class EntertainmentController extends ChangeNotifier {
   final PlannerRequest _request;
+  final String? coverBaseUrl;
 
   bool isLoading = false;
   String? error;
@@ -49,7 +50,7 @@ class EntertainmentController extends ChangeNotifier {
 
   bool _disposed = false;
 
-  EntertainmentController(this._request);
+  EntertainmentController(this._request, {this.coverBaseUrl});
 
   List<String> taxNames(String category) =>
       [for (final t in taxonomies) if (t.category == category) t.name];
@@ -503,6 +504,29 @@ class EntertainmentController extends ChangeNotifier {
       await openMedia(mediaId);
     } catch (e) {
       error = 'TMDb sync failed: $e';
+      _notify();
+    }
+  }
+
+  Future<void> saveCoverFromUrl(String mediaId, String url, {String kind = 'poster'}) async {
+    try {
+      final res = await _request('POST', 'entertainment/media/$mediaId/cover', body: {'kind': kind, 'url': url}) as Map<String, dynamic>;
+      selectedMedia = MediaDetailModel.fromJson(res);
+      notice = 'Cover image saved locally.';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not save cover image: $e';
+      _notify();
+    }
+  }
+
+  Future<void> backfillCovers() async {
+    try {
+      final res = await _request('POST', 'entertainment/covers/backfill') as Map<String, dynamic>;
+      notice = 'Saved ${res['downloaded'] ?? 0} cover(s) locally (${res['already_local'] ?? 0} already cached).';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not cache cover images: $e';
       _notify();
     }
   }

@@ -49,3 +49,33 @@ def test_entertainment_proxy_forwards_headers_and_body(monkeypatch):
     assert captured["path"] == "/api/v1/entertainment/media"
     assert captured["headers"] == {"X-User-Id": "user_42"}
     assert captured["json_body"] == {"title": "Dune"}
+
+
+def test_entertainment_cover_proxy_serves_binary_bytes(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    png_bytes = b"\x89PNG\r\n\x1a\nfake"
+
+    class _FakeImgResp:
+        status_code = 200
+        content = png_bytes
+        headers = {"content-type": "image/png", "cache-control": "public, max-age=86400"}
+
+    async def fake_proxy(base_url, method, path, params=None, json_body=None, headers=None, timeout=10.0, retries=0):
+        assert method == "GET"
+        assert path == "/api/v1/entertainment/covers/poster_0123456789abcdef.png"
+        return _FakeImgResp()
+
+    monkeypatch.setattr(gw_ent, "proxy_request", fake_proxy)
+    app = FastAPI()
+    app.include_router(gw_ent.router)
+    client = TestClient(app)
+
+    res = client.get("/api/v1/entertainment/covers/poster_0123456789abcdef.png")
+    assert res.status_code == 200
+    assert res.headers["content-type"] == "image/png"
+    assert res.content == png_bytes
+
+    bad = client.get("/api/v1/entertainment/covers/bad..name.exe")
+    assert bad.status_code == 404
+
