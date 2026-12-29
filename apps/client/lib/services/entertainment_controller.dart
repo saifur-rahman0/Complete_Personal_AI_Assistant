@@ -273,16 +273,39 @@ class EntertainmentController extends ChangeNotifier {
   }
 
   // Seasons / Optional Parts / Episodes
-  Future<void> addSeason(String mediaId, int number, String name, {int? episodeCount}) async {
+  Future<void> addSeason(String mediaId, int number, String name, {int? episodeCount, String? releaseDate}) async {
     try {
       await _request('POST', 'entertainment/media/$mediaId/seasons', body: {
         'season_number': number,
         'name': name,
         'episode_count': ?episodeCount,
+        'release_date': ?releaseDate,
       });
       await openMedia(mediaId);
     } catch (e) {
       error = 'Could not add season: $e';
+      _notify();
+    }
+  }
+
+  Future<void> updateSeason(
+    String mediaId,
+    String seasonId, {
+    String? name,
+    String? releaseDate,
+    String? status,
+    int? episodeCount,
+  }) async {
+    try {
+      await _request('PATCH', 'entertainment/seasons/$seasonId', body: {
+        'name': ?name,
+        'release_date': releaseDate,
+        'status': ?status,
+        'episode_count': episodeCount,
+      });
+      await openMedia(mediaId);
+    } catch (e) {
+      error = 'Could not update season: $e';
       _notify();
     }
   }

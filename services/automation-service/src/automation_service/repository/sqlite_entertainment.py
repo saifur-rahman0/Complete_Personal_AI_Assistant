@@ -1268,6 +1268,26 @@ class SqliteEntertainmentRepository:
             )
             return conn.execute("SELECT * FROM entertainment_seasons WHERE id = ?", (sid,)).fetchone()
 
+    def update_season(self, season_id: str, updates: Dict[str, Any]) -> Optional[sqlite3.Row]:
+        with self._lock, closing(self._connect()) as conn, conn:
+            row = conn.execute("SELECT * FROM entertainment_seasons WHERE id = ?", (season_id,)).fetchone()
+            if not row:
+                return None
+            sets: List[str] = []
+            params: List[Any] = []
+            for key in ("season_number", "name", "overview", "poster_url", "release_date", "episode_count", "manual_order"):
+                if key in updates:
+                    sets.append(f"{key} = ?")
+                    params.append(updates[key])
+            if "status" in updates and updates["status"] is not None:
+                st = updates["status"]
+                sets.append("status = ?")
+                params.append(st.value if isinstance(st, SeasonStatus) else str(st))
+            if sets:
+                params.append(season_id)
+                conn.execute(f"UPDATE entertainment_seasons SET {', '.join(sets)} WHERE id = ?", params)
+            return conn.execute("SELECT * FROM entertainment_seasons WHERE id = ?", (season_id,)).fetchone()
+
     def create_season_part(self, season_id: str, **fields: Any) -> sqlite3.Row:
         pid = f"prt_{uuid4().hex[:12]}"
         with self._lock, closing(self._connect()) as conn, conn:

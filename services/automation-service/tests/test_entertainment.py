@@ -237,6 +237,12 @@ def test_tv_series_optional_parts_progress_and_unknown_count(tmp_path: Path):
     assert done_prog.completion_pct == 100.0
     assert done_prog.next_unwatched_episode is None
 
+    # Update season release year/date & status
+    from contracts.entertainment.models import SeasonStatus, SeasonUpdate
+    updated_s2 = svc.update_season(s2.id, SeasonUpdate(release_date="2017", status=SeasonStatus.COMPLETED))
+    assert updated_s2.release_date == "2017"
+    assert updated_s2.status == SeasonStatus.COMPLETED
+
 
 def test_collections_reminders_random_picker_and_analytics(tmp_path: Path):
     svc = _make_svc(tmp_path)

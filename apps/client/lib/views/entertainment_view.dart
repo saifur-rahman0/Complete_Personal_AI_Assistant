@@ -30,6 +30,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
 
   int _subTab = 0;
   final _searchCtrl = TextEditingController();
+  final _franchiseSearchCtrl = TextEditingController();
   final _tmdbSearchCtrl = TextEditingController();
   final _importCtrl = TextEditingController();
   final _importListCtrl = TextEditingController(text: 'Imported Watchlist');
@@ -48,6 +49,7 @@ class _EntertainmentViewState extends State<EntertainmentView> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _franchiseSearchCtrl.dispose();
     _tmdbSearchCtrl.dispose();
     _importCtrl.dispose();
     _importListCtrl.dispose();
@@ -682,9 +684,20 @@ class _EntertainmentViewState extends State<EntertainmentView> {
         ),
         const SizedBox(height: 10),
         TextField(
-          decoration: const InputDecoration(
+          controller: _franchiseSearchCtrl,
+          decoration: InputDecoration(
             hintText: 'Search franchises (e.g. DC, John Wick, MCU, Stree)...',
-            prefixIcon: Icon(Icons.search_rounded, size: 18),
+            prefixIcon: const Icon(Icons.search_rounded, size: 18),
+            suffixIcon: _franchiseSearch.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.clear_rounded, size: 16),
+                    tooltip: 'Clear search',
+                    onPressed: () {
+                      _franchiseSearchCtrl.clear();
+                      setState(() => _franchiseSearch = '');
+                    },
+                  ),
           ),
           onChanged: (v) => setState(() => _franchiseSearch = v),
         ),
@@ -1643,7 +1656,7 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
                 ),
               const SizedBox(width: 6),
               OutlinedButton.icon(
-                onPressed: () => c.addSeason(s.id, d.seasons.length + 1, 'Season ${d.seasons.length + 1}'),
+                onPressed: () => _promptAddSeason(c, s.id, d.seasons.length + 1),
                 icon: const Icon(Icons.add_rounded, size: 16),
                 label: const Text('Season'),
               ),
@@ -1692,6 +1705,11 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
                           ),
                           child: Text(season.watchedEpisodes < season.totalTrackableEpisodes ? 'Mark Watched' : 'Unwatch'),
                         ),
+                      HudIconButton(
+                        icon: Icons.edit_outlined,
+                        tooltip: 'Edit season / year',
+                        onTap: () => _promptEditSeason(c, s.id, season),
+                      ),
                       TextButton(
                         onPressed: () => _promptAddEpisode(c, s.id, season),
                         child: const Text('+ Ep'),
@@ -1911,6 +1929,99 @@ class _MediaDetailViewState extends State<_MediaDetailView> {
       await c.saveCoverFromUrl(mediaId, urlCtrl.text.trim());
     }
     urlCtrl.dispose();
+  }
+
+  Future<void> _promptAddSeason(EntertainmentController c, String mediaId, int nextNum) async {
+    final nameCtrl = TextEditingController(text: 'Season $nextNum');
+    final yearCtrl = TextEditingController();
+    final epsCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Season'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Season Name')),
+            const SizedBox(height: 8),
+            TextField(controller: yearCtrl, decoration: const InputDecoration(labelText: 'Year / Date (e.g. 2025 or 2026-03-24)')),
+            const SizedBox(height: 8),
+            TextField(controller: epsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Episode Count (optional)')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
+        ],
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      await c.addSeason(
+        mediaId,
+        nextNum,
+        nameCtrl.text.trim(),
+        episodeCount: int.tryParse(epsCtrl.text.trim()),
+        releaseDate: yearCtrl.text.trim().isEmpty ? null : yearCtrl.text.trim(),
+      );
+    }
+    nameCtrl.dispose();
+    yearCtrl.dispose();
+    epsCtrl.dispose();
+  }
+
+  Future<void> _promptEditSeason(EntertainmentController c, String mediaId, SeasonModel season) async {
+    final nameCtrl = TextEditingController(text: season.name);
+    final dateCtrl = TextEditingController(text: season.releaseDate ?? '');
+    final epsCtrl = TextEditingController(text: season.episodeCount?.toString() ?? '');
+    var statusVal = season.status;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) => AlertDialog(
+          title: Text('Edit ${season.name}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Season Name')),
+              const SizedBox(height: 8),
+              TextField(controller: dateCtrl, decoration: const InputDecoration(labelText: 'Year / Release Date (e.g. 2024 or 2026-03-24)')),
+              const SizedBox(height: 8),
+              TextField(controller: epsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Episode Count (optional)')),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: const {'upcoming', 'airing', 'completed', 'cancelled', 'unknown'}.contains(statusVal) ? statusVal : 'unknown',
+                decoration: const InputDecoration(labelText: 'Status'),
+                items: const [
+                  DropdownMenuItem(value: 'completed', child: Text('Completed')),
+                  DropdownMenuItem(value: 'airing', child: Text('Airing')),
+                  DropdownMenuItem(value: 'upcoming', child: Text('Upcoming')),
+                  DropdownMenuItem(value: 'cancelled', child: Text('Cancelled')),
+                  DropdownMenuItem(value: 'unknown', child: Text('Unknown')),
+                ],
+                onChanged: (v) => setD(() => statusVal = v ?? statusVal),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      await c.updateSeason(
+        mediaId,
+        season.id,
+        name: nameCtrl.text.trim().isEmpty ? null : nameCtrl.text.trim(),
+        releaseDate: dateCtrl.text.trim().isEmpty ? null : dateCtrl.text.trim(),
+        status: statusVal,
+        episodeCount: int.tryParse(epsCtrl.text.trim()),
+      );
+    }
+    nameCtrl.dispose();
+    dateCtrl.dispose();
+    epsCtrl.dispose();
   }
 
   Future<void> _promptAddEpisode(EntertainmentController c, String mediaId, SeasonModel season) async {

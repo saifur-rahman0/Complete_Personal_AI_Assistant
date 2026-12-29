@@ -163,6 +163,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Part 1 (1/2)'), findsOneWidget);
     expect(find.text('Watch E2'), findsOneWidget);
+    expect(find.byTooltip('Edit season / year'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Edit media'));
     await tester.pumpAndSettle();

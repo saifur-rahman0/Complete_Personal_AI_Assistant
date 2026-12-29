@@ -57,6 +57,7 @@ from contracts.entertainment.models import (
     SeasonCreate,
     SeasonPartCreate,
     SeasonResponse,
+    SeasonUpdate,
     SeriesProgressResponse,
     TaxonomyCategory,
     TaxonomyItem,
@@ -232,6 +233,11 @@ def sync_media_tmdb(media_id: str, x_user_id: Optional[str] = Header(default=Non
 # ---------------------------------------------------------------------------
 # Seasons, Optional Parts & Episodes
 # ---------------------------------------------------------------------------
+
+
+@router.patch("/seasons/{season_id}", response_model=SeasonResponse)
+def update_season(season_id: str, req: SeasonUpdate, x_user_id: Optional[str] = Header(default=None)):
+    return _handle(lambda: entertainment_service.update_season(season_id, req, user_id=_uid(x_user_id)))
 
 
 @router.post("/seasons/{season_id}/parts", response_model=SeasonResponse, status_code=status.HTTP_201_CREATED)

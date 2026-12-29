@@ -70,6 +70,7 @@ from contracts.entertainment.models import (
     SeasonPartCreate,
     SeasonProgressResponse,
     SeasonResponse,
+    SeasonUpdate,
     SeriesProgressResponse,
     TaxonomyCategory,
     TaxonomyItem,
@@ -663,6 +664,15 @@ class EntertainmentService:
         self.repo.create_season(media_id, **req.model_dump())
         seasons = self.repo.list_seasons_tree(media_id)
         return next(s for s in seasons if s.season_number == req.season_number)
+
+    def update_season(self, season_id: str, req: SeasonUpdate, *, user_id: str = "default") -> SeasonResponse:
+        ctx = self.repo.get_season_with_media(season_id)
+        if not ctx or ctx[1]["user_id"] != user_id:
+            raise EntertainmentNotFoundError(f"Season '{season_id}' not found.")
+        updates = req.model_dump(exclude_unset=True)
+        self.repo.update_season(season_id, updates)
+        seasons = self.repo.list_seasons_tree(ctx[1]["id"])
+        return next(s for s in seasons if s.id == season_id)
 
     def create_part(self, season_id: str, req: SeasonPartCreate, *, user_id: str = "default") -> SeasonResponse:
         ctx = self.repo.get_season_with_media(season_id)
