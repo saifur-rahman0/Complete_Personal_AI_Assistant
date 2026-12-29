@@ -551,6 +551,9 @@ class EntertainmentController extends ChangeNotifier {
   }
 
   Future<String?> confirmImport() async {
+    isLoading = true;
+    error = null;
+    _notify();
     try {
       final items = [
         for (final r in importPreview)
@@ -574,6 +577,9 @@ class EntertainmentController extends ChangeNotifier {
       error = 'Import failed: $e';
       _notify();
       return null;
+    } finally {
+      isLoading = false;
+      _notify();
     }
   }
 

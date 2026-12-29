@@ -325,7 +325,7 @@ class EntertainmentService:
     # Media CRUD & Search
     # ------------------------------------------------------------------
 
-    def create_media(self, req: MediaCreate, *, user_id: str = "default") -> MediaDetail:
+    def _create_media_id(self, req: MediaCreate, *, user_id: str = "default") -> str:
         for ext in req.external_ids:
             existing_id = self.repo.find_media_by_external_id(ext.provider, ext.external_id, user_id)
             if existing_id:
@@ -367,6 +367,10 @@ class EntertainmentService:
                 WatchlistUpsertRequest(status=req.watchlist_status, priority=req.watchlist_priority),
                 user_id=user_id,
             )
+        return media_id
+
+    def create_media(self, req: MediaCreate, *, user_id: str = "default") -> MediaDetail:
+        media_id = self._create_media_id(req, user_id=user_id)
         return self.get_media_detail(media_id, user_id=user_id)
 
     def get_media_detail(self, media_id: str, *, user_id: str = "default") -> MediaDetail:
@@ -1481,6 +1485,16 @@ class EntertainmentService:
         created_cols: set[str] = set()
         details: List[str] = []
 
+        # Cache existing titles and collections once to avoid O(N^2) hydration scans on bulk imports.
+        existing_titles: Dict[str, str] = {}
+        for r in self.repo.list_media_rows(user_id):
+            norm = " ".join(str(r["title"] or "").split()).strip().lower()
+            if norm and norm not in existing_titles:
+                existing_titles[norm] = str(r["id"])
+        col_cache: Dict[str, Any] = {
+            str(c["name"]).strip().lower(): c for c in self.repo.list_collections(user_id)
+        }
+
         for item in req.items:
             if item.action == ImportItemAction.SKIP:
                 skipped += 1
@@ -1488,8 +1502,10 @@ class EntertainmentService:
                 continue
 
             target_id: Optional[str] = None
+            norm_title = " ".join(item.title.split()).strip().lower()
+
             if item.action == ImportItemAction.MERGE and item.duplicate_media_id:
-                if self.repo.get_media_row(item.duplicate_media_id, user_id):
+                if item.duplicate_media_id in existing_titles.values() or self.repo.get_media_row(item.duplicate_media_id, user_id):
                     target_id = item.duplicate_media_id
                     if item.notes:
                         self.repo.add_note(user_id, "media", target_id, item.notes)
@@ -1498,6 +1514,11 @@ class EntertainmentService:
                 else:
                     unmatched += 1
                     continue
+            elif norm_title in existing_titles:
+                # Idempotent guard: never create duplicates if a previous bulk import already added this title.
+                target_id = existing_titles[norm_title]
+                skipped += 1
+                details.append(f"Already exists (skipped duplicate): {item.title}")
             else:
                 if item.tmdb_id and self.tmdb.is_configured:
                     try:
@@ -1516,7 +1537,7 @@ class EntertainmentService:
                 if not target_id:
                     if not item.tmdb_id:
                         unmatched += 1
-                    med = self.create_media(
+                    target_id = self._create_media_id(
                         MediaCreate(
                             title=item.title.strip(),
                             content_type=item.content_type,
@@ -1525,14 +1546,20 @@ class EntertainmentService:
                         ),
                         user_id=user_id,
                     )
-                    target_id = med.id
+                if norm_title:
+                    existing_titles[norm_title] = target_id
                 if item.notes:
                     self.repo.add_note(user_id, "media", target_id, item.notes)
                 imported += 1
                 details.append(f"Imported: {item.title}")
 
             if item.add_to_collection and item.list_name.strip() and target_id:
-                col = self.repo.ensure_collection(user_id, item.list_name.strip())
+                lname = item.list_name.strip()
+                lkey = lname.lower()
+                col = col_cache.get(lkey)
+                if col is None:
+                    col = self.repo.ensure_collection(user_id, lname)
+                    col_cache[lkey] = col
                 created_cols.add(col["name"])
                 self.repo.add_collection_item(col["id"], target_id)
 

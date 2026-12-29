@@ -1069,13 +1069,15 @@ class _EntertainmentViewState extends State<EntertainmentView> {
                   ),
                   if (c.importPreview.isNotEmpty)
                     OutlinedButton(
-                      onPressed: () async {
-                        final msg = await c.confirmImport();
-                        if (msg != null && mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                        }
-                      },
-                      child: Text('Confirm (${c.importPreview.length} rows)'),
+                      onPressed: c.isLoading
+                          ? null
+                          : () async {
+                              final msg = await c.confirmImport();
+                              if (msg != null && mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                              }
+                            },
+                      child: Text(c.isLoading ? 'Importing...' : 'Confirm (${c.importPreview.length} rows)'),
                     ),
                 ],
               ),

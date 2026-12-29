@@ -479,3 +479,31 @@ def test_cover_storage_download_serve_upload_and_backfill(tmp_path: Path, monkey
     assert bf["downloaded"] == 1
     assert svc.get_media_detail(created.id).poster_url.startswith(COVER_API_PREFIX)
 
+
+def test_confirm_import_bulk_is_fast_and_idempotent(tmp_path: Path):
+    import time
+
+    svc = _make_svc(tmp_path)
+    items = [
+        ImportConfirmItem(
+            title=f"Movie Title {i}",
+            content_type=ContentType.MOVIE,
+            list_name=f"List {i % 5}",
+            mapped_status=WatchStatus.COMPLETED if i % 2 == 0 else WatchStatus.WANT_TO_WATCH,
+            action=ImportItemAction.IMPORT,
+        )
+        for i in range(200)
+    ]
+    t0 = time.monotonic()
+    r1 = svc.confirm_import(ImportConfirmRequest(items=items))
+    elapsed = time.monotonic() - t0
+    assert r1.imported == 200
+    assert r1.skipped == 0
+    assert elapsed < 30.0, f"Bulk import took too long: {elapsed:.2f}s"
+
+    # Re-running the same confirm_import must NOT create duplicate media rows
+    r2 = svc.confirm_import(ImportConfirmRequest(items=items))
+    assert r2.imported == 0
+    assert r2.skipped == 200
+    assert svc.list_media().total == 200
+

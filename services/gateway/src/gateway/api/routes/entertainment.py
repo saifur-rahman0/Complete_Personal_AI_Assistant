@@ -17,7 +17,9 @@ router = APIRouter(prefix="/api/v1/entertainment", tags=["entertainment"])
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _COVER_FILE_RE = re.compile(r"^[a-z0-9_-]{3,80}\.(jpg|jpeg|png|webp|gif)$")
 _READ_TIMEOUT_S = 10.0
-_WRITE_TIMEOUT_S = 20.0
+_WRITE_TIMEOUT_S = 30.0
+_BULK_TIMEOUT_S = 120.0
+_BULK_PATHS = {"entertainment/import/confirm", "entertainment/import/preview", "entertainment/covers/backfill"}
 
 
 def _validate_subpath(subpath: str) -> str:
@@ -45,6 +47,7 @@ async def _forward_ent(request: Request, subpath: str) -> Any:
     if uid:
         headers["X-User-Id"] = uid
 
+    timeout = _BULK_TIMEOUT_S if target_path in _BULK_PATHS else (_READ_TIMEOUT_S if is_read else _WRITE_TIMEOUT_S)
     try:
         response = await proxy_request(
             settings.AUTOMATION_SERVICE_URL,
@@ -53,11 +56,12 @@ async def _forward_ent(request: Request, subpath: str) -> Any:
             params=dict(request.query_params),
             json_body=body,
             headers=headers or None,
-            timeout=_READ_TIMEOUT_S if is_read else _WRITE_TIMEOUT_S,
+            timeout=timeout,
             retries=2 if is_read else 0,
         )
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"The entertainment service did not answer: {exc}")
+        detail_msg = f"{type(exc).__name__}: {exc}".rstrip(": ")
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"The entertainment service did not answer ({detail_msg})")
 
     if response.status_code == status.HTTP_204_NO_CONTENT:
         return {"ok": True}
