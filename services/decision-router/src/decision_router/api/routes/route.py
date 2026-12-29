@@ -24,6 +24,7 @@ from decision_router.classifiers.llm_extractor import llm_extractor
 from decision_router.classifiers.system_one import system_one_classifier
 from decision_router.config import settings
 from decision_router.desktop_tool import build_desktop_payload
+from decision_router.entertainment_tool import MANAGE_ENTERTAINMENT, entertainment_title, is_entertainment_request, run_entertainment
 from decision_router.jobs import jobs
 from decision_router.memory_deletion import is_yes, memory_deletions
 from decision_router.memory_tool import CHAT, MANAGE_MEMORY, is_memory_deletion_request, run_memory
@@ -120,7 +121,7 @@ def classify_prompt(req: RouteRequest, use_neural: Optional[bool] = None) -> Rou
     # So does everything about notes, about deleting memories, and about reminders and tasks beyond setting one simple reminder.
     if any(
         is_for_model(prompt_clean)
-        for is_for_model in (is_visual_request, is_planner_request, is_note_request, is_memory_deletion_request)
+        for is_for_model in (is_visual_request, is_planner_request, is_note_request, is_entertainment_request, is_memory_deletion_request)
     ):
         return RouteDecision(
             intent=IntentType.GENERAL_QUERY,
@@ -467,6 +468,17 @@ def _tool_call_to_decision(call: Dict[str, Any], base_decision: RouteDecision) -
             agent_role=AgentRole.SCHEDULER_AGENT.value,
             priority=prio,
             structured_action=MANAGE_NOTES,
+            structured_payload=dict(args),
+        )
+
+    if name == MANAGE_ENTERTAINMENT:
+        return RouteDecision(
+            intent=IntentType.GENERAL_QUERY,
+            confidence=0.96,
+            target_service="mcp-hub",
+            agent_role=AgentRole.SCHEDULER_AGENT.value,
+            priority=prio,
+            structured_action=MANAGE_ENTERTAINMENT,
             structured_payload=dict(args),
         )
 
@@ -850,6 +862,13 @@ def _execute_single_decision(req: RouteRequest, decision: RouteDecision, *, allo
             outcome = run_notes(note_args)
             activity.summary, activity.failed = without_ids(outcome["message"]), not outcome["ok"]
         return DispatchResponse(decision=decision, task=None, message=without_ids(outcome["message"]))
+
+    if decision.structured_action == MANAGE_ENTERTAINMENT:
+        ent_args = decision.structured_payload or {}
+        with agent_activity(AgentRole.SCHEDULER_AGENT.value, entertainment_title(ent_args)) as activity:
+            outcome = run_entertainment(ent_args)
+            activity.summary, activity.failed = outcome["message"][:300], not outcome["ok"]
+        return DispatchResponse(decision=decision, task=None, message=outcome["message"])
 
     # If it is a reminder, dispatch to automation-service
     if decision.intent == IntentType.REMINDER:

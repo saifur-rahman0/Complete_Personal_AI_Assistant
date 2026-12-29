@@ -31,6 +31,14 @@ from decision_router.config import settings
 from decision_router.memory_coordinator import memory_coordinator
 from decision_router.skills import skill_registry
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
+from decision_router.entertainment_tool import (
+    ENTERTAINMENT_VOICE_RULES,
+    MANAGE_ENTERTAINMENT,
+    MANAGE_ENTERTAINMENT_TOOL,
+    entertainment_title,
+    is_reading_entertainment,
+    run_entertainment,
+)
 from decision_router.form_tool import FORM_TOOLS, use_form
 from decision_router.jobs import STOPPED_MESSAGE, jobs
 from decision_router.memory_tool import MANAGE_MEMORY, MANAGE_MEMORY_TOOL, MEMORY_VOICE_RULE, TIDY, run_memory, tidy_memory
@@ -405,7 +413,7 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), move files/folders (`move_files`), delete to Recycle Bin with one confirmation (`delete_file`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), move files/folders (`move_files`), delete to Recycle Bin with one confirmation (`delete_file`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), manage movies, series, anime, watchlist & TMDb (`manage_entertainment`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
         "- DELETE RULE: For deleting a file/folder to the Recycle Bin (`permanent: false`), you do NOT need an in-app approval card — just ask the user once to confirm naming the exact file/folder (e.g. \"আমি কি 'One Punch Men' রিসাইকেল বিনে পাঠিয়ে দেব?\"), then call `delete_file` with `confirmed: true` once they say yes. If they ask for a **permanent** delete (`permanent: true`), always require the in-app approval card.\n"
         "- OPEN FILE RULE: NEVER pass `file:///` paths to `desktop_action` `open_url`. Always use `open_file` with the exact local filesystem path for local files such as `battery-report.html`, PDFs, images, SVGs, or HTML reports. When the user asks to show/reveal a file inside File Explorer, call `open_file` with `reveal: true` — do NOT launch generic `explorer` separately.\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`). For a job that takes several steps in a program or website, call `run_screen_goal` once with the whole goal.\n"
@@ -420,6 +428,7 @@ def build_live_setup_payload(
         "- APP RULE: `desktop_action` opens any installed application, web page or window and controls sound and power. When it returns `ok: true`, it worked: say so. NEVER tell the user that something failed unless the tool returned `ok: false`.\n"
         f"{''.join(PLANNER_VOICE_RULES)}"
         f"{''.join(NOTES_VOICE_RULES)}"
+        f"{''.join(ENTERTAINMENT_VOICE_RULES)}"
         f"{MEMORY_VOICE_RULE}"
         f"{SKILL_VOICE_RULE}"
         "- WEB RULE: For anything that may have changed (news, office holders, prices, dates), search with `delegate_to_agent` (`research_agent`) before answering. If a search failed and the user asks again, start a NEW search in this turn; never promise to retry later.\n"
@@ -479,6 +488,7 @@ def build_live_setup_payload(
                         DESKTOP_ACTION_TOOL,
                         MANAGE_PLANNER_TOOL,
                         MANAGE_NOTES_TOOL,
+                        MANAGE_ENTERTAINMENT_TOOL,
                         MANAGE_MEMORY_TOOL,
                         MANAGE_SKILL_TOOL,
                         SHOW_VISUAL_TOOL,
@@ -1677,6 +1687,19 @@ async def relay_live_voice_session(
                                     "type": "action_result",
                                     "command": note_title(args),
                                     "text": without_ids(outcome["message"]),
+                                    "task": None,
+                                })
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                        elif fn_name == MANAGE_ENTERTAINMENT:
+                            with agent_activity(AgentRole.SCHEDULER_AGENT.value, entertainment_title(args)) as activity:
+                                outcome = await _change_once(fn_name, args, lambda: run_entertainment(args))
+                                activity.summary, activity.failed = outcome["message"][:300], not outcome["ok"]
+                            logger.info("Live manage_entertainment: %s ok=%s", args.get("operation"), outcome["ok"])
+                            if outcome["ok"] and not is_reading_entertainment(args) and not outcome.get("already_done"):
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": entertainment_title(args),
+                                    "text": outcome["message"],
                                     "task": None,
                                 })
                             responses.append({"id": fn_id, "name": fn_name, "response": outcome})

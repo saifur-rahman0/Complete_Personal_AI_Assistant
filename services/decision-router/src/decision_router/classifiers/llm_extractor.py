@@ -15,6 +15,7 @@ from decision_router.engines import (
     engine_telemetry,
 )
 from decision_router.desktop_tool import DESKTOP_ACTION_TOOL
+from decision_router.entertainment_tool import MANAGE_ENTERTAINMENT_TOOL
 from decision_router.memory_tool import MANAGE_MEMORY_TOOL
 from decision_router.notes_tool import MANAGE_NOTES_TOOL
 from decision_router.planner_tool import MANAGE_PLANNER_TOOL
@@ -168,6 +169,7 @@ GEMINI_CHAT_TOOLS: List[Dict[str, Any]] = [
             DESKTOP_ACTION_TOOL,
             MANAGE_PLANNER_TOOL,
             MANAGE_NOTES_TOOL,
+            MANAGE_ENTERTAINMENT_TOOL,
             MANAGE_SKILL_TOOL,
             {
                 "name": "web_research",
