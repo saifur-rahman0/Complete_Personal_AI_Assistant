@@ -1108,6 +1108,33 @@ class ApiService {
     }
   }
 
+  Future<bool> createQueuedTask({
+    required String title,
+    String? description,
+    String priority = 'normal',
+    String agentRole = 'scheduler_agent',
+  }) async {
+    final body = {
+      'title': title,
+      if (description != null && description.trim().isNotEmpty) 'description': description.trim(),
+      'priority': priority,
+      'agent_role': agentRole,
+      'target_device': 'windows',
+      'payload': {'source': 'client_queue_ui', 'deferred': true},
+    };
+    try {
+      await _httpPost('$gatewayBaseUrl/api/v1/tasks', body);
+      return true;
+    } catch (_) {
+      try {
+        await _httpPost('$taskServiceBaseUrl/api/v1/tasks', body);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
   Future<bool> updateTaskPriority(String taskId, String priority) async {
     try {
       await _httpRequest('PATCH', '$gatewayBaseUrl/api/v1/tasks/$taskId', body: {'priority': priority});

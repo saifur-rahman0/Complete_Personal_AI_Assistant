@@ -1284,6 +1284,16 @@ class _HomeViewState extends State<HomeView> {
               await _refreshData(forceMemories: true);
             }
           },
+          onCreateTask: (title, description, priority, agentRole) async {
+            final ok = await apiService.createQueuedTask(
+              title: title,
+              description: description,
+              priority: priority,
+              agentRole: agentRole,
+            );
+            if (ok) await _refreshData(forceMemories: true);
+            return ok;
+          },
         );
       case 3:
         return MemoryKnowledgeView(

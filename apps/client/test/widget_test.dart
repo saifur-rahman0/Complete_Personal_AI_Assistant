@@ -469,7 +469,8 @@ void main() {
 
     expect(find.text('Agents'), findsOneWidget);
     expect(find.text('File & Workspace Agent'), findsOneWidget);
-    expect(find.text('Tasks (1)'), findsOneWidget);
+    expect(find.text('Task Queue (1)'), findsOneWidget);
+    expect(find.text('Task History (0)'), findsOneWidget);
     expect(find.text('High priority'), findsOneWidget);
     expect(find.text('Desktop agent on this PC'), findsOneWidget);
     expect(find.text('Prioritize'), findsOneWidget);

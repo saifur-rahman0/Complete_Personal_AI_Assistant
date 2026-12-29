@@ -413,7 +413,7 @@ def build_live_setup_payload(
         "- Use dynamic vocal emotion per turn: soft chuckles when teasing, gentle breathy sighs when comforting, subtle thoughtful pauses (...), warm pitch lift on questions, and crisp/clear delivery only when reporting tool actions.\n"
         "- Sound genuinely upbeat on good news, gentle and empathetic when the user is tired or stressed, and calm on technical topics.\n\n"
         "Capabilities & Honesty Playbook:\n"
-        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), move files/folders (`move_files`), delete to Recycle Bin with one confirmation (`delete_file`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), manage movies, series, anime, watchlist & TMDb (`manage_entertainment`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
+        "- Exact tools & capabilities available: indexed file search (`search_indexed_files`), reading a file or picture (`read_file`), opening a local file (`open_file`), create folder (`create_folder`), copy files/folders (`copy_files`), move files/folders (`move_files`), delete to Recycle Bin with one confirmation (`delete_file`), reminders and to-do tasks (`manage_planner`), write and read notes (`manage_notes`), manage movies, series, anime, watchlist & TMDb (`manage_entertainment`), PC control: apps, web pages, windows, sound, power, telemetry (`desktop_action`), **Screen Computer Use / Screen Agent** (`inspect_screen`, `read_page`, `set_screen_watch`, `computer_use_action`, `set_computer_use_mode`, `panic_stop` — 4 Freefall modes: `dry_run`, `guide`, `background`, `drive`), visuals (`show_visual`, `delete_visual`, `clear_visuals`, `save_visual`), organize files & web research (`dispatch_assistant_action`), async specialist delegation (`delegate_to_agent`), persistent task queue (`queue_task`), cognitive memory (`recall_memory`, `remember_fact`, `manage_memory`), skills (`activate_skill`, `manage_skill`), and live task status checks (`check_task_status`).\n"
         "- DELETE RULE: For deleting a file/folder to the Recycle Bin (`permanent: false`), you do NOT need an in-app approval card — just ask the user once to confirm naming the exact file/folder (e.g. \"আমি কি 'One Punch Men' রিসাইকেল বিনে পাঠিয়ে দেব?\"), then call `delete_file` with `confirmed: true` once they say yes. If they ask for a **permanent** delete (`permanent: true`), always require the in-app approval card.\n"
         "- OPEN FILE RULE: NEVER pass `file:///` paths to `desktop_action` `open_url`. Always use `open_file` with the exact local filesystem path for local files such as `battery-report.html`, PDFs, images, SVGs, or HTML reports. When the user asks to show/reveal a file inside File Explorer, call `open_file` with `reveal: true` — do NOT launch generic `explorer` separately.\n"
         "- SCREEN AGENT RULE: You CAN see and control this PC's screen; NEVER say 'no screen agent is connected'! To click something the user names ('Claude আইকনে ক্লিক করো'), call `computer_use_action` right away with `action: 'click'` and `target_query` set to its name in English letters; Windows finds the button or icon itself. Add the word 'taskbar' for a taskbar icon ('Claude taskbar'). Speech recognition often misspells app names ('ক্লাউড' is usually 'Claude'), so correct them. Use `inspect_screen` when you do not know what the thing is called, and x/y only when it has no name. When the action needs another window, first bring it to the front with `desktop_action` (`window_control`, `focus`). For a job that takes several steps in a program or website, call `run_screen_goal` once with the whole goal.\n"
@@ -460,6 +460,7 @@ def build_live_setup_payload(
         "- STATUS HONESTY RULE: Whenever the user asks 'হয়েছে?', 'status?', 'why is it taking long?', or follows up on a background agent, ALWAYS call `check_task_status` first. NEVER say 'still running' or 'I'm checking again' without calling the tool.\n"
         "- IRONCLAD NO-ROLEPLAY RULE: NEVER say 'রিসার্চ এজেন্টকে কাজে লাগিয়ে দিচ্ছি', 'মেমোরি রিসেট করে দিচ্ছি', 'নজরে রাখছি', 'খেয়াল রাখছি', or 'sending to Research Agent' UNLESS you actually emitted the matching tool call (`delegate_to_agent`, `remember_fact`, `check_task_status`, etc.) in THIS turn and got its `toolResponse`. Memories are deleted with `manage_memory`; only wiping a whole active section is done by the user with **Clear** on the **Memory & Knowledge** page.\n"
         "- CRITICAL MEMORY RULE: NEVER claim you saved CV details, email, phone, skills, or facts into memory unless `remember_fact` returned `stored: true` in THIS turn. When saving permanent personal details (name, email, phone, education, GitHub username, skills), ALWAYS pass `tier: 'long_term'` — never `short_term`!\n"
+        "- TASK QUEUE RULE: Whenever the user says 'পরে করো', 'do this later', 'queue it', or wants to defer a task, ALWAYS call `queue_task` so it is permanently saved and visible in the **Task Queue** on the Agents tab. Never claim a task is queued without calling `queue_task`.\n"
         "- Use `recall_memory` for past topics, preferences, OR when the user asks what is currently in your memory."
         f"{skills_section}"
     )
@@ -705,6 +706,26 @@ def build_live_setup_payload(
                                     },
                                 },
                                 "required": ["content"],
+                            },
+                        },
+                        {
+                            "name": "queue_task",
+                            "description": (
+                                "Save a deferred or upcoming task into the persistent Task Queue shown on the Agents tab "
+                                "(e.g. when the user says 'পরে করো', 'do it later', or 'queue this task')."
+                            ),
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "title": {"type": "STRING", "description": "Short task title."},
+                                    "description": {"type": "STRING", "description": "Details or instructions for later execution."},
+                                    "priority": {"type": "STRING", "description": "One of: low, normal, high, critical."},
+                                    "agent_role": {
+                                        "type": "STRING",
+                                        "description": "One of: file_agent, desktop_agent, research_agent, scheduler_agent, memory_agent, supervisor.",
+                                    },
+                                },
+                                "required": ["title"],
                             },
                         },
                         {
@@ -976,6 +997,83 @@ _ASK_ALLOW = "Ask the user once to press **Allow** in the app. The result then a
 _NOT_SENT = "Enter was pressed, but the text is still in the field, so the message was NOT sent."
 
 
+def _create_queue_task(
+    title: str,
+    description: Optional[str],
+    agent_role: str,
+    priority: str = "normal",
+    status: str = "pending",
+    payload: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """Persist a task row in task-service so it stays visible in the Task Queue across restarts."""
+    try:
+        with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=3.5) as c:
+            r = c.post(
+                "/api/v1/tasks",
+                json={
+                    "title": title[:250],
+                    "description": description,
+                    "agent_role": agent_role,
+                    "priority": priority,
+                    "target_device": "windows",
+                    "payload": payload or {},
+                },
+            )
+            if r.status_code not in (200, 201):
+                logger.warning("Failed to persist queue task (%s): %s", r.status_code, r.text[:160])
+                return None
+            tid = r.json().get("id")
+            if tid and status == "running":
+                c.patch(f"/api/v1/tasks/{tid}", json={"status": "running", "progress_pct": 5})
+            return tid
+    except Exception as exc:
+        logger.warning("Could not persist queue task '%s': %s", title, exc)
+        return None
+
+
+def _update_queue_task(
+    task_id: str,
+    status: str,
+    progress_pct: int = 0,
+    result_summary: Optional[str] = None,
+    error_message: Optional[str] = None,
+) -> None:
+    try:
+        body: Dict[str, Any] = {"status": status, "progress_pct": max(0, min(100, int(progress_pct)))}
+        if result_summary is not None:
+            body["result_summary"] = result_summary[:400]
+        if error_message is not None:
+            body["error_message"] = error_message[:400]
+        with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=3.5) as c:
+            c.patch(f"/api/v1/tasks/{task_id}", json=body)
+    except Exception as exc:
+        logger.warning("Could not update queue task '%s': %s", task_id, exc)
+
+
+def _queue_context_block(limit: int = 10) -> str:
+    """Summarize persisted running/pending tasks so Jarvis never forgets queued work across turns."""
+    try:
+        with httpx.Client(verify=shared_ssl_context(), base_url=settings.TASK_SERVICE_URL, timeout=2.5) as c:
+            r = c.get("/api/v1/tasks")
+            if r.status_code != 200:
+                return ""
+            items = r.json().get("items", [])
+    except Exception:
+        return ""
+    open_items = [
+        t for t in items if str(t.get("status", "")).lower() in ("running", "pending", "awaiting_approval")
+    ]
+    if not open_items:
+        return ""
+    lines = ["Persistent Task Queue (saved on disk, visible on the Agents tab):"]
+    for t in open_items[:limit]:
+        st = str(t.get("status", "pending")).lower()
+        prio = str(t.get("priority", "normal")).lower()
+        role = str(t.get("agent_role", "scheduler_agent"))
+        lines.append(f"- [{st} | {prio} | {role}] {t.get('title', '')}")
+    return "\n".join(lines)
+
+
 async def relay_live_voice_session(
     client_ws: WebSocket,
     *,
@@ -1005,7 +1103,10 @@ async def relay_live_voice_session(
         device_context=device_context,
         limit_per_tier=4,
     )
-    live_memory_context = "\n\n".join(b for b in (recalled_context, live_workflow_registry.context_block()) if b)
+    queue_ctx = await asyncio.to_thread(_queue_context_block)
+    live_memory_context = "\n\n".join(
+        b for b in (recalled_context, live_workflow_registry.context_block(), queue_ctx) if b
+    )
     turn_user_buf: List[str] = []
     turn_assistant_buf: List[str] = []
     session_history: List[Dict[str, str]] = []
@@ -1694,13 +1795,21 @@ async def relay_live_voice_session(
                             ent_op = str(args.get("operation") or "").strip().lower()
                             if ent_op in ("bulk_sync_tmdb", "backfill_covers", "auto_organize_collections"):
                                 # Run detached in _RUNNING_DELEGATES so turning Speak OFF never cancels the job.
-                                # Use a brain_* task_id so agent_orchestrator.list_status() keeps it marked working
-                                # and register in live_workflow_registry so Jarvis never forgets it across turns.
+                                # Persist a real row in task-service so it stays visible in the Task Queue across restarts.
                                 job_label = entertainment_title(args)
                                 wid = f"brain_ent_{uuid4().hex[:8]}"
+                                persisted_tid = await asyncio.to_thread(
+                                    _create_queue_task,
+                                    job_label,
+                                    f"Background entertainment operation: {ent_op}",
+                                    AgentRole.SCHEDULER_AGENT.value,
+                                    "normal",
+                                    "running",
+                                    {"operation": ent_op, "workflow_id": wid, "source": "live_entertainment"},
+                                )
                                 agent_orchestrator.mark_worker_started(
                                     AgentRole.SCHEDULER_AGENT.value,
-                                    task_id=wid,
+                                    task_id=persisted_tid or wid,
                                     task_title=job_label,
                                 )
                                 live_workflow_registry.start(wid, AgentRole.SCHEDULER_AGENT.value, job_label)
@@ -1710,11 +1819,21 @@ async def relay_live_voice_session(
                                     _a: Dict[str, Any] = _ent_args_copy,
                                     _lbl: str = job_label,
                                     _wid: str = wid,
+                                    _tid: Optional[str] = persisted_tid,
                                 ) -> None:
                                     try:
                                         res = await asyncio.to_thread(run_entertainment, _a)
                                         ok_flag = bool(res["ok"])
                                         msg_txt = str(res["message"])[:300]
+                                        if _tid:
+                                            await asyncio.to_thread(
+                                                _update_queue_task,
+                                                _tid,
+                                                "completed" if ok_flag else "failed",
+                                                100 if ok_flag else 0,
+                                                msg_txt if ok_flag else None,
+                                                None if ok_flag else msg_txt,
+                                            )
                                         agent_orchestrator.mark_worker_finished(
                                             AgentRole.SCHEDULER_AGENT.value,
                                             summary=msg_txt,
@@ -1736,6 +1855,10 @@ async def relay_live_voice_session(
                                         except Exception:
                                             pass
                                     except asyncio.CancelledError:
+                                        if _tid:
+                                            await asyncio.to_thread(
+                                                _update_queue_task, _tid, "cancelled", 0, None, f"Stopped: {_lbl}"
+                                            )
                                         agent_orchestrator.mark_worker_finished(
                                             AgentRole.SCHEDULER_AGENT.value,
                                             summary=f"Stopped: {_lbl}",
@@ -1745,6 +1868,10 @@ async def relay_live_voice_session(
                                         raise
                                     except Exception as exc:
                                         err_txt = f"Failed: {str(exc)[:200]}"
+                                        if _tid:
+                                            await asyncio.to_thread(
+                                                _update_queue_task, _tid, "failed", 0, None, err_txt
+                                            )
                                         agent_orchestrator.mark_worker_finished(
                                             AgentRole.SCHEDULER_AGENT.value,
                                             summary=err_txt,
@@ -1759,7 +1886,8 @@ async def relay_live_voice_session(
                                     "ok": True,
                                     "status": "running",
                                     "workflow_id": wid,
-                                    "message": f"Started '{job_label}' in the background (id={wid}). It stays active on the Agents tab even if Speak is turned off.",
+                                    "task_id": persisted_tid,
+                                    "message": f"Started '{job_label}' in the background (id={persisted_tid or wid}). It stays visible in the Task Queue and active on the Agents tab even if Speak is turned off.",
                                 }
                                 responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                             else:
@@ -2210,6 +2338,46 @@ async def relay_live_voice_session(
                                     "name": fn_name,
                                     "response": {"error": str(e)},
                                 })
+                        elif fn_name == "queue_task":
+                            q_title = str(args.get("title") or "").strip()[:240]
+                            q_desc = str(args.get("description") or "").strip() or None
+                            q_prio = str(args.get("priority") or "normal").strip().lower()
+                            if q_prio not in ("low", "normal", "high", "critical"):
+                                q_prio = "normal"
+                            q_role = str(args.get("agent_role") or AgentRole.SCHEDULER_AGENT.value).strip().lower()
+                            valid_roles = {r.value for r in AgentRole}
+                            if q_role not in valid_roles:
+                                q_role = AgentRole.SCHEDULER_AGENT.value
+                            if not q_title:
+                                responses.append({"id": fn_id, "name": fn_name, "response": {"ok": False, "error": "Task title is required."}})
+                            else:
+                                tid = await asyncio.to_thread(
+                                    _create_queue_task,
+                                    q_title,
+                                    q_desc,
+                                    q_role,
+                                    q_prio,
+                                    "pending",
+                                    {"source": "live_queue_tool", "deferred": True},
+                                )
+                                if tid:
+                                    agent_orchestrator.log_trace(q_role, "status", f"Queued: {q_title}", f"priority={q_prio} task_id={tid}")
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {
+                                            "ok": True,
+                                            "task_id": tid,
+                                            "status": "pending",
+                                            "message": f"Queued '{q_title}' (priority: {q_prio}). It is saved in the Task Queue on the Agents tab.",
+                                        },
+                                    })
+                                else:
+                                    responses.append({
+                                        "id": fn_id,
+                                        "name": fn_name,
+                                        "response": {"ok": False, "error": "Could not reach task-service to save queued task."},
+                                    })
                         elif fn_name == "check_task_status":
                             tid = str(args.get("task_id") or "").strip()
 

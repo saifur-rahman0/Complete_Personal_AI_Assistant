@@ -30,6 +30,7 @@ class WorkspacesTasksView extends StatefulWidget {
   final Future<void> Function()? onRefresh;
   final ValueChanged<TaskItem>? onPromoteTask;
   final ValueChanged<TaskItem>? onCancelTask;
+  final Future<bool> Function(String title, String? description, String priority, String agentRole)? onCreateTask;
 
   const WorkspacesTasksView({
     super.key,
@@ -44,6 +45,7 @@ class WorkspacesTasksView extends StatefulWidget {
     this.onRefresh,
     this.onPromoteTask,
     this.onCancelTask,
+    this.onCreateTask,
   });
 
   @override
@@ -122,10 +124,111 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
     );
   }
 
+  Future<void> _openQueueTaskDialog() async {
+    final onCreate = widget.onCreateTask;
+    if (onCreate == null) return;
+    final titleCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    var priority = 'normal';
+    var role = 'scheduler_agent';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) => AlertDialog(
+          title: const Text('Add Task to Queue'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Task Title *', hintText: 'e.g. Sync remaining TMDb titles'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Notes / Details (optional)'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: priority,
+                        decoration: const InputDecoration(labelText: 'Priority'),
+                        items: const [
+                          DropdownMenuItem(value: 'low', child: Text('Low')),
+                          DropdownMenuItem(value: 'normal', child: Text('Normal')),
+                          DropdownMenuItem(value: 'high', child: Text('High')),
+                          DropdownMenuItem(value: 'critical', child: Text('Critical')),
+                        ],
+                        onChanged: (v) => setD(() => priority = v ?? 'normal'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: role,
+                        decoration: const InputDecoration(labelText: 'Agent'),
+                        items: const [
+                          DropdownMenuItem(value: 'scheduler_agent', child: Text('Scheduler / Entertainment')),
+                          DropdownMenuItem(value: 'file_agent', child: Text('File Agent')),
+                          DropdownMenuItem(value: 'desktop_agent', child: Text('Desktop Agent')),
+                          DropdownMenuItem(value: 'research_agent', child: Text('Research Agent')),
+                          DropdownMenuItem(value: 'memory_agent', child: Text('Memory Agent')),
+                          DropdownMenuItem(value: 'supervisor', child: Text('Main Supervisor')),
+                        ],
+                        onChanged: (v) => setD(() => role = v ?? 'scheduler_agent'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Add to Queue')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && titleCtrl.text.trim().isNotEmpty) {
+      await onCreate(titleCtrl.text.trim(), descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(), priority, role);
+    }
+    titleCtrl.dispose();
+    descCtrl.dispose();
+  }
+
+  static int _prioWeight(String p) => switch (p.toLowerCase()) {
+        'critical' => 4,
+        'high' => 3,
+        'normal' => 2,
+        'low' => 1,
+        _ => 0,
+      };
+
   @override
   Widget build(BuildContext context) {
+    final queueTasks = widget.tasks
+        .where((t) => t.isRunning || t.isPending || t.isAwaitingApproval)
+        .toList()
+      ..sort((a, b) {
+        final sa = a.isRunning ? 0 : (a.isAwaitingApproval ? 1 : 2);
+        final sb = b.isRunning ? 0 : (b.isAwaitingApproval ? 1 : 2);
+        if (sa != sb) return sa.compareTo(sb);
+        final pw = _prioWeight(b.priority).compareTo(_prioWeight(a.priority));
+        if (pw != 0) return pw;
+        return a.createdAt.compareTo(b.createdAt);
+      });
+
     final filteredTasks = widget.tasks.where((t) {
-      if (_statusFilter == 'all') return true;
+      if (_statusFilter == 'all') {
+        return !t.isRunning && !t.isPending && !t.isAwaitingApproval;
+      }
       if (_statusFilter == 'active') {
         return t.isRunning || t.isPending || t.isAwaitingApproval;
       }
@@ -158,11 +261,47 @@ class _WorkspacesTasksViewState extends State<WorkspacesTasksView> {
           const SizedBox(height: 10),
           HudGrid(minWidth: 230, children: [for (final worker in widget.agentWorkers) _buildAgentCard(worker)]),
           _groupGap,
+        ],
+        HudHeading(
+          title: 'Task Queue (${queueTasks.length})',
+          detail: 'Running and saved pending work persisted in the database so Jarvis never forgets it.',
+          actions: [
+            if (widget.onCreateTask != null)
+              FilledButton.icon(
+                onPressed: _openQueueTaskDialog,
+                icon: const Icon(Icons.playlist_add_rounded, size: 17),
+                label: const Text('Queue Task'),
+              ),
+            if (widget.onRefresh != null)
+              HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh queue', onTap: widget.onRefresh),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (queueTasks.isEmpty)
+          const HudCard(
+            child: Row(
+              children: [
+                Icon(Icons.playlist_add_check_rounded, color: HudColors.textDim, size: 18),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('No tasks waiting or running right now. Say "পরে করো" or press Queue Task to save one.', style: HudText.dim),
+                ),
+              ],
+            ),
+          )
+        else
+          ...queueTasks.map((t) => TaskCard(
+                task: t,
+                onPromotePriority: widget.onPromoteTask != null ? () => widget.onPromoteTask!(t) : null,
+                onCancel: widget.onCancelTask != null ? () => widget.onCancelTask!(t) : null,
+              )),
+        _groupGap,
+        if (widget.agentWorkers.isNotEmpty) ...[
           _buildActivity(),
           _groupGap,
         ],
         HudHeading(
-          title: 'Tasks (${filteredTasks.length})',
+          title: 'Task History (${filteredTasks.length})',
           actions: [
             if (widget.onRefresh != null)
               HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh', onTap: widget.onRefresh),
