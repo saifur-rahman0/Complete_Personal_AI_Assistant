@@ -1,0 +1,181 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_ai_assistant_apps/services/timeline_controller.dart';
+import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
+import 'package:personal_ai_assistant_apps/views/timeline_view.dart';
+
+void main() {
+  testWidgets('TimelineView renders Unified Calendar, Kanban, Gantt, and Funnel tabs', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final now = DateTime.now();
+    final todayIso = now.toUtc().toIso8601String();
+    final laterIso = now.add(const Duration(days: 4)).toUtc().toIso8601String();
+
+    Future<dynamic> fakeRequest(String method, String path, {Map<String, dynamic>? body}) async {
+      if (path == 'timeline/templates') {
+        return [
+          {'id': 'pt_1', 'kind': 'job_application', 'slug': 'applied', 'label': 'Applied', 'color_hex': '#2DD4BF', 'sort_order': 0, 'is_terminal': false, 'is_default': true},
+          {'id': 'pt_2', 'kind': 'job_application', 'slug': 'tech_interview', 'label': 'Tech Interview', 'color_hex': '#A78BFA', 'sort_order': 1, 'is_terminal': false, 'is_default': true},
+          {'id': 'pt_3', 'kind': 'job_application', 'slug': 'offer', 'label': 'Offer', 'color_hex': '#52CC7E', 'sort_order': 2, 'is_terminal': true, 'is_default': true},
+        ];
+      }
+      if (path.startsWith('timeline/items')) {
+        return [
+          {
+            'id': 'ti_1',
+            'kind': 'job_application',
+            'title': 'ML Engineer',
+            'organization': 'Pathao',
+            'overall_status': 'active',
+            'current_phase_type': 'tech_interview',
+            'current_phase_label': 'Tech Interview',
+            'current_phase_color': '#A78BFA',
+            'days_remaining': 4,
+            'phase_count': 2,
+            'metadata': {'salary': '120k BDT'},
+            'phases': [
+              {
+                'id': 'ph_1',
+                'item_id': 'ti_1',
+                'phase_type': 'applied',
+                'phase_label': 'Applied',
+                'color_hex': '#2DD4BF',
+                'start_at': todayIso,
+                'end_at': todayIso,
+                'all_day': true,
+                'status': 'done',
+              },
+              {
+                'id': 'ph_2',
+                'item_id': 'ti_1',
+                'phase_type': 'tech_interview',
+                'phase_label': 'Tech Interview',
+                'color_hex': '#A78BFA',
+                'title': 'System Design',
+                'start_at': todayIso,
+                'end_at': laterIso,
+                'all_day': true,
+                'status': 'active',
+              },
+            ],
+          }
+        ];
+      }
+      if (path.startsWith('timeline/metrics')) {
+        return {
+          'kind': 'job_application',
+          'total_items': 1,
+          'total_active': 1,
+          'waiting_response': 0,
+          'offers': 0,
+          'interviews_this_week': 1,
+          'deadlines_next_7d': 1,
+          'overdue_count': 0,
+          'response_rate_pct': 100.0,
+          'funnel_steps': [
+            {'slug': 'applied', 'label': 'Applied', 'color_hex': '#2DD4BF', 'reached_count': 1, 'current_count': 0, 'conversion_pct': 100.0},
+            {'slug': 'tech_interview', 'label': 'Tech Interview', 'color_hex': '#A78BFA', 'reached_count': 1, 'current_count': 1, 'conversion_pct': 100.0},
+          ],
+          'upcoming_deadlines': [],
+        };
+      }
+      if (path.startsWith('timeline/calendar')) {
+        return {
+          'start': todayIso,
+          'end': laterIso,
+          'counts_by_source': {'job_phase': 1, 'movie_release': 1, 'reminder': 1},
+          'warnings': [],
+          'items': [
+            {
+              'id': 'job_phase:ph_2',
+              'source': 'job_phase',
+              'source_id': 'ph_2',
+              'title': 'Pathao — ML Engineer',
+              'subtitle': 'System Design',
+              'start_at': todayIso,
+              'end_at': laterIso,
+              'all_day': true,
+              'color_hex': '#A78BFA',
+              'status': 'active',
+              'is_range': true,
+              'is_overdue': false,
+              'deep_link_tab': 'timeline',
+              'deep_link_id': 'ti_1',
+            },
+            {
+              'id': 'movie_release:m1',
+              'source': 'movie_release',
+              'source_id': 'm1',
+              'title': 'Dune Part Three',
+              'subtitle': 'Release • Movie',
+              'start_at': todayIso,
+              'all_day': true,
+              'color_hex': '#A78BFA',
+              'status': 'want_to_watch',
+              'is_range': false,
+              'is_overdue': false,
+              'deep_link_tab': 'entertainment',
+              'deep_link_id': 'm1',
+            },
+            {
+              'id': 'reminder:r1',
+              'source': 'reminder',
+              'source_id': 'r1',
+              'title': 'Call recruiter',
+              'subtitle': 'Reminder',
+              'start_at': todayIso,
+              'all_day': false,
+              'color_hex': '#F2B84B',
+              'status': 'pending',
+              'is_range': false,
+              'is_overdue': false,
+              'deep_link_tab': 'planner',
+              'deep_link_id': 'r1',
+            },
+          ],
+        };
+      }
+      return {};
+    }
+
+    final controller = TimelineController(fakeRequest);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildHudTheme(),
+      home: Scaffold(body: TimelineView(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+
+    // 1. Unified Calendar tab (default)
+    expect(find.text('Calendar & Pipeline'), findsOneWidget);
+    expect(find.text('Jobs & Ranges (1)'), findsOneWidget);
+    expect(find.text('Movies (1)'), findsOneWidget);
+    expect(find.text('Pathao — ML Engineer'), findsWidgets);
+    expect(find.text('Dune Part Three'), findsWidgets);
+
+    // 2. Kanban tab
+    await tester.tap(find.text('Kanban'));
+    await tester.pumpAndSettle();
+    expect(find.text('Applied'), findsOneWidget);
+    expect(find.text('Tech Interview'), findsOneWidget);
+    expect(find.text('ML Engineer'), findsOneWidget);
+    expect(find.text('120k BDT'), findsOneWidget);
+
+    // 3. Gantt tab
+    await tester.tap(find.text('Gantt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start → End Timeline'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
+
+    // 4. Funnel tab
+    await tester.tap(find.text('Funnel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Phase Funnel'), findsOneWidget);
+    expect(find.text('100%'), findsOneWidget);
+
+    controller.dispose();
+  });
+}

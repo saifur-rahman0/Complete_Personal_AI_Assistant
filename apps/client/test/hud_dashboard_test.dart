@@ -233,7 +233,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.takeException(), isNull);
       final isPhone = size.width < 750;
-      for (final page in ['Chat', 'Tasks', 'Notes', 'Entertainment', 'Memory', 'Agents', 'Skills', 'Tools', 'Files', 'System', 'Settings', 'Home']) {
+      for (final page in ['Chat', 'Tasks', 'Calendar', 'Notes', 'Entertainment', 'Memory', 'Agents', 'Skills', 'Tools', 'Files', 'System', 'Settings', 'Home']) {
         if (isPhone) {
           await tester.tap(find.text('More'));
           await tester.pump();

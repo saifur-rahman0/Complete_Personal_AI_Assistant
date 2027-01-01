@@ -13,10 +13,12 @@ import 'package:personal_ai_assistant_apps/services/api_service.dart';
 import 'package:personal_ai_assistant_apps/services/entertainment_controller.dart';
 import 'package:personal_ai_assistant_apps/services/notes_controller.dart';
 import 'package:personal_ai_assistant_apps/services/planner_controller.dart';
+import 'package:personal_ai_assistant_apps/services/timeline_controller.dart';
 import 'package:personal_ai_assistant_apps/services/voice_controller.dart';
 import 'package:personal_ai_assistant_apps/views/entertainment_view.dart';
 import 'package:personal_ai_assistant_apps/views/notes_view.dart';
 import 'package:personal_ai_assistant_apps/views/planner_view.dart';
+import 'package:personal_ai_assistant_apps/views/timeline_view.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/planner_editor.dart';
 import 'package:personal_ai_assistant_apps/widgets/planner/reminder_alerts.dart';
 import 'package:personal_ai_assistant_apps/views/file_index_explorer_view.dart';
@@ -54,6 +56,7 @@ class _HomeViewState extends State<HomeView> {
     apiService.plannerRequest,
     coverBaseUrl: apiService.gatewayBaseUrl,
   );
+  late final TimelineController _timeline = TimelineController(apiService.plannerRequest);
   List<MemoryEntryItem> _memories = [];
   List<Map<String, dynamic>> _pairedDevices = [];
   List<Map<String, dynamic>> _auditLogs = [];
@@ -108,6 +111,7 @@ class _HomeViewState extends State<HomeView> {
   static const _plannerTab = 9;
   static const _notesTab = 10;
   static const _entertainmentTab = 11;
+  static const _calendarTab = 12;
 
   int _selectedTab = 0;
 
@@ -437,6 +441,7 @@ class _HomeViewState extends State<HomeView> {
     _planner.dispose();
     _notes.dispose();
     _entertainment.dispose();
+    _timeline.dispose();
     _pendingTaskPollTimer?.cancel();
     _chatScrollController.dispose();
     _historySearchController.dispose();
@@ -1352,6 +1357,20 @@ class _HomeViewState extends State<HomeView> {
         );
       case _entertainmentTab:
         return EntertainmentView(controller: _entertainment);
+      case _calendarTab:
+        return TimelineView(
+          controller: _timeline,
+          onOpenSource: (tab, id) {
+            if (tab == 'entertainment') {
+              _selectTab(_entertainmentTab);
+              if (id.isNotEmpty) unawaited(_entertainment.openMedia(id));
+            } else if (tab == 'planner') {
+              _selectTab(_plannerTab);
+            } else if (tab == 'agents') {
+              _selectTab(2);
+            }
+          },
+        );
       default:
         return const SizedBox.shrink();
     }

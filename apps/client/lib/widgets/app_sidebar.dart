@@ -16,6 +16,7 @@ const appPageGroups = <(String, List<AppPage>)>[
     'My things',
     [
       AppPage(9, Icons.check_circle_outline_rounded, 'Tasks'),
+      AppPage(12, Icons.calendar_month_outlined, 'Calendar'),
       AppPage(10, Icons.sticky_note_2_outlined, 'Notes'),
       AppPage(11, Icons.movie_outlined, 'Entertainment'),
       AppPage(3, Icons.psychology_outlined, 'Memory'),
@@ -102,8 +103,8 @@ class AppSidebar extends StatelessWidget {
                 for (final (name, pages) in appPageGroups) ...[
                   if (name.isNotEmpty)
                     compact
-                        ? const Padding(padding: EdgeInsets.symmetric(horizontal: 14, vertical: 5), child: Divider())
-                        : Padding(padding: const EdgeInsets.fromLTRB(12, 18, 12, 6), child: Text(name, style: HudText.dim)),
+                        ? const Padding(padding: EdgeInsets.symmetric(horizontal: 14, vertical: 3), child: Divider())
+                        : Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 4), child: Text(name, style: HudText.dim)),
                   for (final page in pages)
                     _PageButton(
                       page: page,
@@ -163,7 +164,7 @@ class _PageButton extends StatelessWidget {
             borderRadius: HudRadius.medium,
             child: compact
                 ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Column(
                       children: [
                         Badge(isLabelVisible: badge > 0, label: Text('$badge'), child: icon),
@@ -173,7 +174,7 @@ class _PageButton extends StatelessWidget {
                     ),
                   )
                 : Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                     child: Row(
                       children: [
                         icon,
