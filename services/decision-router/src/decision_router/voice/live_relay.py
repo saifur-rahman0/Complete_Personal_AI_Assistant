@@ -39,6 +39,14 @@ from decision_router.entertainment_tool import (
     is_reading_entertainment,
     run_entertainment,
 )
+from decision_router.timeline_tool import (
+    MANAGE_TIMELINE,
+    MANAGE_TIMELINE_TOOL,
+    TIMELINE_VOICE_RULES,
+    is_reading_timeline,
+    run_timeline,
+    timeline_title,
+)
 from decision_router.form_tool import FORM_TOOLS, use_form
 from decision_router.jobs import STOPPED_MESSAGE, jobs
 from decision_router.memory_tool import MANAGE_MEMORY, MANAGE_MEMORY_TOOL, MEMORY_VOICE_RULE, TIDY, run_memory, tidy_memory
@@ -429,6 +437,7 @@ def build_live_setup_payload(
         f"{''.join(PLANNER_VOICE_RULES)}"
         f"{''.join(NOTES_VOICE_RULES)}"
         f"{''.join(ENTERTAINMENT_VOICE_RULES)}"
+        f"{''.join(TIMELINE_VOICE_RULES)}"
         f"{MEMORY_VOICE_RULE}"
         f"{SKILL_VOICE_RULE}"
         "- WEB RULE: For anything that may have changed (news, office holders, prices, dates), search with `delegate_to_agent` (`research_agent`) before answering. If a search failed and the user asks again, start a NEW search in this turn; never promise to retry later.\n"
@@ -490,6 +499,7 @@ def build_live_setup_payload(
                         MANAGE_PLANNER_TOOL,
                         MANAGE_NOTES_TOOL,
                         MANAGE_ENTERTAINMENT_TOOL,
+                        MANAGE_TIMELINE_TOOL,
                         MANAGE_MEMORY_TOOL,
                         MANAGE_SKILL_TOOL,
                         SHOW_VISUAL_TOOL,
@@ -1903,6 +1913,19 @@ async def relay_live_voice_session(
                                         "task": None,
                                     })
                                 responses.append({"id": fn_id, "name": fn_name, "response": outcome})
+                        elif fn_name == MANAGE_TIMELINE:
+                            with agent_activity(AgentRole.SCHEDULER_AGENT.value, timeline_title(args)) as activity:
+                                outcome = await _change_once(fn_name, args, lambda: run_timeline(args))
+                                activity.summary, activity.failed = outcome["message"][:300], not outcome["ok"]
+                            logger.info("Live manage_timeline: %s ok=%s", args.get("operation"), outcome["ok"])
+                            if outcome["ok"] and not is_reading_timeline(args) and not outcome.get("already_done"):
+                                await client_ws.send_json({
+                                    "type": "action_result",
+                                    "command": timeline_title(args),
+                                    "text": outcome["message"],
+                                    "task": None,
+                                })
+                            responses.append({"id": fn_id, "name": fn_name, "response": outcome})
                         elif fn_name == MANAGE_SKILL:
                             with agent_activity(AgentRole.MEMORY_AGENT.value, skill_title(args)) as activity:
                                 outcome = await asyncio.to_thread(run_skill, args)

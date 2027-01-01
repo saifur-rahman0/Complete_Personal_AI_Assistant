@@ -22,6 +22,7 @@ from mcp_hub.entertainment_tools import register_entertainment_tools
 from mcp_hub.memory_tools import register_memory_tools
 from mcp_hub.note_tools import register_note_tools
 from mcp_hub.planner_tools import register_planner_tools
+from mcp_hub.timeline_tools import register_timeline_tools
 from mcp_hub.web_tools import page_result, search_result
 
 
@@ -759,6 +760,15 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
     )
     register_entertainment_tools(ent)
 
+    # 5c. /mcp/timeline
+    timeline_ns = MCPNamespaceServer(
+        "timeline",
+        description="Job applications, multi-phase date ranges, unified calendar (jobs, movies, reminders, to-dos, queue), and Google Calendar sync.",
+        confirm_verifier=_verify_confirm,
+        on_event=on_ev,
+    )
+    register_timeline_tools(timeline_ns)
+
     # 6. /mcp/workflows
     wfs = MCPNamespaceServer(
         "workflows",
@@ -792,6 +802,7 @@ def build_namespaces() -> Dict[str, MCPNamespaceServer]:
         "tasks": tasks,
         "notes": notes,
         "entertainment": ent,
+        "timeline": timeline_ns,
         "web": web,
         "memory": mem,
         "workflows": wfs,
