@@ -23,8 +23,8 @@ from contracts.todos.models import (
 
 _PRIORITY_ORDER = {TodoPriority.URGENT: 0, TodoPriority.HIGH: 1, TodoPriority.NORMAL: 2, TodoPriority.LOW: 3}
 _FAR_AWAY = datetime.max.replace(tzinfo=timezone.utc)
-_DATE_FIELDS = ("due_at", "remind_at")
-_CLEARABLE = {"repeat", "note_id"}
+_DATE_FIELDS = ("start_at", "due_at", "remind_at")
+_CLEARABLE = {"repeat", "note_id", "start_at"}
 
 
 class TodoService:
@@ -117,6 +117,8 @@ class TodoService:
             if todo.remind_at:
                 todo.remind_at += following - todo.due_at
                 self._link_reminder(todo)
+            if todo.start_at:
+                todo.start_at += following - todo.due_at
             todo.due_at = following
             for subtask in todo.subtasks:
                 subtask.done = False

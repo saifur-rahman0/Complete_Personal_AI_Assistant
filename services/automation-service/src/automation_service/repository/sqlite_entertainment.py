@@ -1073,6 +1073,14 @@ class SqliteEntertainmentRepository:
             )
             return cur.rowcount > 0
 
+    def get_watchlist_status_map(self, user_id: str = "default") -> Dict[str, str]:
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT media_id, status FROM entertainment_watchlist WHERE user_id = ?",
+                (user_id,),
+            ).fetchall()
+            return {str(r["media_id"]): str(r["status"]) for r in rows}
+
     @staticmethod
     def _row_to_watchlist(r: sqlite3.Row) -> WatchlistRecord:
         return WatchlistRecord(

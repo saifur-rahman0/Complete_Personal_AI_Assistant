@@ -34,6 +34,7 @@ class TodoCreateRequest(BaseModel):
     notes: str = Field(default="", max_length=4000)
     priority: TodoPriority = TodoPriority.NORMAL
     list_name: str = Field(default="Inbox", min_length=1, max_length=40)
+    start_at: Optional[datetime] = Field(default=None, description="Optional start date/time for multi-day spanning tasks")
     due_at: Optional[datetime] = None
     all_day: bool = Field(default=False, description="True when only the date of due_at matters")
     remind_at: Optional[datetime] = Field(default=None, description="Creates a reminder that belongs to this task")
@@ -49,6 +50,7 @@ class TodoUpdateRequest(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=4000)
     priority: Optional[TodoPriority] = None
     list_name: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    start_at: Optional[datetime] = None
     due_at: Optional[datetime] = None
     all_day: Optional[bool] = None
     remind_at: Optional[datetime] = None
@@ -64,6 +66,7 @@ class TodoResponse(BaseModel):
     status: TodoStatus = TodoStatus.OPEN
     priority: TodoPriority = TodoPriority.NORMAL
     list_name: str = "Inbox"
+    start_at: Optional[datetime] = None
     due_at: Optional[datetime] = None
     all_day: bool = False
     remind_at: Optional[datetime] = None

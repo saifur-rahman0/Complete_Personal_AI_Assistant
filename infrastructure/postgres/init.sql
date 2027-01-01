@@ -155,3 +155,100 @@ CREATE TABLE IF NOT EXISTS file_chunks (
     UNIQUE (file_id, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS idx_file_chunks_pending ON file_chunks (embedding_status);
+
+-- Timeline, Job Application Pipeline & Calendar Sync (PostgreSQL mirror)
+CREATE TABLE IF NOT EXISTS phase_templates (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'default',
+    kind TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    label TEXT NOT NULL,
+    color_hex TEXT NOT NULL DEFAULT '#2DD4BF',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_terminal BOOLEAN NOT NULL DEFAULT FALSE,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (user_id, kind, slug)
+);
+
+CREATE TABLE IF NOT EXISTS tracked_items (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'default',
+    kind TEXT NOT NULL DEFAULT 'job_application',
+    title TEXT NOT NULL,
+    organization TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    overall_status TEXT NOT NULL DEFAULT 'active',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    start_date TEXT,
+    end_date TEXT,
+    note_id TEXT,
+    metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_tracked_items_user_kind ON tracked_items (user_id, kind, overall_status);
+
+CREATE TABLE IF NOT EXISTS item_phases (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL REFERENCES tracked_items(id) ON DELETE CASCADE,
+    phase_type TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    start_at TIMESTAMPTZ NOT NULL,
+    end_at TIMESTAMPTZ,
+    all_day BOOLEAN NOT NULL DEFAULT FALSE,
+    status TEXT NOT NULL DEFAULT 'active',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    outcome_note TEXT NOT NULL DEFAULT '',
+    location_or_link TEXT NOT NULL DEFAULT '',
+    calendar_event_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_item_phases_item ON item_phases (item_id, sort_order, start_at);
+CREATE INDEX IF NOT EXISTS idx_item_phases_range ON item_phases (start_at, end_at);
+
+CREATE TABLE IF NOT EXISTS calendar_links (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'default',
+    local_type TEXT NOT NULL,
+    local_id TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'google',
+    external_calendar_id TEXT NOT NULL,
+    external_event_id TEXT NOT NULL,
+    etag TEXT,
+    sync_direction TEXT NOT NULL DEFAULT 'two_way',
+    last_synced_at TIMESTAMPTZ,
+    sync_state TEXT NOT NULL DEFAULT 'synced',
+    UNIQUE (user_id, provider, local_type, local_id)
+);
+
+CREATE TABLE IF NOT EXISTS google_calendar_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'default',
+    calendar_id TEXT NOT NULL,
+    external_event_id TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    start_at TIMESTAMPTZ NOT NULL,
+    end_at TIMESTAMPTZ,
+    all_day BOOLEAN NOT NULL DEFAULT FALSE,
+    status TEXT NOT NULL DEFAULT 'confirmed',
+    etag TEXT,
+    html_link TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (user_id, calendar_id, external_event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_google_events_range ON google_calendar_events (user_id, start_at, end_at);
+
+CREATE TABLE IF NOT EXISTS calendar_sync_state (
+    user_id TEXT NOT NULL DEFAULT 'default',
+    provider TEXT NOT NULL DEFAULT 'google',
+    calendar_id TEXT NOT NULL DEFAULT '',
+    sync_token TEXT,
+    last_sync_at TIMESTAMPTZ,
+    last_error TEXT,
+    ics_token_hash TEXT,
+    PRIMARY KEY (user_id, provider)
+);

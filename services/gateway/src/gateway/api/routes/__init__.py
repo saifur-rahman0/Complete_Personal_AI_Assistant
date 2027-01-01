@@ -13,6 +13,7 @@ from gateway.api.routes.research import router as research_router
 from gateway.api.routes.stream import router as stream_router
 from gateway.api.routes.sync import router as sync_router
 from gateway.api.routes.tasks import router as tasks_router
+from gateway.api.routes.timeline import router as timeline_router
 from gateway.api.routes.visuals import router as visuals_router
 from gateway.api.routes.voice import router as voice_router
 
@@ -26,6 +27,7 @@ api_router.include_router(tasks_router)
 api_router.include_router(reminders_router)
 api_router.include_router(notes_router)
 api_router.include_router(entertainment_router)
+api_router.include_router(timeline_router)
 api_router.include_router(memory_router)
 api_router.include_router(research_router)
 api_router.include_router(devices_router)
