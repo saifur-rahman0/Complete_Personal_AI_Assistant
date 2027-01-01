@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:personal_ai_assistant_apps/models/timeline.dart';
 import 'package:personal_ai_assistant_apps/services/timeline_controller.dart';
 import 'package:personal_ai_assistant_apps/theme/hud_theme.dart';
@@ -161,6 +162,11 @@ class _TimelineViewState extends State<TimelineView> {
                     onPressed: _openManagePhasesDialog,
                     icon: const Icon(Icons.view_column_outlined, size: 16),
                     label: const Text('Phases'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _openCalendarSyncDialog,
+                    icon: const Icon(Icons.sync_rounded, size: 16),
+                    label: const Text('Sync'),
                   ),
                   FilledButton.icon(
                     onPressed: () => _openItemDialog(),
@@ -1229,6 +1235,148 @@ class _TimelineViewState extends State<TimelineView> {
     titleCtrl.dispose();
     noteCtrl.dispose();
     locCtrl.dispose();
+  }
+
+  Future<void> _openCalendarSyncDialog() async {
+    final status = await c.getCalendarSyncStatus() ?? const <String, dynamic>{};
+    if (!mounted) return;
+    String? feedPath;
+    String? authUrl;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) {
+          final configured = status['configured'] == true;
+          final connected = status['connected'] == true;
+          final calName = status['calendar_name']?.toString() ?? 'AI Workforce';
+          final lastSync = status['last_sync_at']?.toString();
+          final lastError = status['last_error']?.toString();
+          return AlertDialog(
+            title: const Text('Calendar Sync & .ics Feed'),
+            content: SizedBox(
+              width: 480,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('1. Zero-OAuth .ics Subscription Feed', style: HudText.strong),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Works immediately in Google Calendar, Apple Calendar, and Outlook without any OAuth setup.',
+                      style: HudText.dim,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton.icon(
+                          icon: const Icon(Icons.link_rounded, size: 16),
+                          label: Text(status['ics_configured'] == true || feedPath != null ? 'Rotate Feed Token' : 'Generate Feed Link'),
+                          onPressed: () async {
+                            final p = await c.rotateIcsToken();
+                            if (p != null) setD(() => feedPath = p);
+                          },
+                        ),
+                        if (feedPath != null)
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.copy_rounded, size: 15),
+                            label: const Text('Copy Path'),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: feedPath!));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Copied .ics feed path to clipboard.')),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                    if (feedPath != null) ...[
+                      const SizedBox(height: 6),
+                      SelectableText(feedPath!, style: HudText.dim.copyWith(color: HudColors.tealSoft)),
+                    ],
+                    const Divider(height: 24),
+                    Row(
+                      children: [
+                        const Expanded(child: Text('2. Google Calendar (Two-Way)', style: HudText.strong)),
+                        HudBadge(
+                          connected ? 'Connected' : (configured ? 'Ready' : 'Not configured'),
+                          color: connected ? HudColors.green : (configured ? HudColors.sky : HudColors.amber),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Writes PMS items to dedicated secondary calendar "$calName". Primary calendar stays read-only for overlay & free/busy checks.',
+                      style: HudText.dim,
+                    ),
+                    if (lastSync != null && lastSync.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text('Last synced: $lastSync', style: HudText.dim),
+                    ],
+                    if (lastError != null && lastError.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text('Last error: $lastError', style: HudText.dim.copyWith(color: HudColors.red)),
+                    ],
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (!connected)
+                          FilledButton.icon(
+                            icon: const Icon(Icons.login_rounded, size: 16),
+                            label: const Text('Get Connect URL'),
+                            onPressed: configured
+                                ? () async {
+                                    final u = await c.startGoogleConnect();
+                                    if (u != null) setD(() => authUrl = u);
+                                  }
+                                : null,
+                          ),
+                        if (connected) ...[
+                          FilledButton.icon(
+                            icon: const Icon(Icons.sync_rounded, size: 16),
+                            label: const Text('Sync Now'),
+                            onPressed: () async {
+                              await c.syncGoogleNow();
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            },
+                          ),
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.link_off_rounded, size: 16),
+                            label: const Text('Disconnect'),
+                            onPressed: () async {
+                              await c.disconnectGoogle();
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (authUrl != null) ...[
+                      const SizedBox(height: 8),
+                      SelectableText(authUrl!, style: HudText.dim.copyWith(color: HudColors.sky)),
+                    ],
+                    if (!configured) ...[
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend .env to enable OAuth.',
+                        style: HudText.dim,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _openManagePhasesDialog() async {

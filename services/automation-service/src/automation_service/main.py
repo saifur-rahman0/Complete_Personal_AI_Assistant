@@ -4,8 +4,9 @@ from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from automation_service.api.routes import entertainment_router, file_index_router, jobs_router, memory_router, notes_router, reminders_router, timeline_router, todos_router
+from automation_service.api.routes import calendar_router, entertainment_router, file_index_router, jobs_router, memory_router, notes_router, reminders_router, timeline_router, todos_router
 from automation_service.config import settings
+from automation_service.domain.calendar_sync import calendar_sync_service
 from automation_service.domain.memory_store import contextual_memory_store
 from automation_service.domain.scheduler import reminder_scheduler
 from automation_service.repository.sqlite_jobs import job_runner
@@ -34,6 +35,12 @@ async def reminder_monitor_loop():
             ticks += 1
             if ticks % 60 == 0:
                 job_runner.tick()
+            if ticks % max(60, int(settings.GOOGLE_SYNC_INTERVAL_SECONDS)) == 0:
+                if calendar_sync_service.get_status().get("connected"):
+                    try:
+                        await asyncio.to_thread(calendar_sync_service.sync_now)
+                    except Exception as exc:
+                        logger.warning(f"Periodic Google Calendar sync failed: {exc}")
             if ticks >= 1800:
                 ticks = 0
                 contextual_memory_store.consolidate(MemoryConsolidateRequest())
@@ -84,6 +91,7 @@ app.include_router(file_index_router)
 app.include_router(jobs_router)
 app.include_router(entertainment_router)
 app.include_router(timeline_router)
+app.include_router(calendar_router)
 
 
 @app.get("/health", tags=["system"])

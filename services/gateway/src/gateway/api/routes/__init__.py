@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 from gateway.api.routes.agents import router as agents_router
+from gateway.api.routes.calendar import router as calendar_router
 from gateway.api.routes.chats import router as chats_router
 from gateway.api.routes.devices import router as devices_router
 from gateway.api.routes.dispatch import router as dispatch_router
@@ -28,6 +29,7 @@ api_router.include_router(reminders_router)
 api_router.include_router(notes_router)
 api_router.include_router(entertainment_router)
 api_router.include_router(timeline_router)
+api_router.include_router(calendar_router)
 api_router.include_router(memory_router)
 api_router.include_router(research_router)
 api_router.include_router(devices_router)

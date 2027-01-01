@@ -679,5 +679,175 @@ class SqliteTimelineRepository:
             ).fetchall()
             return [dict(r) for r in rows if r["external_event_id"] not in linked_ids]
 
+    def get_sync_state(self, user_id: str = "default", provider: str = "google") -> Dict[str, Any]:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT * FROM calendar_sync_state WHERE user_id = ? AND provider = ?",
+                (user_id, provider),
+            ).fetchone()
+            return dict(row) if row else {
+                "user_id": user_id,
+                "provider": provider,
+                "calendar_id": "",
+                "sync_token": None,
+                "last_sync_at": None,
+                "last_error": None,
+                "ics_token_hash": None,
+            }
+
+    def upsert_sync_state(self, user_id: str, provider: str, updates: Dict[str, Any]) -> None:
+        cur = self.get_sync_state(user_id, provider)
+        cur.update(updates)
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO calendar_sync_state
+                    (user_id, provider, calendar_id, sync_token, last_sync_at, last_error, ics_token_hash)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, provider) DO UPDATE SET
+                    calendar_id = excluded.calendar_id,
+                    sync_token = excluded.sync_token,
+                    last_sync_at = excluded.last_sync_at,
+                    last_error = excluded.last_error,
+                    ics_token_hash = excluded.ics_token_hash
+                """,
+                (
+                    user_id,
+                    provider,
+                    cur.get("calendar_id") or "",
+                    cur.get("sync_token"),
+                    cur.get("last_sync_at"),
+                    cur.get("last_error"),
+                    cur.get("ics_token_hash"),
+                ),
+            )
+
+    def get_calendar_link(
+        self,
+        user_id: str,
+        provider: str,
+        local_type: str,
+        local_id: str,
+    ) -> Optional[Dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM calendar_links
+                WHERE user_id = ? AND provider = ? AND local_type = ? AND local_id = ?
+                """,
+                (user_id, provider, local_type, local_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_calendar_link_by_external(
+        self,
+        user_id: str,
+        provider: str,
+        external_event_id: str,
+    ) -> Optional[Dict[str, Any]]:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM calendar_links
+                WHERE user_id = ? AND provider = ? AND external_event_id = ?
+                """,
+                (user_id, provider, external_event_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_calendar_link(
+        self,
+        user_id: str,
+        provider: str,
+        local_type: str,
+        local_id: str,
+        external_calendar_id: str,
+        external_event_id: str,
+        etag: Optional[str] = None,
+    ) -> None:
+        now = _now_iso()
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO calendar_links
+                    (id, user_id, local_type, local_id, provider, external_calendar_id,
+                     external_event_id, etag, sync_direction, last_synced_at, sync_state)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'two_way', ?, 'synced')
+                ON CONFLICT(user_id, provider, local_type, local_id) DO UPDATE SET
+                    external_calendar_id = excluded.external_calendar_id,
+                    external_event_id = excluded.external_event_id,
+                    etag = excluded.etag,
+                    last_synced_at = excluded.last_synced_at,
+                    sync_state = 'synced'
+                """,
+                (f"cl_{uuid4().hex[:12]}", user_id, local_type, local_id, provider, external_calendar_id, external_event_id, etag, now),
+            )
+
+    def upsert_google_event(
+        self,
+        user_id: str,
+        calendar_id: str,
+        external_event_id: str,
+        *,
+        summary: str,
+        description: str,
+        location: str,
+        start_at: Optional[datetime],
+        end_at: Optional[datetime],
+        all_day: bool,
+        status: str,
+        etag: Optional[str],
+        html_link: Optional[str],
+    ) -> None:
+        if start_at is None and status != "cancelled":
+            return
+        with self._lock, closing(self._connect()) as conn, conn:
+            if status == "cancelled":
+                conn.execute(
+                    "UPDATE google_calendar_events SET status = 'cancelled', updated_at = ? WHERE user_id = ? AND calendar_id = ? AND external_event_id = ?",
+                    (_now_iso(), user_id, calendar_id, external_event_id),
+                )
+                return
+            conn.execute(
+                """
+                INSERT INTO google_calendar_events
+                    (id, user_id, calendar_id, external_event_id, summary, description, location,
+                     start_at, end_at, all_day, status, etag, html_link, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, calendar_id, external_event_id) DO UPDATE SET
+                    summary = excluded.summary,
+                    description = excluded.description,
+                    location = excluded.location,
+                    start_at = excluded.start_at,
+                    end_at = excluded.end_at,
+                    all_day = excluded.all_day,
+                    status = excluded.status,
+                    etag = excluded.etag,
+                    html_link = excluded.html_link,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    f"gev_{uuid4().hex[:12]}",
+                    user_id,
+                    calendar_id,
+                    external_event_id,
+                    summary,
+                    description,
+                    location,
+                    start_at.astimezone(timezone.utc).isoformat(),
+                    end_at.astimezone(timezone.utc).isoformat() if end_at else None,
+                    int(bool(all_day)),
+                    status,
+                    etag,
+                    html_link,
+                    _now_iso(),
+                ),
+            )
+
+    def clear_google_events(self, user_id: str) -> None:
+        with self._lock, closing(self._connect()) as conn, conn:
+            conn.execute("DELETE FROM google_calendar_events WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM calendar_links WHERE user_id = ? AND provider = 'google'", (user_id,))
+
 
 sqlite_timeline = SqliteTimelineRepository()

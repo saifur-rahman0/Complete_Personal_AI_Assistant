@@ -86,6 +86,7 @@ rabbitmq_data/
 # What the services write while they run: private conversations, file names and activity
 data/logs/
 data/entertainment_covers/
+data/secrets/
 services/gateway/chat_history.json
 
 # Local project docs and agent memory

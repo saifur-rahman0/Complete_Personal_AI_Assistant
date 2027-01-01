@@ -24,6 +24,13 @@ class AutomationSettings(BaseSettings):
     TMDB_BASE_URL: str = "https://api.themoviedb.org/3"
     TMDB_IMAGE_BASE_URL: str = "https://image.tmdb.org/t/p"
     TMDB_CACHE_TTL_SECONDS: int = 86400
+    # Optional Google Calendar OAuth 2.0 credentials (strictly backend-only; never exposed to Flutter)
+    GOOGLE_CLIENT_ID: str | None = None
+    GOOGLE_CLIENT_SECRET: str | None = None
+    GOOGLE_REDIRECT_URI: str = "http://127.0.0.1:8000/api/v1/calendar/google/callback"
+    GOOGLE_CALENDAR_NAME: str = "AI Workforce"
+    GOOGLE_SYNC_INTERVAL_SECONDS: int = 600
+    CALENDAR_TOKEN_PATH: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=(".env", str(_ROOT_ENV)),

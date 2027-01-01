@@ -249,6 +249,66 @@ class TimelineController extends ChangeNotifier {
     }
   }
 
+  // Calendar Sync (.ics + Google Calendar)
+  Future<Map<String, dynamic>?> getCalendarSyncStatus() async {
+    try {
+      return await _request('GET', 'calendar/google/status') as Map<String, dynamic>;
+    } catch (e) {
+      error = 'Could not read sync status: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<String?> rotateIcsToken() async {
+    try {
+      final res = await _request('POST', 'calendar/ics/token') as Map<String, dynamic>;
+      notice = 'Generated a new .ics calendar feed link.';
+      _notify();
+      return res['feed_path'] as String?;
+    } catch (e) {
+      error = 'Could not create .ics feed: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<String?> syncGoogleNow() async {
+    try {
+      final res = await _request('POST', 'calendar/google/sync') as Map<String, dynamic>;
+      final msg = 'Synced Google Calendar (pushed ${res['pushed'] ?? 0}, pulled ${res['pulled'] ?? 0}).';
+      notice = msg;
+      await refreshAll();
+      return msg;
+    } catch (e) {
+      error = 'Google Calendar sync failed: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<String?> startGoogleConnect() async {
+    try {
+      final res = await _request('POST', 'calendar/google/connect') as Map<String, dynamic>;
+      return res['auth_url'] as String?;
+    } catch (e) {
+      error = 'Could not start Google OAuth: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<void> disconnectGoogle() async {
+    try {
+      await _request('POST', 'calendar/google/disconnect');
+      notice = 'Disconnected Google Calendar.';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not disconnect: $e';
+      _notify();
+    }
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
