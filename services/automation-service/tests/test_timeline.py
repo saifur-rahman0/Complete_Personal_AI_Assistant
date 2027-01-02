@@ -57,6 +57,16 @@ def test_phase_templates_seeded_and_custom_crud(tmp_path: Path):
     slugs = [t.slug for t in jobs]
     assert "wishlist" in slugs and "applied" in slugs and "tech_interview" in slugs and "offer" in slugs
 
+    # Every TrackedItemKind has its own seeded default phases (including subscription & other)
+    for kind in TrackedItemKind:
+        tmpl = svc.list_templates(kind=kind)
+        assert len(tmpl) >= 3, f"Expected default templates for {kind}"
+
+    # Default template labels & colors are editable
+    edited_default = svc.update_template(jobs[0].id, PhaseTemplateUpdate(label="Saved / Wishlist", color_hex="#38BDF8"))
+    assert edited_default.label == "Saved / Wishlist"
+    assert edited_default.color_hex == "#38BDF8"
+
     # Default template cannot be deleted
     with pytest.raises(TimelineNotFoundError):
         svc.delete_template(jobs[0].id)

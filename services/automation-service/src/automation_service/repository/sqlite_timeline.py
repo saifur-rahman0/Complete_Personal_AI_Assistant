@@ -47,6 +47,15 @@ _DEFAULT_TEMPLATES: List[Tuple[str, str, str, str, int, int]] = [
     ("trip", "booked", "Booked", "#F2B84B", 1, 0),
     ("trip", "traveling", "Traveling", "#2DD4BF", 2, 0),
     ("trip", "completed", "Completed", "#52CC7E", 3, 1),
+    # Subscription pipeline
+    ("subscription", "trial", "Trial", "#62B8F5", 0, 0),
+    ("subscription", "active", "Active", "#52CC7E", 1, 0),
+    ("subscription", "renewal_due", "Renewal Due", "#F2B84B", 2, 0),
+    ("subscription", "cancelled", "Cancelled", "#F4737C", 3, 1),
+    # Generic / Other pipeline
+    ("other", "planned", "Planned", "#62B8F5", 0, 0),
+    ("other", "in_progress", "In Progress", "#2DD4BF", 1, 0),
+    ("other", "completed", "Completed", "#52CC7E", 2, 1),
 ]
 
 
@@ -216,9 +225,9 @@ class SqliteTimelineRepository:
             )
 
     def _ensure_templates(self, conn: sqlite3.Connection, user_id: str) -> None:
-        cnt = conn.execute("SELECT COUNT(*) FROM phase_templates WHERE user_id = ?", (user_id,)).fetchone()[0]
-        if cnt == 0:
-            self._seed_default_templates(conn, user_id)
+        # Always INSERT OR IGNORE missing defaults so newly added categories (e.g. subscription, other)
+        # automatically appear on existing databases without overwriting user edits.
+        self._seed_default_templates(conn, user_id)
 
     # ------------------------------------------------------------------
     # Phase Templates
