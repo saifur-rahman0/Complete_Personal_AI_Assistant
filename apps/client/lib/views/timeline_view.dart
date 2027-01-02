@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:personal_ai_assistant_apps/models/timeline.dart';
@@ -55,12 +56,39 @@ class _TimelineViewState extends State<TimelineView> {
   static const _subTabs = ['Calendar', 'Kanban', 'Gantt', 'Funnel'];
   int _subTab = 0;
 
+  // Kanban scrolling & layout
+  final ScrollController _kanbanScrollCtrl = ScrollController();
+  bool _kanbanGridWrap = false;
+  static const double _kanbanColWidth = 248.0;
+  static const double _kanbanColGap = 12.0;
+
+  // Gantt controls & scrolling
+  final ScrollController _ganttScrollCtrl = ScrollController();
+  int _ganttOffsetDays = 0;
+  String _ganttStatusFilter = 'all'; // all | active | upcoming | done
+  final Set<String> _collapsedGanttItems = {};
+
   TimelineController get c => widget.controller;
 
   @override
   void initState() {
     super.initState();
     c.refreshAll();
+  }
+
+  @override
+  void dispose() {
+    _kanbanScrollCtrl.dispose();
+    _ganttScrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollHorizontalByWheel(ScrollController ctrl, PointerSignalEvent event) {
+    if (event is PointerScrollEvent && ctrl.hasClients) {
+      final delta = event.scrollDelta.dx != 0 ? event.scrollDelta.dx : event.scrollDelta.dy;
+      final target = (ctrl.offset + delta).clamp(0.0, ctrl.position.maxScrollExtent);
+      ctrl.jumpTo(target);
+    }
   }
 
   @override
@@ -203,89 +231,202 @@ class _TimelineViewState extends State<TimelineView> {
   // 0. Unified Calendar (Jobs + Movies + Reminders + To-Dos + Queue + Google)
   // ==================================================================
 
+  void _onSelectCalendarDay(DateTime day, {required bool openSheetOnNarrow}) {
+    c.selectDay(day);
+    if (openSheetOnNarrow) {
+      final evs = c.calendarEvents.where((e) => e.occursOnDate(day)).toList();
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: HudColors.panel,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        builder: (ctx) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.65),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text(_fmtDate(day), style: HudText.section)),
+                      HudBadge('${evs.length} item(s)', color: HudColors.teal),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: evs.isEmpty
+                        ? const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 20),
+                            child: Text('Nothing scheduled on this day.', style: HudText.dim),
+                          )
+                        : ListView(
+                            shrinkWrap: true,
+                            children: [for (final ev in evs) _calendarEventTile(ev)],
+                          ),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _openItemDialog(initialStartDate: day);
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: const Text('Add Item on This Date'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _buildUnifiedCalendar() {
     final dayEvents = c.calendarEvents.where((e) => e.occursOnDate(c.selectedDay)).toList();
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 10,
-          runSpacing: 8,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wideSplit = c.calendarMode == 'month' && constraints.maxWidth >= 820;
+
+        final controls = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
               children: [
-                HudIconButton(icon: Icons.chevron_left_rounded, tooltip: 'Previous month', onTap: () => c.shiftMonth(-1)),
-                Text(_monthTitle(c.focusedMonth), style: HudText.section),
-                HudIconButton(icon: Icons.chevron_right_rounded, tooltip: 'Next month', onTap: () => c.shiftMonth(1)),
-                const SizedBox(width: 6),
-                OutlinedButton(onPressed: c.goToday, child: const Text('Today')),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    HudIconButton(icon: Icons.chevron_left_rounded, tooltip: 'Previous month', onTap: () => c.shiftMonth(-1)),
+                    Text(_monthTitle(c.focusedMonth), style: HudText.section),
+                    HudIconButton(icon: Icons.chevron_right_rounded, tooltip: 'Next month', onTap: () => c.shiftMonth(1)),
+                    const SizedBox(width: 6),
+                    OutlinedButton(onPressed: c.goToday, child: const Text('Today')),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final mode in const ['month', 'week', 'agenda'])
+                      ChoiceChip(
+                        label: Text('${mode[0].toUpperCase()}${mode.substring(1)}'),
+                        selected: c.calendarMode == mode,
+                        onSelected: (_) => setState(() => c.calendarMode = mode),
+                      ),
+                  ],
+                ),
               ],
             ),
+            const SizedBox(height: 10),
             Wrap(
               spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                for (final mode in const ['month', 'week', 'agenda'])
-                  ChoiceChip(
-                    label: Text('${mode[0].toUpperCase()}${mode.substring(1)}'),
-                    selected: c.calendarMode == mode,
-                    onSelected: (_) => setState(() => c.calendarMode = mode),
+                for (final e in calendarSourceLabels.entries)
+                  FilterChip(
+                    avatar: Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: _hex(calendarSourceColors[e.key] ?? '#2DD4BF'),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    label: Text('${e.value}${c.calendarCounts[e.key] != null ? ' (${c.calendarCounts[e.key]})' : ''}'),
+                    selected: c.enabledSources.contains(e.key),
+                    onSelected: (_) => c.toggleSource(e.key),
                   ),
+                FilterChip(
+                  label: const Text('Completed movies'),
+                  selected: c.includeCompletedMovies,
+                  onSelected: c.toggleCompletedMovies,
+                ),
               ],
             ),
           ],
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            for (final e in calendarSourceLabels.entries)
-              FilterChip(
-                avatar: Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    color: _hex(calendarSourceColors[e.key] ?? '#2DD4BF'),
-                    shape: BoxShape.circle,
+        );
+
+        final dayPanel = HudCard(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_fmtDate(c.selectedDay), style: HudText.section),
+                        Text('${dayEvents.length} item(s)', style: HudText.dim),
+                      ],
+                    ),
                   ),
-                ),
-                label: Text('${e.value}${c.calendarCounts[e.key] != null ? ' (${c.calendarCounts[e.key]})' : ''}'),
-                selected: c.enabledSources.contains(e.key),
-                onSelected: (_) => c.toggleSource(e.key),
+                  HudIconButton(
+                    icon: Icons.add_rounded,
+                    tooltip: 'Add item on this date',
+                    color: HudColors.tealSoft,
+                    onTap: () => _openItemDialog(initialStartDate: c.selectedDay),
+                  ),
+                ],
               ),
-            FilterChip(
-              label: const Text('Completed movies'),
-              selected: c.includeCompletedMovies,
-              onSelected: c.toggleCompletedMovies,
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (c.calendarMode == 'month') _buildMonthGrid(),
-        if (c.calendarMode == 'week') _buildWeekGrid(),
-        if (c.calendarMode == 'agenda') _buildAgendaList(),
-        if (c.calendarMode != 'agenda') ...[
-          const SizedBox(height: 14),
-          HudHeading(
-            title: 'Selected: ${_fmtDate(c.selectedDay)}',
-            detail: '${dayEvents.length} item(s)',
+              const Divider(height: 16),
+              if (dayEvents.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text('Nothing scheduled on this day.\nClick another date or tap + to add an item.', style: HudText.dim),
+                )
+              else
+                for (final ev in dayEvents) _calendarEventTile(ev),
+            ],
           ),
-          const SizedBox(height: 8),
-          if (dayEvents.isEmpty)
-            const HudCard(child: Text('Nothing scheduled on this day.', style: HudText.dim))
-          else
-            for (final ev in dayEvents) _calendarEventTile(ev),
-        ],
-      ],
+        );
+
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            controls,
+            const SizedBox(height: 12),
+            if (wideSplit)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _buildMonthGrid(openSheetOnNarrow: false, cellHeight: 72)),
+                  const SizedBox(width: 14),
+                  SizedBox(width: 310, child: dayPanel),
+                ],
+              )
+            else ...[
+              if (c.calendarMode == 'month') _buildMonthGrid(openSheetOnNarrow: true, cellHeight: 74),
+              if (c.calendarMode == 'week') _buildWeekGrid(),
+              if (c.calendarMode == 'agenda') _buildAgendaList(),
+              if (c.calendarMode != 'agenda') ...[
+                const SizedBox(height: 14),
+                dayPanel,
+              ],
+            ],
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildMonthGrid() {
+  Widget _buildMonthGrid({required bool openSheetOnNarrow, double cellHeight = 72}) {
     final first = c.focusedMonth;
     final startOffset = first.weekday % 7; // Sun = 0 .. Sat = 6
     final gridStart = first.subtract(Duration(days: startOffset));
@@ -317,6 +458,8 @@ class _TimelineViewState extends State<TimelineView> {
                       gridStart.add(Duration(days: w * 7 + d)),
                       inMonth: gridStart.add(Duration(days: w * 7 + d)).month == first.month,
                       isToday: _sameDay(gridStart.add(Duration(days: w * 7 + d)), today),
+                      openSheetOnNarrow: openSheetOnNarrow,
+                      cellHeight: cellHeight,
                     ),
                   ),
               ],
@@ -326,20 +469,26 @@ class _TimelineViewState extends State<TimelineView> {
     );
   }
 
-  Widget _buildDayCell(DateTime day, {required bool inMonth, required bool isToday}) {
+  Widget _buildDayCell(
+    DateTime day, {
+    required bool inMonth,
+    required bool isToday,
+    required bool openSheetOnNarrow,
+    double cellHeight = 72,
+  }) {
     final isSelected = _sameDay(day, c.selectedDay);
     final events = c.calendarEvents.where((e) => e.occursOnDate(day)).toList();
 
     return InkWell(
-      onTap: () => c.selectDay(day),
+      onTap: () => _onSelectCalendarDay(day, openSheetOnNarrow: openSheetOnNarrow),
       borderRadius: HudRadius.small,
       child: Container(
-        height: 88,
+        height: cellHeight,
         margin: const EdgeInsets.all(2),
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
           color: isSelected
-              ? HudColors.teal.withValues(alpha: 0.14)
+              ? HudColors.teal.withValues(alpha: 0.16)
               : inMonth
                   ? HudColors.field
                   : Colors.transparent,
@@ -350,38 +499,55 @@ class _TimelineViewState extends State<TimelineView> {
                 : isSelected
                     ? HudColors.tealSoft
                     : HudColors.lineSoft,
-            width: isToday ? 1.4 : 0.8,
+            width: isToday || isSelected ? 1.4 : 0.8,
           ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '${day.day}',
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
-                color: isToday ? HudColors.tealSoft : (inMonth ? HudColors.text : HudColors.textDim),
-              ),
+            Row(
+              children: [
+                Text(
+                  '${day.day}',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: isToday || isSelected ? FontWeight.w700 : FontWeight.w500,
+                    color: isToday ? HudColors.tealSoft : (inMonth ? HudColors.text : HudColors.textDim),
+                  ),
+                ),
+                const Spacer(),
+                if (events.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: HudColors.teal.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${events.length}',
+                      style: const TextStyle(fontSize: 9, color: HudColors.tealSoft, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 2),
             for (final ev in events.take(2))
               Container(
                 width: double.infinity,
-                margin: const EdgeInsets.only(bottom: 2),
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                margin: const EdgeInsets.only(bottom: 1.5),
+                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 0.5),
                 decoration: BoxDecoration(
                   color: _hex(ev.colorHex).withValues(alpha: ev.isRange ? 0.28 : 0.18),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(3),
                 ),
                 child: Text(
                   ev.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 10,
-                    height: 1.2,
+                    fontSize: 9.5,
+                    height: 1.15,
                     color: _hex(ev.colorHex),
                     fontWeight: FontWeight.w600,
                   ),
@@ -392,7 +558,7 @@ class _TimelineViewState extends State<TimelineView> {
                 '+${events.length - 2} more',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 9, height: 1.1, color: HudColors.textDim),
+                style: const TextStyle(fontSize: 8.5, height: 1.1, color: HudColors.textDim),
               ),
           ],
         ),
@@ -512,30 +678,132 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   // ==================================================================
-  // 1. Kanban Pipeline (Drag-and-drop between phase columns)
+  // 1. Kanban Pipeline (Scrollable board + Wrap Grid + Phase jump bar)
   // ==================================================================
+
+  void _scrollKanbanToColumn(int index) {
+    if (!_kanbanScrollCtrl.hasClients) return;
+    final target = (index * (_kanbanColWidth + _kanbanColGap)).clamp(0.0, _kanbanScrollCtrl.position.maxScrollExtent);
+    _kanbanScrollCtrl.animateTo(target, duration: const Duration(milliseconds: 240), curve: Curves.easeOut);
+  }
+
+  void _scrollKanbanBy(double delta) {
+    if (!_kanbanScrollCtrl.hasClients) return;
+    final target = (_kanbanScrollCtrl.offset + delta).clamp(0.0, _kanbanScrollCtrl.position.maxScrollExtent);
+    _kanbanScrollCtrl.animateTo(target, duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+  }
 
   Widget _buildKanban() {
     final cols = c.templatesForKind;
     if (cols.isEmpty) {
       return const HudEmpty(message: 'No phases configured for this category yet.');
     }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final col in cols) ...[
-            _buildKanbanColumn(col),
-            const SizedBox(width: 12),
-          ],
-        ],
-      ),
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < cols.length; i++) ...[
+                        () {
+                          final col = cols[i];
+                          final cnt = c.items.where((it) => it.currentPhaseType == col.slug).length;
+                          final accent = _hex(col.colorHex);
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
+                              avatar: Container(width: 8, height: 8, decoration: BoxDecoration(color: accent, shape: BoxShape.circle)),
+                              label: Text('${col.label} ($cnt)'),
+                              onPressed: () {
+                                if (_kanbanGridWrap) return;
+                                _scrollKanbanToColumn(i);
+                              },
+                            ),
+                          );
+                        }(),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (!_kanbanGridWrap) ...[
+                HudIconButton(
+                  icon: Icons.chevron_left_rounded,
+                  tooltip: 'Scroll left',
+                  onTap: () => _scrollKanbanBy(-(_kanbanColWidth + _kanbanColGap)),
+                ),
+                HudIconButton(
+                  icon: Icons.chevron_right_rounded,
+                  tooltip: 'Scroll right',
+                  onTap: () => _scrollKanbanBy(_kanbanColWidth + _kanbanColGap),
+                ),
+              ],
+              const SizedBox(width: 4),
+              HudIconButton(
+                icon: _kanbanGridWrap ? Icons.view_column_rounded : Icons.grid_view_rounded,
+                tooltip: _kanbanGridWrap ? 'Switch to horizontal board' : 'Show all columns in grid',
+                color: _kanbanGridWrap ? HudColors.tealSoft : HudColors.steel,
+                onTap: () => setState(() => _kanbanGridWrap = !_kanbanGridWrap),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _kanbanGridWrap
+              ? SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: Wrap(
+                    spacing: _kanbanColGap,
+                    runSpacing: _kanbanColGap,
+                    children: [
+                      for (final col in cols) _buildKanbanColumn(col, width: 248, minHeight: 160),
+                    ],
+                  ),
+                )
+              : Listener(
+                  onPointerSignal: (ev) => _scrollHorizontalByWheel(_kanbanScrollCtrl, ev),
+                  child: Scrollbar(
+                    controller: _kanbanScrollCtrl,
+                    thumbVisibility: true,
+                    interactive: true,
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(
+                        dragDevices: {
+                          PointerDeviceKind.touch,
+                          PointerDeviceKind.mouse,
+                          PointerDeviceKind.trackpad,
+                        },
+                      ),
+                      child: SingleChildScrollView(
+                        controller: _kanbanScrollCtrl,
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final col in cols) ...[
+                              _buildKanbanColumn(col, width: _kanbanColWidth, minHeight: 320),
+                              const SizedBox(width: _kanbanColGap),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      ],
     );
   }
 
-  Widget _buildKanbanColumn(PhaseTemplateModel col) {
+  Widget _buildKanbanColumn(PhaseTemplateModel col, {double width = 248, double minHeight = 320}) {
     final colItems = c.items.where((i) => i.currentPhaseType == col.slug).toList();
     final accent = _hex(col.colorHex);
     return DragTarget<TrackedItemModel>(
@@ -546,8 +814,8 @@ class _TimelineViewState extends State<TimelineView> {
       builder: (context, candidates, _) {
         final hovering = candidates.isNotEmpty;
         return Container(
-          width: 270,
-          constraints: const BoxConstraints(minHeight: 340),
+          width: width,
+          constraints: BoxConstraints(minHeight: minHeight),
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: hovering ? accent.withValues(alpha: 0.12) : HudColors.panel,
@@ -581,7 +849,7 @@ class _TimelineViewState extends State<TimelineView> {
                     data: item,
                     feedback: Material(
                       color: Colors.transparent,
-                      child: SizedBox(width: 248, child: _kanbanCard(item, accent)),
+                      child: SizedBox(width: width - 20, child: _kanbanCard(item, accent)),
                     ),
                     childWhenDragging: Opacity(opacity: 0.35, child: _kanbanCard(item, accent)),
                     child: _kanbanCard(item, accent),
@@ -637,112 +905,398 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   // ==================================================================
-  // 2. Gantt / Range Bars (start_at -> end_at timeline)
+  // 2. Gantt / Range Bars (Responsive, exact clipping, collapsible groups)
   // ==================================================================
+
+  bool _phaseMatchesGanttFilter(ItemPhaseModel p) {
+    if (_ganttStatusFilter == 'all') return true;
+    return p.status == _ganttStatusFilter;
+  }
+
+  bool _phasesOverlap(ItemPhaseModel a, List<ItemPhaseModel> siblings) {
+    if (a.status != 'active' && a.status != 'upcoming') return false;
+    final aStart = DateTime(a.startAt.year, a.startAt.month, a.startAt.day);
+    final aEnd = a.endAt == null ? aStart : DateTime(a.endAt!.year, a.endAt!.month, a.endAt!.day);
+    for (final b in siblings) {
+      if (b.id == a.id || (b.status != 'active' && b.status != 'upcoming')) continue;
+      final bStart = DateTime(b.startAt.year, b.startAt.month, b.startAt.day);
+      final bEnd = b.endAt == null ? bStart : DateTime(b.endAt!.year, b.endAt!.month, b.endAt!.day);
+      if (!aEnd.isBefore(bStart) && !bEnd.isBefore(aStart)) return true;
+    }
+    return false;
+  }
 
   Widget _buildGantt() {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final (daysBefore, daysAfter, pxPerDay) = switch (c.ganttZoom) {
-      'day' => (5, 20, 42.0),
-      'month' => (30, 150, 10.0),
-      _ => (14, 60, 20.0),
+    final (daysBefore, daysAfter, pxPerDay, tickStep, shiftStep) = switch (c.ganttZoom) {
+      'day' => (7, 21, 44.0, 2, 7),
+      'month' => (25, 95, 13.0, 10, 30),
+      'quarter' => (45, 180, 7.0, 21, 60),
+      _ => (18, 52, 22.0, 7, 14),
     };
-    final winStart = today.subtract(Duration(days: daysBefore));
+    final winStart = today.subtract(Duration(days: daysBefore - _ganttOffsetDays));
     final totalDays = daysBefore + daysAfter;
     final trackW = totalDays * pxPerDay;
-    final todayX = daysBefore * pxPerDay;
+    final todayX = today.difference(winStart).inDays * pxPerDay;
+    final showToday = todayX >= 0 && todayX <= trackW;
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 10,
-          runSpacing: 8,
+    final allCollapsed = c.items.isNotEmpty && c.items.every((i) => _collapsedGanttItems.contains(i.id));
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final labelW = constraints.maxWidth < 600 ? 150.0 : 220.0;
+        final visibleTrackW = trackW.clamp(constraints.maxWidth - labelW - 56, 4000.0);
+
+        return ListView(
+          padding: const EdgeInsets.all(16),
           children: [
-            const Text('Start → End Timeline', style: HudText.section),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Start → End Timeline', style: HudText.section),
+                    const SizedBox(width: 8),
+                    HudIconButton(
+                      icon: Icons.chevron_left_rounded,
+                      tooltip: 'Shift earlier',
+                      onTap: () => setState(() => _ganttOffsetDays -= shiftStep),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => setState(() => _ganttOffsetDays = 0),
+                      child: const Text('Today'),
+                    ),
+                    HudIconButton(
+                      icon: Icons.chevron_right_rounded,
+                      tooltip: 'Shift later',
+                      onTap: () => setState(() => _ganttOffsetDays += shiftStep),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final z in const ['day', 'week', 'month', 'quarter'])
+                      ChoiceChip(
+                        label: Text('${z[0].toUpperCase()}${z.substring(1)}'),
+                        selected: c.ganttZoom == z,
+                        onSelected: (_) => setState(() => c.ganttZoom = z),
+                      ),
+                    if (c.items.isNotEmpty)
+                      OutlinedButton.icon(
+                        icon: Icon(allCollapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded, size: 16),
+                        label: Text(allCollapsed ? 'Expand' : 'Collapse'),
+                        onPressed: () => setState(() {
+                          if (allCollapsed) {
+                            _collapsedGanttItems.clear();
+                          } else {
+                            _collapsedGanttItems.addAll(c.items.map((i) => i.id));
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 6,
+              runSpacing: 6,
               children: [
-                for (final z in const ['day', 'week', 'month'])
+                for (final (val, lbl) in const [
+                  ('all', 'All Phases'),
+                  ('active', 'Active'),
+                  ('upcoming', 'Upcoming'),
+                  ('done', 'Done'),
+                ])
                   ChoiceChip(
-                    label: Text('${z[0].toUpperCase()}${z.substring(1)}'),
-                    selected: c.ganttZoom == z,
-                    onSelected: (_) => setState(() => c.ganttZoom = z),
+                    label: Text(lbl),
+                    selected: _ganttStatusFilter == val,
+                    onSelected: (_) => setState(() => _ganttStatusFilter = val),
                   ),
               ],
             ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (c.items.isEmpty)
-          const HudEmpty(
-            icon: Icons.view_timeline_outlined,
-            message: 'No date-range items yet. Click "New" to add a job application, exam, project, or trip.',
-          )
-        else
-          HudCard(
-            padding: const EdgeInsets.all(12),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: 210 + trackW,
-                child: Column(
+            const SizedBox(height: 12),
+            if (c.items.isEmpty)
+              const HudEmpty(
+                icon: Icons.view_timeline_outlined,
+                message: 'No date-range items yet. Click "New" to add a job application, exam, project, or trip.',
+              )
+            else
+              HudCard(
+                padding: const EdgeInsets.all(10),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Date axis header
-                    Row(
-                      children: [
-                        const SizedBox(width: 210, child: Text('Item / Phase', style: HudText.dim)),
-                        SizedBox(
-                          width: trackW,
-                          height: 24,
-                          child: Stack(
-                            children: [
-                              for (var d = 0; d < totalDays; d += (c.ganttZoom == 'month' ? 14 : (c.ganttZoom == 'week' ? 7 : 2)))
-                                Positioned(
-                                  left: d * pxPerDay,
-                                  child: Text(_fmtShort(winStart.add(Duration(days: d))), style: HudText.dim.copyWith(fontSize: 10)),
-                                ),
-                              Positioned(
-                                left: todayX - 16,
-                                child: const Text('Today', style: TextStyle(fontSize: 10, color: HudColors.tealSoft, fontWeight: FontWeight.w700)),
+                    // Pinned sticky left label column
+                    SizedBox(
+                      width: labelW,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(
+                            height: 40,
+                            child: Align(
+                              alignment: Alignment.bottomLeft,
+                              child: Padding(
+                                padding: EdgeInsets.only(bottom: 6),
+                                child: Text('Item / Phase', style: HudText.dim),
                               ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ],
+                          const Divider(height: 1),
+                          for (final item in c.items) ...[
+                            _ganttLeftItemHeader(item),
+                            if (!_collapsedGanttItems.contains(item.id))
+                              for (final p in item.phases.where(_phaseMatchesGanttFilter))
+                                _ganttLeftPhaseLabel(item, p),
+                          ],
+                        ],
+                      ),
                     ),
-                    const Divider(height: 12),
-                    for (final item in c.items) ...[
-                      for (final p in item.phases)
-                        _ganttRow(item, p, winStart, totalDays, pxPerDay, trackW, todayX),
-                      if (item.phases.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 210,
-                                child: Text(item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.strong),
+                    // Independently scrollable horizontal timeline grid
+                    Expanded(
+                      child: Listener(
+                        onPointerSignal: (ev) => _scrollHorizontalByWheel(_ganttScrollCtrl, ev),
+                        child: Scrollbar(
+                          controller: _ganttScrollCtrl,
+                          thumbVisibility: true,
+                          interactive: true,
+                          child: SingleChildScrollView(
+                            controller: _ganttScrollCtrl,
+                            scrollDirection: Axis.horizontal,
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: SizedBox(
+                              width: visibleTrackW,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Two-tier header: Today badge above date ticks (no overlap!)
+                                  SizedBox(
+                                    height: 40,
+                                    width: visibleTrackW,
+                                    child: Stack(
+                                      children: [
+                                        if (showToday)
+                                          Positioned(
+                                            left: (todayX - 22).clamp(0.0, visibleTrackW - 44),
+                                            top: 0,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: HudColors.teal.withValues(alpha: 0.22),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: HudColors.teal),
+                                              ),
+                                              child: const Text(
+                                                'Today',
+                                                style: TextStyle(fontSize: 9.5, color: HudColors.tealSoft, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                          ),
+                                        for (var d = 0; d < totalDays; d += tickStep)
+                                          Positioned(
+                                            left: d * pxPerDay,
+                                            bottom: 6,
+                                            child: Text(
+                                              _fmtShort(winStart.add(Duration(days: d))),
+                                              style: HudText.dim.copyWith(fontSize: 10),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(height: 1),
+                                  for (final item in c.items) ...[
+                                    _ganttSummaryTrack(item, winStart, totalDays, pxPerDay, visibleTrackW, todayX, showToday, tickStep),
+                                    if (!_collapsedGanttItems.contains(item.id))
+                                      for (final p in item.phases.where(_phaseMatchesGanttFilter))
+                                        _ganttPhaseTrack(
+                                          item,
+                                          p,
+                                          winStart,
+                                          totalDays,
+                                          pxPerDay,
+                                          visibleTrackW,
+                                          todayX,
+                                          showToday,
+                                          tickStep,
+                                          overlaps: _phasesOverlap(p, item.phases),
+                                        ),
+                                  ],
+                                ],
                               ),
-                              const Text('No phases dated yet', style: HudText.dim),
-                            ],
+                            ),
                           ),
                         ),
-                    ],
+                      ),
+                    ),
                   ],
                 ),
               ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _ganttLeftItemHeader(TrackedItemModel item) {
+    final collapsed = _collapsedGanttItems.contains(item.id);
+    return InkWell(
+      onTap: () => setState(() {
+        if (collapsed) {
+          _collapsedGanttItems.remove(item.id);
+        } else {
+          _collapsedGanttItems.add(item.id);
+        }
+      }),
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.only(right: 8),
+        decoration: BoxDecoration(
+          color: HudColors.field.withValues(alpha: 0.55),
+          border: Border(bottom: BorderSide(color: HudColors.lineSoft.withValues(alpha: 0.6))),
+        ),
+        child: Row(
+          children: [
+            Icon(collapsed ? Icons.chevron_right_rounded : Icons.expand_more_rounded, size: 16, color: HudColors.textDim),
+            const SizedBox(width: 2),
+            Expanded(
+              child: Text(
+                item.organization.isNotEmpty ? '${item.organization} — ${item.title}' : item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
             ),
+            const SizedBox(width: 4),
+            Text('${item.phases.length}', style: HudText.dim.copyWith(fontSize: 10)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _ganttLeftPhaseLabel(TrackedItemModel item, ItemPhaseModel p) {
+    return InkWell(
+      onTap: () => _openItemDetailDialog(item),
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.only(left: 20, right: 8),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: HudColors.lineSoft.withValues(alpha: 0.35))),
+        ),
+        child: Row(
+          children: [
+            Container(width: 7, height: 7, decoration: BoxDecoration(color: _hex(p.colorHex), shape: BoxShape.circle)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                p.title.isNotEmpty ? p.title : p.phaseLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: HudText.dim.copyWith(fontSize: 11),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _ganttGridBackground(int totalDays, double pxPerDay, double trackW, double todayX, bool showToday, int tickStep) {
+    return Stack(
+      children: [
+        for (var d = 0; d < totalDays; d += tickStep)
+          Positioned(
+            left: d * pxPerDay,
+            top: 0,
+            bottom: 0,
+            child: Container(width: 0.7, color: HudColors.lineSoft.withValues(alpha: 0.45)),
+          ),
+        if (showToday)
+          Positioned(
+            left: todayX,
+            top: 0,
+            bottom: 0,
+            child: Container(width: 1.6, color: HudColors.teal.withValues(alpha: 0.75)),
           ),
       ],
     );
   }
 
-  Widget _ganttRow(
+  Widget _ganttSummaryTrack(
+    TrackedItemModel item,
+    DateTime winStart,
+    int totalDays,
+    double pxPerDay,
+    double trackW,
+    double todayX,
+    bool showToday,
+    int tickStep,
+  ) {
+    Widget? bar;
+    if (item.phases.isNotEmpty) {
+      final starts = item.phases.map((p) => DateTime(p.startAt.year, p.startAt.month, p.startAt.day)).toList();
+      final ends = item.phases.map((p) {
+        final dt = p.endAt ?? p.startAt;
+        return DateTime(dt.year, dt.month, dt.day);
+      }).toList();
+      final minS = starts.reduce((a, b) => a.isBefore(b) ? a : b);
+      final maxE = ends.reduce((a, b) => a.isAfter(b) ? a : b);
+      final rawStart = minS.difference(winStart).inDays * pxPerDay;
+      final rawEnd = (maxE.difference(winStart).inDays + 1) * pxPerDay;
+      if (rawEnd > 0 && rawStart < trackW) {
+        final left = rawStart.clamp(0.0, trackW);
+        final right = rawEnd.clamp(0.0, trackW);
+        final width = (right - left).clamp(8.0, trackW);
+        final col = _hex(item.currentPhaseColor);
+        bar = Positioned(
+          left: left,
+          top: 13,
+          width: width,
+          height: 10,
+          child: Tooltip(
+            message: '${item.title}: ${_fmtShort(minS)} → ${_fmtShort(maxE)} (${maxE.difference(minS).inDays + 1}d total)',
+            child: Container(
+              decoration: BoxDecoration(
+                color: col.withValues(alpha: 0.25),
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: col.withValues(alpha: 0.7)),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    return InkWell(
+      onTap: () => _openItemDetailDialog(item),
+      child: Container(
+        height: 36,
+        width: trackW,
+        decoration: BoxDecoration(
+          color: HudColors.field.withValues(alpha: 0.55),
+          border: Border(bottom: BorderSide(color: HudColors.lineSoft.withValues(alpha: 0.6))),
+        ),
+        child: Stack(
+          children: [
+            _ganttGridBackground(totalDays, pxPerDay, trackW, todayX, showToday, tickStep),
+            ?bar,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _ganttPhaseTrack(
     TrackedItemModel item,
     ItemPhaseModel p,
     DateTime winStart,
@@ -750,75 +1304,78 @@ class _TimelineViewState extends State<TimelineView> {
     double pxPerDay,
     double trackW,
     double todayX,
-  ) {
+    bool showToday,
+    int tickStep, {
+    required bool overlaps,
+  }) {
     final sDay = DateTime(p.startAt.year, p.startAt.month, p.startAt.day);
     final eDay = p.endAt == null ? sDay : DateTime(p.endAt!.year, p.endAt!.month, p.endAt!.day);
-    final startOffset = sDay.difference(winStart).inDays.toDouble();
-    final spanDays = (eDay.difference(sDay).inDays + 1).clamp(1, totalDays).toDouble();
-    final barLeft = (startOffset * pxPerDay).clamp(0.0, trackW - 8);
-    final barWidth = (spanDays * pxPerDay).clamp(24.0, (trackW - barLeft).clamp(24.0, trackW));
-    final color = _hex(p.colorHex);
+    final durationDays = (eDay.difference(sDay).inDays + 1).clamp(1, 9999);
+    // Exact pixel clipping: hide bars completely outside the visible window!
+    final rawStart = sDay.difference(winStart).inDays * pxPerDay;
+    final rawEnd = (eDay.difference(winStart).inDays + 1) * pxPerDay;
+    final clippedLeft = rawStart < 0;
+    final clippedRight = rawEnd > trackW;
+
+    Widget? bar;
+    if (rawEnd > 0 && rawStart < trackW) {
+      final left = rawStart.clamp(0.0, trackW - 6);
+      final right = rawEnd.clamp(left + 6, trackW);
+      final width = (right - left).clamp(14.0, trackW - left);
+      final color = _hex(p.colorHex);
+      final label = '${clippedLeft ? '◀ ' : ''}${p.phaseLabel} (${_fmtShort(sDay)}${p.endAt != null ? '–${_fmtShort(eDay)}' : ''})${clippedRight ? ' ▶' : ''}';
+      final tip = [
+        '${item.organization.isNotEmpty ? '${item.organization} — ' : ''}${item.title}',
+        'Phase: ${p.phaseLabel}${p.title.isNotEmpty ? ' (${p.title})' : ''}',
+        'Dates: ${_fmtDate(sDay)}${p.endAt != null ? ' → ${_fmtDate(eDay)}' : ''} ($durationDays day${durationDays == 1 ? '' : 's'})',
+        'Status: ${p.status}${overlaps ? ' • Overlaps another active phase' : ''}',
+        if (p.locationOrLink.isNotEmpty) 'Where: ${p.locationOrLink}',
+      ].join('\n');
+
+      bar = Positioned(
+        left: left,
+        top: 5,
+        width: width,
+        height: 22,
+        child: Tooltip(
+          message: tip,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            alignment: Alignment.centerLeft,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: p.status == 'done' ? 0.22 : 0.38),
+              borderRadius: BorderRadius.horizontal(
+                left: clippedLeft ? Radius.zero : const Radius.circular(6),
+                right: clippedRight ? Radius.zero : const Radius.circular(6),
+              ),
+              border: Border.all(
+                color: overlaps ? HudColors.amber : color,
+                width: overlaps ? 1.5 : 1.0,
+              ),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
+            ),
+          ),
+        ),
+      );
+    }
 
     return InkWell(
       onTap: () => _openItemDetailDialog(item),
-      child: SizedBox(
-        height: 36,
-        child: Row(
+      child: Container(
+        height: 32,
+        width: trackW,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: HudColors.lineSoft.withValues(alpha: 0.35))),
+        ),
+        child: Stack(
           children: [
-            SizedBox(
-              width: 210,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.organization.isNotEmpty ? '${item.organization} — ${item.title}' : item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                    Text(p.title.isNotEmpty ? p.title : p.phaseLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: HudText.dim.copyWith(fontSize: 10)),
-                  ],
-                ),
-              ),
-            ),
-            SizedBox(
-              width: trackW,
-              height: 36,
-              child: Stack(
-                children: [
-                  Positioned(
-                    left: todayX,
-                    top: 0,
-                    bottom: 0,
-                    child: Container(width: 1.5, color: HudColors.teal.withValues(alpha: 0.55)),
-                  ),
-                  Positioned(
-                    left: barLeft,
-                    top: 7,
-                    width: barWidth,
-                    height: 22,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      alignment: Alignment.centerLeft,
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: p.status == 'done' ? 0.22 : 0.36),
-                        borderRadius: HudRadius.small,
-                        border: Border.all(color: color),
-                      ),
-                      child: Text(
-                        '${p.phaseLabel} (${_fmtShort(sDay)}${p.endAt != null ? '–${_fmtShort(eDay)}' : ''})',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            _ganttGridBackground(totalDays, pxPerDay, trackW, todayX, showToday, tickStep),
+            ?bar,
           ],
         ),
       ),
@@ -900,7 +1457,7 @@ class _TimelineViewState extends State<TimelineView> {
   // Dialogs
   // ==================================================================
 
-  Future<void> _openItemDialog({TrackedItemModel? existing}) async {
+  Future<void> _openItemDialog({TrackedItemModel? existing, DateTime? initialStartDate}) async {
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final orgCtrl = TextEditingController(text: existing?.organization ?? '');
     final locCtrl = TextEditingController(text: existing?.location ?? '');
@@ -909,8 +1466,8 @@ class _TimelineViewState extends State<TimelineView> {
     final cvCtrl = TextEditingController(text: existing?.metadata['cv']?.toString() ?? '');
     var kind = existing?.kind ?? c.selectedKind;
     final defaultPhase = c.templatesForKind.isNotEmpty ? c.templatesForKind.first.slug : 'applied';
-    var startDate = DateTime.now();
-    DateTime? endDate = DateTime.now().add(const Duration(days: 7));
+    var startDate = initialStartDate ?? DateTime.now();
+    DateTime? endDate = startDate.add(const Duration(days: 7));
 
     final ok = await showDialog<bool>(
       context: context,

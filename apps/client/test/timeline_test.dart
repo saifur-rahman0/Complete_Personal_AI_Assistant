@@ -163,12 +163,18 @@ void main() {
     expect(find.text('Tech Interview'), findsOneWidget);
     expect(find.text('ML Engineer'), findsOneWidget);
     expect(find.text('120k BDT'), findsOneWidget);
+    // Grid toggle shows all columns simultaneously
+    await tester.tap(find.byTooltip('Show all columns in grid'));
+    await tester.pumpAndSettle();
+    expect(find.text('Offer'), findsOneWidget);
 
     // 3. Gantt tab
     await tester.tap(find.text('Gantt'));
     await tester.pumpAndSettle();
     expect(find.text('Start → End Timeline'), findsOneWidget);
-    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Today'), findsNWidgets(2));
+    expect(find.text('Quarter'), findsOneWidget);
+    expect(find.text('All Phases'), findsOneWidget);
 
     // 4. Funnel tab
     await tester.tap(find.text('Funnel'));
