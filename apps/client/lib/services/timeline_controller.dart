@@ -260,11 +260,13 @@ class TimelineController extends ChangeNotifier {
     }
   }
 
-  Future<void> addPhase(String itemId, Map<String, dynamic> body) async {
+  Future<void> addPhase(String itemId, Map<String, dynamic> body, {bool refresh = true}) async {
     try {
       await _request('POST', 'timeline/items/$itemId/phases', body: body);
-      notice = 'Added phase.';
-      await refreshAll();
+      if (refresh) {
+        notice = 'Added phase.';
+        await refreshAll();
+      }
     } catch (e) {
       error = 'Could not add phase: $e';
       _notify();

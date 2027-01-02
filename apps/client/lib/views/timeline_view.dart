@@ -1020,6 +1020,20 @@ class _TimelineViewState extends State<TimelineView> {
               if (dueLabel != null) HudBadge(dueLabel, color: dueColor),
               if (item.metadata['salary'] case final sal? when sal.toString().isNotEmpty)
                 HudBadge(sal.toString(), color: HudColors.steel),
+              if (item.metadata['price'] case final pr? when pr.toString().isNotEmpty)
+                HudBadge(
+                  () {
+                    final bc = item.metadata['billing_cycle']?.toString() ?? '';
+                    return bc.isNotEmpty ? '$pr / $bc' : pr.toString();
+                  }(),
+                  color: HudColors.amber,
+                ),
+              if (item.metadata['budget'] case final bg? when bg.toString().isNotEmpty)
+                HudBadge(bg.toString(), color: HudColors.green),
+              if (item.metadata['target_score'] case final ts? when ts.toString().isNotEmpty)
+                HudBadge('Target: $ts', color: HudColors.sky),
+              if (item.priority == 'high' || item.priority == 'urgent')
+                HudBadge(item.priority.toUpperCase(), color: item.priority == 'urgent' ? HudColors.red : HudColors.amber),
               if (item.phaseCount > 0) HudBadge('${item.phaseCount} phase(s)', color: HudColors.sky),
             ],
           ),
@@ -1584,78 +1598,308 @@ class _TimelineViewState extends State<TimelineView> {
   // Dialogs
   // ==================================================================
 
+  String _isoDateOnly(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
   Future<void> _openItemDialog({TrackedItemModel? existing, DateTime? initialStartDate}) async {
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final orgCtrl = TextEditingController(text: existing?.organization ?? '');
     final locCtrl = TextEditingController(text: existing?.location ?? '');
     final urlCtrl = TextEditingController(text: existing?.url ?? '');
+
+    // Job fields
     final salaryCtrl = TextEditingController(text: existing?.metadata['salary']?.toString() ?? '');
     final cvCtrl = TextEditingController(text: existing?.metadata['cv']?.toString() ?? '');
+    final recruiterCtrl = TextEditingController(text: existing?.metadata['recruiter']?.toString() ?? '');
+
+    // Exam fields
+    final subjectCtrl = TextEditingController(text: existing?.metadata['subject']?.toString() ?? '');
+    final targetScoreCtrl = TextEditingController(text: existing?.metadata['target_score']?.toString() ?? '');
+    final regIdCtrl = TextEditingController(text: existing?.metadata['registration_id']?.toString() ?? '');
+
+    // Project fields
+    final techStackCtrl = TextEditingController(text: existing?.metadata['tech_stack']?.toString() ?? '');
+    final milestoneCtrl = TextEditingController(text: existing?.metadata['milestone']?.toString() ?? '');
+
+    // Trip fields
+    final budgetCtrl = TextEditingController(text: existing?.metadata['budget']?.toString() ?? '');
+    final bookingRefCtrl = TextEditingController(text: existing?.metadata['booking_ref']?.toString() ?? '');
+
+    // Subscription fields
+    var billingCycle = existing?.metadata['billing_cycle']?.toString() ?? 'monthly';
+    if (!const ['monthly', 'yearly', 'weekly', 'one_time'].contains(billingCycle)) {
+      billingCycle = 'monthly';
+    }
+    final priceCtrl = TextEditingController(text: existing?.metadata['price']?.toString() ?? '');
+    final paymentMethodCtrl = TextEditingController(text: existing?.metadata['payment_method']?.toString() ?? '');
+    var autoRenew = existing?.metadata['auto_renew'] == true;
+
+    // Other fields
+    final notesCtrl = TextEditingController(text: existing?.metadata['notes']?.toString() ?? '');
+
     var kind = existing?.kind ?? c.selectedKind;
-    final defaultPhase = c.templatesForKind.isNotEmpty ? c.templatesForKind.first.slug : 'applied';
-    var startDate = initialStartDate ?? DateTime.now();
-    DateTime? endDate = startDate.add(const Duration(days: 7));
+    var priority = existing?.priority ?? 'normal';
+    if (!const ['low', 'normal', 'high', 'urgent'].contains(priority)) {
+      priority = 'normal';
+    }
+    DateTime? itemStartDate = existing?.startDate != null
+        ? DateTime.tryParse(existing!.startDate!)
+        : initialStartDate;
+    DateTime? itemEndDate = existing?.endDate != null
+        ? DateTime.tryParse(existing!.endDate!)
+        : null;
+
+    // Optional draft phases on Create (0 phases allowed!)
+    final draftPhases = <_DraftPhase>[];
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setD) => AlertDialog(
-          title: Text(existing == null ? 'New ${trackedKindLabels[kind] ?? 'Item'}' : 'Edit "${existing.title}"'),
-          content: SizedBox(
-            width: 460,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: kind,
-                    decoration: const InputDecoration(labelText: 'Category'),
-                    items: [for (final e in trackedKindLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                    onChanged: (v) => setD(() => kind = v ?? kind),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: titleCtrl,
-                    autofocus: true,
-                    decoration: InputDecoration(labelText: kind == 'job_application' ? 'Role / Position *' : 'Title *'),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: orgCtrl,
-                    decoration: InputDecoration(labelText: kind == 'job_application' ? 'Company / Organization' : 'Organization / Place'),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(child: TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Location / Remote'))),
-                      if (kind == 'job_application') ...[
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: salaryCtrl, decoration: const InputDecoration(labelText: 'Salary / Range'))),
-                      ],
-                    ],
-                  ),
-                  if (kind == 'job_application') ...[
+      builder: (ctx) => _DialogScope(
+        onDispose: () {
+          titleCtrl.dispose();
+          orgCtrl.dispose();
+          locCtrl.dispose();
+          urlCtrl.dispose();
+          salaryCtrl.dispose();
+          cvCtrl.dispose();
+          recruiterCtrl.dispose();
+          subjectCtrl.dispose();
+          targetScoreCtrl.dispose();
+          regIdCtrl.dispose();
+          techStackCtrl.dispose();
+          milestoneCtrl.dispose();
+          budgetCtrl.dispose();
+          bookingRefCtrl.dispose();
+          priceCtrl.dispose();
+          paymentMethodCtrl.dispose();
+          notesCtrl.dispose();
+          for (final dp in draftPhases) {
+            dp.dispose();
+          }
+        },
+        child: StatefulBuilder(
+          builder: (context, setD) {
+          final kindTemplates = c.templatesOfKind(kind);
+
+          Widget buildCategoryFields() {
+            switch (kind) {
+              case 'job_application':
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Role / Position *')),
                     const SizedBox(height: 8),
-                    TextField(controller: cvCtrl, decoration: const InputDecoration(labelText: 'CV Version used (e.g. cv_ml_v3.pdf)')),
+                    TextField(controller: orgCtrl, decoration: const InputDecoration(labelText: 'Company / Organization')),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Location / Remote'))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: salaryCtrl, decoration: const InputDecoration(labelText: 'Salary Range'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: cvCtrl, decoration: const InputDecoration(labelText: 'CV Version (e.g. cv_ml_v3.pdf)'))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: recruiterCtrl, decoration: const InputDecoration(labelText: 'Recruiter / Contact'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Job URL')),
                   ],
-                  const SizedBox(height: 8),
-                  TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Link / URL')),
-                  if (existing == null) ...[
+                );
+              case 'exam':
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Exam Name *')),
+                    const SizedBox(height: 8),
+                    TextField(controller: orgCtrl, decoration: const InputDecoration(labelText: 'Institution / Board')),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Test Center'))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: subjectCtrl, decoration: const InputDecoration(labelText: 'Subject / Track'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: targetScoreCtrl, decoration: const InputDecoration(labelText: 'Target Score'))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: regIdCtrl, decoration: const InputDecoration(labelText: 'Registration ID'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Portal URL')),
+                  ],
+                );
+              case 'project':
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Project Name *')),
+                    const SizedBox(height: 8),
+                    TextField(controller: orgCtrl, decoration: const InputDecoration(labelText: 'Client / Owner')),
+                    const SizedBox(height: 8),
+                    TextField(controller: techStackCtrl, decoration: const InputDecoration(labelText: 'Tech Stack')),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: milestoneCtrl, decoration: const InputDecoration(labelText: 'Target Milestone'))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Workspace / Context'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Repo / Project URL')),
+                  ],
+                );
+              case 'trip':
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Trip Name *')),
+                    const SizedBox(height: 8),
+                    TextField(controller: orgCtrl, decoration: const InputDecoration(labelText: 'Companions / Group')),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Destination'))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: budgetCtrl, decoration: const InputDecoration(labelText: 'Budget'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: bookingRefCtrl, decoration: const InputDecoration(labelText: 'Booking Ref / Hotel')),
+                    const SizedBox(height: 8),
+                    TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Itinerary URL')),
+                  ],
+                );
+              case 'subscription':
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Service Name *')),
+                    const SizedBox(height: 8),
+                    TextField(controller: orgCtrl, decoration: const InputDecoration(labelText: 'Provider / Vendor')),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: billingCycle,
+                            decoration: const InputDecoration(labelText: 'Billing Cycle'),
+                            items: const [
+                              DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
+                              DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
+                              DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
+                              DropdownMenuItem(value: 'one_time', child: Text('One-time')),
+                            ],
+                            onChanged: (v) => setD(() => billingCycle = v ?? billingCycle),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: priceCtrl, decoration: const InputDecoration(labelText: 'Price / Amount'))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: paymentMethodCtrl, decoration: const InputDecoration(labelText: 'Payment Method')),
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Auto-Renew'),
+                      value: autoRenew,
+                      onChanged: (v) => setD(() => autoRenew = v),
+                    ),
+                    TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Account / Cancel URL')),
+                  ],
+                );
+              default:
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Title *')),
+                    const SizedBox(height: 8),
+                    TextField(controller: orgCtrl, decoration: const InputDecoration(labelText: 'Group / Label')),
+                    const SizedBox(height: 8),
+                    TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Location / Context')),
+                    const SizedBox(height: 8),
+                    TextField(controller: notesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes')),
+                    const SizedBox(height: 8),
+                    TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Link / URL')),
+                  ],
+                );
+            }
+          }
+
+          return AlertDialog(
+            title: Text(existing == null ? 'New ${_trackedKindSingular[kind] ?? 'Item'}' : 'Edit "${existing.title}"'),
+            content: SizedBox(
+              width: 500,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: kind,
+                            decoration: const InputDecoration(labelText: 'Category'),
+                            items: [for (final e in trackedKindLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                            onChanged: (v) {
+                              if (v == null || v == kind) return;
+                              setD(() {
+                                kind = v;
+                                final valid = c.templatesOfKind(kind).map((t) => t.slug).toSet();
+                                final fallback = c.templatesOfKind(kind).firstOrNull?.slug ?? 'planned';
+                                for (final dp in draftPhases) {
+                                  if (!valid.contains(dp.phaseType)) dp.phaseType = fallback;
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: priority,
+                            decoration: const InputDecoration(labelText: 'Priority'),
+                            items: const [
+                              DropdownMenuItem(value: 'low', child: Text('Low')),
+                              DropdownMenuItem(value: 'normal', child: Text('Normal')),
+                              DropdownMenuItem(value: 'high', child: Text('High')),
+                              DropdownMenuItem(value: 'urgent', child: Text('Urgent')),
+                            ],
+                            onChanged: (v) => setD(() => priority = v ?? priority),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    buildCategoryFields(),
                     const SizedBox(height: 10),
                     Row(
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
                             icon: const Icon(Icons.event_rounded, size: 15),
-                            label: Text('Start: ${_fmtShort(startDate)}'),
+                            label: Text('Start: ${itemStartDate == null ? 'Optional' : _fmtShort(itemStartDate!)}'),
                             onPressed: () async {
                               final picked = await showDatePicker(
                                 context: context,
-                                initialDate: startDate,
+                                initialDate: itemStartDate ?? DateTime.now(),
                                 firstDate: DateTime(2020),
                                 lastDate: DateTime(2035),
                               );
-                              if (picked != null) setD(() => startDate = picked);
+                              if (picked != null) setD(() => itemStartDate = picked);
                             },
                           ),
                         ),
@@ -1663,70 +1907,229 @@ class _TimelineViewState extends State<TimelineView> {
                         Expanded(
                           child: OutlinedButton.icon(
                             icon: const Icon(Icons.flag_outlined, size: 15),
-                            label: Text('End: ${endDate == null ? 'None' : _fmtShort(endDate!)}'),
+                            label: Text('End: ${itemEndDate == null ? 'Optional' : _fmtShort(itemEndDate!)}'),
                             onPressed: () async {
+                              final base = itemStartDate ?? DateTime.now();
                               final picked = await showDatePicker(
                                 context: context,
-                                initialDate: endDate ?? startDate.add(const Duration(days: 7)),
-                                firstDate: startDate,
+                                initialDate: itemEndDate ?? base.add(const Duration(days: 7)),
+                                firstDate: base,
                                 lastDate: DateTime(2035),
                               );
-                              if (picked != null) setD(() => endDate = picked);
+                              if (picked != null) setD(() => itemEndDate = picked);
                             },
                           ),
                         ),
                       ],
                     ),
+                    if (existing == null) ...[
+                      const Divider(height: 22),
+                      Row(
+                        children: [
+                          const Expanded(child: Text('Optional Phases', style: HudText.strong)),
+                          TextButton.icon(
+                            icon: const Icon(Icons.add_rounded, size: 16),
+                            label: const Text('Add Phase'),
+                            onPressed: () {
+                              final slug = kindTemplates.firstOrNull?.slug ?? 'planned';
+                              final start = itemStartDate ?? initialStartDate ?? DateTime.now();
+                              setD(() => draftPhases.add(_DraftPhase(
+                                    phaseType: slug,
+                                    startAt: start,
+                                    endAt: start.add(const Duration(days: 3)),
+                                  )));
+                            },
+                          ),
+                        ],
+                      ),
+                      if (draftPhases.isEmpty)
+                        const Text('Optional — leave empty to add phases later, or tap "+ Add Phase".', style: HudText.dim)
+                      else
+                        for (var i = 0; i < draftPhases.length; i++) ...[
+                          () {
+                            final dp = draftPhases[i];
+                            final dropdownSlug = kindTemplates.any((t) => t.slug == dp.phaseType)
+                                ? dp.phaseType
+                                : (kindTemplates.firstOrNull?.slug);
+                            return HudCard(
+                              margin: const EdgeInsets.only(top: 6),
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: kindTemplates.isNotEmpty
+                                            ? DropdownButtonFormField<String>(
+                                                initialValue: dropdownSlug,
+                                                isDense: true,
+                                                decoration: const InputDecoration(labelText: 'Phase'),
+                                                items: [
+                                                  for (final t in kindTemplates)
+                                                    DropdownMenuItem(value: t.slug, child: Text(t.label)),
+                                                ],
+                                                onChanged: (v) {
+                                                  if (v != null) setD(() => dp.phaseType = v);
+                                                },
+                                              )
+                                            : TextField(
+                                                controller: dp.titleCtrl,
+                                                decoration: const InputDecoration(labelText: 'Phase Name'),
+                                              ),
+                                      ),
+                                      HudIconButton(
+                                        icon: Icons.close_rounded,
+                                        tooltip: 'Remove phase',
+                                        color: HudColors.red,
+                                        onTap: () => setD(() {
+                                          final removed = draftPhases.removeAt(i);
+                                          removed.dispose();
+                                        }),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  TextField(
+                                    controller: dp.titleCtrl,
+                                    decoration: const InputDecoration(isDense: true, labelText: 'Phase note / title (optional)'),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton(
+                                          onPressed: () async {
+                                            final p = await showDatePicker(
+                                              context: context,
+                                              initialDate: dp.startAt,
+                                              firstDate: DateTime(2020),
+                                              lastDate: DateTime(2035),
+                                            );
+                                            if (p != null) {
+                                              setD(() {
+                                                dp.startAt = p;
+                                                if (dp.endAt != null && dp.endAt!.isBefore(p)) dp.endAt = p;
+                                              });
+                                            }
+                                          },
+                                          child: Text('Start: ${_fmtShort(dp.startAt)}'),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: OutlinedButton(
+                                          onPressed: () async {
+                                            final p = await showDatePicker(
+                                              context: context,
+                                              initialDate: dp.endAt ?? dp.startAt.add(const Duration(days: 3)),
+                                              firstDate: dp.startAt,
+                                              lastDate: DateTime(2035),
+                                            );
+                                            if (p != null) setD(() => dp.endAt = p);
+                                          },
+                                          child: Text('End: ${dp.endAt == null ? 'None' : _fmtShort(dp.endAt!)}'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          }(),
+                        ],
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(existing == null ? 'Create' : 'Save')),
-          ],
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(existing == null ? 'Create' : 'Save')),
+            ],
+          );
+        },
         ),
       ),
     );
 
     if (ok == true && titleCtrl.text.trim().isNotEmpty) {
-      final meta = <String, dynamic>{
-        if (existing != null) ...existing.metadata,
-        if (salaryCtrl.text.trim().isNotEmpty) 'salary': salaryCtrl.text.trim(),
-        if (cvCtrl.text.trim().isNotEmpty) 'cv': cvCtrl.text.trim(),
+      final meta = <String, dynamic>{if (existing != null) ...existing.metadata};
+      void put(String k, String v) {
+        final t = v.trim();
+        if (t.isNotEmpty) {
+          meta[k] = t;
+        } else {
+          meta.remove(k);
+        }
+      }
+
+      switch (kind) {
+        case 'job_application':
+          put('salary', salaryCtrl.text);
+          put('cv', cvCtrl.text);
+          put('recruiter', recruiterCtrl.text);
+          break;
+        case 'exam':
+          put('subject', subjectCtrl.text);
+          put('target_score', targetScoreCtrl.text);
+          put('registration_id', regIdCtrl.text);
+          break;
+        case 'project':
+          put('tech_stack', techStackCtrl.text);
+          put('milestone', milestoneCtrl.text);
+          break;
+        case 'trip':
+          put('budget', budgetCtrl.text);
+          put('booking_ref', bookingRefCtrl.text);
+          break;
+        case 'subscription':
+          meta['billing_cycle'] = billingCycle;
+          put('price', priceCtrl.text);
+          put('payment_method', paymentMethodCtrl.text);
+          meta['auto_renew'] = autoRenew;
+          break;
+        default:
+          put('notes', notesCtrl.text);
+          break;
+      }
+
+      final payload = <String, dynamic>{
+        'kind': kind,
+        'title': titleCtrl.text.trim(),
+        'organization': orgCtrl.text.trim(),
+        'location': locCtrl.text.trim(),
+        'url': urlCtrl.text.trim(),
+        'priority': priority,
+        if (itemStartDate != null) 'start_date': _isoDateOnly(itemStartDate!),
+        if (itemEndDate != null) 'end_date': _isoDateOnly(itemEndDate!),
+        'metadata': meta,
       };
+
       if (existing == null) {
-        await c.createItem({
-          'kind': kind,
-          'title': titleCtrl.text.trim(),
-          'organization': orgCtrl.text.trim(),
-          'location': locCtrl.text.trim(),
-          'url': urlCtrl.text.trim(),
-          'metadata': meta,
-          'initial_phase_type': defaultPhase,
-          'initial_phase_start_at': startDate.toUtc().toIso8601String(),
-          if (endDate != null) 'initial_phase_end_at': endDate!.toUtc().toIso8601String(),
-          'initial_phase_all_day': true,
-        });
+        // Never force initial_phase_type when user added 0 draft phases!
+        final created = await c.createItem(payload);
+        if (created != null && draftPhases.isNotEmpty) {
+          for (var i = 0; i < draftPhases.length; i++) {
+            final dp = draftPhases[i];
+            await c.addPhase(
+              created.id,
+              {
+                'phase_type': dp.phaseType,
+                'title': dp.titleCtrl.text.trim(),
+                'start_at': dp.startAt.toUtc().toIso8601String(),
+                if (dp.endAt != null) 'end_at': dp.endAt!.toUtc().toIso8601String(),
+                'all_day': true,
+                'sort_order': i,
+              },
+              refresh: i == draftPhases.length - 1,
+            );
+          }
+        }
       } else {
-        await c.updateItem(existing.id, {
-          'kind': kind,
-          'title': titleCtrl.text.trim(),
-          'organization': orgCtrl.text.trim(),
-          'location': locCtrl.text.trim(),
-          'url': urlCtrl.text.trim(),
-          'metadata': meta,
-        });
+        await c.updateItem(existing.id, payload);
       }
     }
-
-    titleCtrl.dispose();
-    orgCtrl.dispose();
-    locCtrl.dispose();
-    urlCtrl.dispose();
-    salaryCtrl.dispose();
-    cvCtrl.dispose();
   }
 
   Future<void> _openItemDetailDialog(TrackedItemModel item) async {
@@ -1840,9 +2243,15 @@ class _TimelineViewState extends State<TimelineView> {
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setD) => AlertDialog(
-          title: Text('Move "${item.title}" → $toLabel'),
+      builder: (ctx) => _DialogScope(
+        onDispose: () {
+          titleCtrl.dispose();
+          noteCtrl.dispose();
+          locCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (context, setD) => AlertDialog(
+            title: Text('Move "${item.title}" → $toLabel'),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -1897,10 +2306,11 @@ class _TimelineViewState extends State<TimelineView> {
               ],
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Move Phase')),
-          ],
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Move Phase')),
+            ],
+          ),
         ),
       ),
     );
@@ -1916,9 +2326,6 @@ class _TimelineViewState extends State<TimelineView> {
         if (addPrepReminder) 'create_prep_reminder_hours_before': 24,
       });
     }
-    titleCtrl.dispose();
-    noteCtrl.dispose();
-    locCtrl.dispose();
   }
 
   Future<void> _openCalendarSyncDialog() async {
@@ -2074,9 +2481,11 @@ class _TimelineViewState extends State<TimelineView> {
 
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setD) => AlertDialog(
-          title: Text('Edit Phase "${t.label}"'),
+      builder: (ctx) => _DialogScope(
+        onDispose: labelCtrl.dispose,
+        child: StatefulBuilder(
+          builder: (context, setD) => AlertDialog(
+            title: Text('Edit Phase "${t.label}"'),
           content: SizedBox(
             width: 360,
             child: Column(
@@ -2126,6 +2535,7 @@ class _TimelineViewState extends State<TimelineView> {
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
           ],
         ),
+        ),
       ),
     );
     if (ok == true && labelCtrl.text.trim().isNotEmpty) {
@@ -2136,7 +2546,6 @@ class _TimelineViewState extends State<TimelineView> {
         isTerminal: isTerminal,
       );
     }
-    labelCtrl.dispose();
   }
 
   Future<void> _openManagePhasesDialog() async {
@@ -2146,9 +2555,11 @@ class _TimelineViewState extends State<TimelineView> {
     var isTerminal = false;
     await showDialog<void>(
       context: context,
-      builder: (ctx) => ListenableBuilder(
-        listenable: c,
-        builder: (context, _) => StatefulBuilder(
+      builder: (ctx) => _DialogScope(
+        onDispose: labelCtrl.dispose,
+        child: ListenableBuilder(
+          listenable: c,
+          builder: (context, _) => StatefulBuilder(
           builder: (context, setD) {
             final list = c.templatesOfKind(managingKind);
             return AlertDialog(
@@ -2277,7 +2688,45 @@ class _TimelineViewState extends State<TimelineView> {
           },
         ),
       ),
+      ),
     );
-    labelCtrl.dispose();
+  }
+}
+
+class _DialogScope extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onDispose;
+
+  const _DialogScope({required this.child, required this.onDispose});
+
+  @override
+  State<_DialogScope> createState() => _DialogScopeState();
+}
+
+class _DialogScopeState extends State<_DialogScope> {
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _DraftPhase {
+  String phaseType;
+  final TextEditingController titleCtrl = TextEditingController();
+  DateTime startAt;
+  DateTime? endAt;
+
+  _DraftPhase({
+    required this.phaseType,
+    required this.startAt,
+    this.endAt,
+  });
+
+  void dispose() {
+    titleCtrl.dispose();
   }
 }

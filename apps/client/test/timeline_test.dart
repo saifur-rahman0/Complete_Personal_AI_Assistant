@@ -184,4 +184,107 @@ void main() {
 
     controller.dispose();
   });
+
+  testWidgets('Category-specific forms, optional phases, and editable phase manager work', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final createdBodies = <Map<String, dynamic>>[];
+
+    Future<dynamic> fakeRequest(String method, String path, {Map<String, dynamic>? body}) async {
+      if (path == 'timeline/templates') {
+        return [
+          {'id': 'pt_j1', 'kind': 'job_application', 'slug': 'applied', 'label': 'Applied', 'color_hex': '#2DD4BF', 'sort_order': 0, 'is_terminal': false, 'is_default': true},
+          {'id': 'pt_s1', 'kind': 'subscription', 'slug': 'active', 'label': 'Active', 'color_hex': '#2DD4BF', 'sort_order': 0, 'is_terminal': false, 'is_default': true},
+          {'id': 'pt_s2', 'kind': 'subscription', 'slug': 'renewal_due', 'label': 'Renewal Due', 'color_hex': '#F2B84B', 'sort_order': 1, 'is_terminal': false, 'is_default': true},
+          {'id': 'pt_e1', 'kind': 'exam', 'slug': 'prep', 'label': 'Prep', 'color_hex': '#62B8F5', 'sort_order': 0, 'is_terminal': false, 'is_default': true},
+        ];
+      }
+      if (method == 'POST' && path == 'timeline/items') {
+        createdBodies.add(Map<String, dynamic>.from(body ?? const {}));
+        return {
+          'id': 'ti_new',
+          'kind': body?['kind'] ?? 'subscription',
+          'title': body?['title'] ?? 'Netflix',
+          'overall_status': 'active',
+          'phases': [],
+        };
+      }
+      if (path.startsWith('timeline/items')) return [];
+      if (path.startsWith('timeline/metrics')) {
+        return {
+          'total_items': 0,
+          'total_active': 0,
+          'waiting_response': 0,
+          'offers': 0,
+          'interviews_this_week': 0,
+          'deadlines_next_7d': 0,
+          'overdue_count': 0,
+          'funnel_steps': [],
+          'upcoming_deadlines': [],
+        };
+      }
+      if (path.startsWith('timeline/calendar')) {
+        return {'counts_by_source': {}, 'warnings': [], 'items': []};
+      }
+      return {};
+    }
+
+    final controller = TimelineController(fakeRequest);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildHudTheme(),
+      home: Scaffold(body: TimelineView(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+
+    // Open Phases manager and verify Edit button exists even on default template
+    await tester.tap(find.text('Phases'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Edit phase'), findsWidgets);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // Switch to Subscriptions -> singular "New Subscription" button & dialog
+    await tester.tap(find.text('Jobs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Subscriptions').last);
+    await tester.pumpAndSettle();
+    expect(find.text('New Subscription'), findsOneWidget);
+
+    await tester.tap(find.text('New Subscription'));
+    await tester.pumpAndSettle();
+    expect(find.text('Billing Cycle'), findsOneWidget);
+    expect(find.text('Price / Amount'), findsOneWidget);
+    expect(find.text('Auto-Renew'), findsOneWidget);
+    expect(find.text('Optional Phases'), findsOneWidget);
+
+    // Save with 0 phases (optional!) -> initial_phase_type must NOT be sent
+    await tester.enterText(find.widgetWithText(TextField, 'Service Name *'), 'Spotify');
+    await tester.enterText(find.widgetWithText(TextField, 'Price / Amount'), '120 BDT');
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+
+    expect(createdBodies.length, 1);
+    expect(createdBodies.first['kind'], 'subscription');
+    expect(createdBodies.first['title'], 'Spotify');
+    expect(createdBodies.first.containsKey('initial_phase_type'), isFalse);
+    expect((createdBodies.first['metadata'] as Map)['price'], '120 BDT');
+
+    // Re-open dialog, switch category to Exams -> dynamic fields change
+    await tester.tap(find.text('New Subscription'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Subscriptions').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exams').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Exam Name *'), findsOneWidget);
+    expect(find.text('Test Center'), findsOneWidget);
+    expect(find.text('Target Score'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    controller.dispose();
+  });
 }
