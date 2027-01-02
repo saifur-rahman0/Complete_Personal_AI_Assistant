@@ -396,13 +396,30 @@ class _TimelineViewState extends State<TimelineView> {
                           ),
                   ),
                   const SizedBox(height: 8),
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _openItemDialog(initialStartDate: day);
-                    },
-                    icon: const Icon(Icons.add_rounded, size: 16),
-                    label: const Text('Add Item on This Date'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _openReminderDialog(initialDate: day);
+                          },
+                          icon: const Icon(Icons.alarm_add_outlined, size: 16),
+                          label: const Text('+ Reminder'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _openItemDialog(initialStartDate: day);
+                          },
+                          icon: const Icon(Icons.add_rounded, size: 16),
+                          label: const Text('+ Add Item'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -497,6 +514,12 @@ class _TimelineViewState extends State<TimelineView> {
                         Text('${dayEvents.length} item(s)', style: HudText.dim),
                       ],
                     ),
+                  ),
+                  HudIconButton(
+                    icon: Icons.alarm_add_outlined,
+                    tooltip: 'Add reminder on this date',
+                    color: HudColors.amber,
+                    onTap: () => _openReminderDialog(initialDate: c.selectedDay),
                   ),
                   HudIconButton(
                     icon: Icons.add_rounded,
@@ -753,8 +776,23 @@ class _TimelineViewState extends State<TimelineView> {
     );
   }
 
+  Future<void> _onTapCalendarEvent(CalendarEventModel ev) async {
+    if (ev.source == 'job_phase') {
+      final cached = c.items.where((i) => i.id == ev.deepLinkId).firstOrNull;
+      final item = cached ?? await c.getItemById(ev.deepLinkId);
+      if (item != null && mounted) _openItemDetailDialog(item);
+    } else if (ev.source == 'reminder') {
+      await _openReminderDialog(reminderId: ev.sourceId);
+    } else if (ev.source == 'todo') {
+      await _openTodoDialog(ev.sourceId);
+    } else if (ev.deepLinkTab.isNotEmpty) {
+      widget.onOpenSource?.call(ev.deepLinkTab, ev.deepLinkId);
+    }
+  }
+
   Widget _calendarEventTile(CalendarEventModel ev) {
     final col = _hex(ev.colorHex);
+    final isInlineEditable = ev.source == 'job_phase' || ev.source == 'reminder' || ev.source == 'todo';
     final rangeStr = ev.endAt != null && !_sameDay(ev.startAt, ev.endAt!)
         ? '${_fmtShort(ev.startAt)} → ${_fmtShort(ev.endAt!)}'
         : (ev.allDay ? _fmtShort(ev.startAt) : '${_fmtShort(ev.startAt)} • ${_fmtTime(ev.startAt)}');
@@ -762,14 +800,7 @@ class _TimelineViewState extends State<TimelineView> {
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       border: ev.isOverdue ? HudColors.red.withValues(alpha: 0.45) : null,
-      onTap: () {
-        if (ev.source == 'job_phase') {
-          final item = c.items.where((i) => i.id == ev.deepLinkId).firstOrNull;
-          if (item != null) _openItemDetailDialog(item);
-        } else if (ev.deepLinkTab.isNotEmpty) {
-          widget.onOpenSource?.call(ev.deepLinkTab, ev.deepLinkId);
-        }
-      },
+      onTap: () => _onTapCalendarEvent(ev),
       child: Row(
         children: [
           Container(width: 4, height: 34, decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(4))),
@@ -796,6 +827,14 @@ class _TimelineViewState extends State<TimelineView> {
               if (ev.isOverdue) HudBadge('Overdue', color: HudColors.red),
             ],
           ),
+          if (isInlineEditable) ...[
+            const SizedBox(width: 4),
+            HudIconButton(
+              icon: Icons.edit_outlined,
+              tooltip: 'Edit',
+              onTap: () => _onTapCalendarEvent(ev),
+            ),
+          ],
         ],
       ),
     );
@@ -2202,6 +2241,14 @@ class _TimelineViewState extends State<TimelineView> {
                           ),
                         ),
                         HudIconButton(
+                          icon: Icons.edit_outlined,
+                          tooltip: 'Edit phase',
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _openPhaseEditorDialog(item, existing: p);
+                          },
+                        ),
+                        HudIconButton(
                           icon: Icons.delete_outline_rounded,
                           tooltip: 'Remove phase',
                           color: HudColors.textDim,
@@ -2221,16 +2268,379 @@ class _TimelineViewState extends State<TimelineView> {
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
           OutlinedButton.icon(
             icon: const Icon(Icons.add_rounded, size: 16),
+            label: const Text('Add Phase'),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _openPhaseEditorDialog(item);
+            },
+          ),
+          FilledButton.icon(
+            icon: const Icon(Icons.arrow_forward_rounded, size: 16),
             label: const Text('Advance Phase'),
             onPressed: () {
               Navigator.pop(ctx);
-              final next = c.templatesForKind.where((t) => t.slug != item.currentPhaseType).firstOrNull;
+              final kindTemplates = c.templatesOfKind(item.kind);
+              final next = kindTemplates.where((t) => t.slug != item.currentPhaseType).firstOrNull;
               if (next != null) _openAdvanceDialog(item, next.slug, next.label);
             },
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _openPhaseEditorDialog(TrackedItemModel item, {ItemPhaseModel? existing}) async {
+    final templates = c.templatesOfKind(item.kind);
+    var phaseType = existing?.phaseType ?? (templates.firstOrNull?.slug ?? 'planned');
+    var status = existing?.status ?? 'active';
+    final titleCtrl = TextEditingController(text: existing?.title ?? '');
+    final locCtrl = TextEditingController(text: existing?.locationOrLink ?? '');
+    final noteCtrl = TextEditingController(text: existing?.outcomeNote ?? '');
+    var startDate = existing?.startAt ?? DateTime.now();
+    DateTime? endDate = existing?.endAt;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => _DialogScope(
+        onDispose: () {
+          titleCtrl.dispose();
+          locCtrl.dispose();
+          noteCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (context, setD) => AlertDialog(
+            title: Text(existing == null ? 'Add Phase to "${item.title}"' : 'Edit Phase'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (templates.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        initialValue: templates.any((t) => t.slug == phaseType) ? phaseType : templates.first.slug,
+                        decoration: const InputDecoration(labelText: 'Phase Type'),
+                        items: [
+                          for (final t in templates) DropdownMenuItem(value: t.slug, child: Text(t.label)),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setD(() => phaseType = v);
+                        },
+                      ),
+                    const SizedBox(height: 8),
+                    TextField(controller: titleCtrl, decoration: const InputDecoration(labelText: 'Round / Phase title (optional)')),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      initialValue: const ['upcoming', 'active', 'done', 'skipped'].contains(status) ? status : 'active',
+                      decoration: const InputDecoration(labelText: 'Status'),
+                      items: const [
+                        DropdownMenuItem(value: 'upcoming', child: Text('Upcoming')),
+                        DropdownMenuItem(value: 'active', child: Text('Active')),
+                        DropdownMenuItem(value: 'done', child: Text('Done')),
+                        DropdownMenuItem(value: 'skipped', child: Text('Skipped')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setD(() => status = v);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Meeting link or location (optional)')),
+                    const SizedBox(height: 8),
+                    TextField(controller: noteCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes / Outcome')),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final p = await showDatePicker(
+                                context: context,
+                                initialDate: startDate,
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                              );
+                              if (p != null) {
+                                setD(() {
+                                  startDate = p;
+                                  if (endDate != null && endDate!.isBefore(p)) endDate = p;
+                                });
+                              }
+                            },
+                            child: Text('Start: ${_fmtShort(startDate)}'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final p = await showDatePicker(
+                                context: context,
+                                initialDate: endDate ?? startDate.add(const Duration(days: 3)),
+                                firstDate: startDate,
+                                lastDate: DateTime(2035),
+                              );
+                              if (p != null) setD(() => endDate = p);
+                            },
+                            child: Text('End: ${endDate == null ? 'Optional' : _fmtShort(endDate!)}'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(existing == null ? 'Add Phase' : 'Save')),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (ok == true) {
+      final body = <String, dynamic>{
+        'phase_type': phaseType,
+        'title': titleCtrl.text.trim(),
+        'status': status,
+        'start_at': startDate.toUtc().toIso8601String(),
+        if (endDate != null) 'end_at': endDate!.toUtc().toIso8601String(),
+        'all_day': true,
+        'location_or_link': locCtrl.text.trim(),
+        'outcome_note': noteCtrl.text.trim(),
+      };
+      if (existing == null) {
+        await c.addPhase(item.id, body);
+      } else {
+        await c.updatePhase(existing.id, body);
+      }
+    }
+  }
+
+  Future<void> _openReminderDialog({String? reminderId, DateTime? initialDate}) async {
+    Map<String, dynamic>? existing;
+    if (reminderId != null) {
+      existing = await c.getReminder(reminderId);
+      if (existing == null || !mounted) return;
+    }
+    final titleCtrl = TextEditingController(text: existing?['title']?.toString() ?? '');
+    final descCtrl = TextEditingController(text: existing?['description']?.toString() ?? '');
+    final parsedTrigger = existing?['trigger_at'] != null
+        ? DateTime.tryParse(existing!['trigger_at'].toString())?.toLocal()
+        : null;
+    final base = parsedTrigger ?? initialDate ?? DateTime.now();
+    var triggerDate = DateTime(base.year, base.month, base.day);
+    var triggerTime = parsedTrigger != null
+        ? TimeOfDay(hour: parsedTrigger.hour, minute: parsedTrigger.minute)
+        : const TimeOfDay(hour: 9, minute: 0);
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _DialogScope(
+        onDispose: () {
+          titleCtrl.dispose();
+          descCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (context, setD) => AlertDialog(
+            title: Text(existing == null ? 'New Reminder' : 'Edit Reminder'),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Title *')),
+                    const SizedBox(height: 8),
+                    TextField(controller: descCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Description (optional)')),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.event_rounded, size: 15),
+                            label: Text(_fmtDate(triggerDate)),
+                            onPressed: () async {
+                              final p = await showDatePicker(
+                                context: context,
+                                initialDate: triggerDate,
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                              );
+                              if (p != null) setD(() => triggerDate = p);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.schedule_rounded, size: 15),
+                            label: Text(triggerTime.format(context)),
+                            onPressed: () async {
+                              final p = await showTimePicker(context: context, initialTime: triggerTime);
+                              if (p != null) setD(() => triggerTime = p);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              if (existing != null)
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: HudColors.red),
+                  onPressed: () => Navigator.pop(ctx, 'delete'),
+                  child: const Text('Delete'),
+                ),
+              TextButton(onPressed: () => Navigator.pop(ctx, 'cancel'), child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'save'),
+                child: Text(existing == null ? 'Create' : 'Save'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (action == 'delete' && reminderId != null) {
+      await c.deleteReminder(reminderId);
+    } else if (action == 'save' && titleCtrl.text.trim().isNotEmpty) {
+      final dt = DateTime(triggerDate.year, triggerDate.month, triggerDate.day, triggerTime.hour, triggerTime.minute);
+      final body = <String, dynamic>{
+        'title': titleCtrl.text.trim(),
+        'description': descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
+        'trigger_at': dt.toUtc().toIso8601String(),
+      };
+      if (existing == null) {
+        await c.createReminder(body);
+      } else if (reminderId != null) {
+        await c.updateReminder(reminderId, body);
+      }
+    }
+  }
+
+  Future<void> _openTodoDialog(String todoId) async {
+    final existing = await c.getTodo(todoId);
+    if (existing == null || !mounted) return;
+    final titleCtrl = TextEditingController(text: existing['title']?.toString() ?? '');
+    final notesCtrl = TextEditingController(text: existing['notes']?.toString() ?? '');
+    var priority = existing['priority']?.toString() ?? 'normal';
+    if (!const ['low', 'normal', 'high', 'urgent'].contains(priority)) priority = 'normal';
+    DateTime? startDate = existing['start_at'] != null ? DateTime.tryParse(existing['start_at'].toString())?.toLocal() : null;
+    DateTime? dueDate = existing['due_at'] != null ? DateTime.tryParse(existing['due_at'].toString())?.toLocal() : null;
+    final isDone = existing['status'] == 'done';
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _DialogScope(
+        onDispose: () {
+          titleCtrl.dispose();
+          notesCtrl.dispose();
+        },
+        child: StatefulBuilder(
+          builder: (context, setD) => AlertDialog(
+            title: const Text('Edit To-Do'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: titleCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Title *')),
+                    const SizedBox(height: 8),
+                    TextField(controller: notesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes')),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      initialValue: priority,
+                      decoration: const InputDecoration(labelText: 'Priority'),
+                      items: const [
+                        DropdownMenuItem(value: 'low', child: Text('Low')),
+                        DropdownMenuItem(value: 'normal', child: Text('Normal')),
+                        DropdownMenuItem(value: 'high', child: Text('High')),
+                        DropdownMenuItem(value: 'urgent', child: Text('Urgent')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setD(() => priority = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.event_rounded, size: 15),
+                            label: Text('Start: ${startDate == null ? 'None' : _fmtShort(startDate!)}'),
+                            onPressed: () async {
+                              final p = await showDatePicker(
+                                context: context,
+                                initialDate: startDate ?? DateTime.now(),
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                              );
+                              if (p != null) setD(() => startDate = p);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.flag_outlined, size: 15),
+                            label: Text('Due: ${dueDate == null ? 'None' : _fmtShort(dueDate!)}'),
+                            onPressed: () async {
+                              final p = await showDatePicker(
+                                context: context,
+                                initialDate: dueDate ?? startDate ?? DateTime.now(),
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2035),
+                              );
+                              if (p != null) setD(() => dueDate = p);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: HudColors.red),
+                onPressed: () => Navigator.pop(ctx, 'delete'),
+                child: const Text('Delete'),
+              ),
+              if (!isDone)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.check_rounded, size: 15),
+                  label: const Text('Mark Done'),
+                  onPressed: () => Navigator.pop(ctx, 'done'),
+                ),
+              TextButton(onPressed: () => Navigator.pop(ctx, 'cancel'), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Save')),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (action == 'delete') {
+      await c.deleteTodo(todoId);
+    } else if (action == 'done') {
+      await c.completeTodo(todoId);
+    } else if (action == 'save' && titleCtrl.text.trim().isNotEmpty) {
+      await c.updateTodo(todoId, {
+        'title': titleCtrl.text.trim(),
+        'notes': notesCtrl.text.trim(),
+        'priority': priority,
+        if (startDate != null) 'start_at': startDate!.toUtc().toIso8601String(),
+        if (dueDate != null) 'due_at': dueDate!.toUtc().toIso8601String(),
+      });
+    }
   }
 
   Future<void> _openAdvanceDialog(TrackedItemModel item, String toSlug, String toLabel) async {

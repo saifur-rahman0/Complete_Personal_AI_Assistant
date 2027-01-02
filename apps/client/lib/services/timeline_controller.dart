@@ -224,6 +224,17 @@ class TimelineController extends ChangeNotifier {
     await fetchCalendar();
   }
 
+  Future<TrackedItemModel?> getItemById(String itemId) async {
+    try {
+      final res = await _request('GET', 'timeline/items/$itemId') as Map<String, dynamic>;
+      return TrackedItemModel.fromJson(res);
+    } catch (e) {
+      error = 'Could not load item: $e';
+      _notify();
+      return null;
+    }
+  }
+
   Future<TrackedItemModel?> createItem(Map<String, dynamic> body) async {
     try {
       final res = await _request('POST', 'timeline/items', body: body) as Map<String, dynamic>;
@@ -364,6 +375,105 @@ class TimelineController extends ChangeNotifier {
     } catch (e) {
       error = 'Could not delete phase: $e';
       _notify();
+    }
+  }
+
+  // Inline Reminder & To-Do editing from Unified Calendar
+  Future<Map<String, dynamic>?> getReminder(String id) async {
+    try {
+      return await _request('GET', 'reminders/$id') as Map<String, dynamic>;
+    } catch (e) {
+      error = 'Could not load reminder: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<bool> createReminder(Map<String, dynamic> body) async {
+    try {
+      await _request('POST', 'reminders', body: body);
+      notice = 'Added reminder.';
+      await fetchCalendar();
+      return true;
+    } catch (e) {
+      error = 'Could not create reminder: $e';
+      _notify();
+      return false;
+    }
+  }
+
+  Future<bool> updateReminder(String id, Map<String, dynamic> body) async {
+    try {
+      await _request('PATCH', 'reminders/$id', body: body);
+      notice = 'Updated reminder.';
+      await fetchCalendar();
+      return true;
+    } catch (e) {
+      error = 'Could not update reminder: $e';
+      _notify();
+      return false;
+    }
+  }
+
+  Future<bool> deleteReminder(String id) async {
+    try {
+      await _request('DELETE', 'reminders/$id');
+      notice = 'Deleted reminder.';
+      await fetchCalendar();
+      return true;
+    } catch (e) {
+      error = 'Could not delete reminder: $e';
+      _notify();
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> getTodo(String id) async {
+    try {
+      return await _request('GET', 'todos/$id') as Map<String, dynamic>;
+    } catch (e) {
+      error = 'Could not load to-do: $e';
+      _notify();
+      return null;
+    }
+  }
+
+  Future<bool> updateTodo(String id, Map<String, dynamic> body) async {
+    try {
+      await _request('PATCH', 'todos/$id', body: body);
+      notice = 'Updated to-do.';
+      await fetchCalendar();
+      return true;
+    } catch (e) {
+      error = 'Could not update to-do: $e';
+      _notify();
+      return false;
+    }
+  }
+
+  Future<bool> completeTodo(String id) async {
+    try {
+      await _request('POST', 'todos/$id/complete');
+      notice = 'Marked to-do done.';
+      await fetchCalendar();
+      return true;
+    } catch (e) {
+      error = 'Could not complete to-do: $e';
+      _notify();
+      return false;
+    }
+  }
+
+  Future<bool> deleteTodo(String id) async {
+    try {
+      await _request('DELETE', 'todos/$id');
+      notice = 'Deleted to-do.';
+      await fetchCalendar();
+      return true;
+    } catch (e) {
+      error = 'Could not delete to-do: $e';
+      _notify();
+      return false;
     }
   }
 

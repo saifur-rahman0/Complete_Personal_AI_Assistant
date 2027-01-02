@@ -287,4 +287,141 @@ void main() {
     await tester.pumpAndSettle();
     controller.dispose();
   });
+
+  testWidgets('Inline Calendar editing works for cross-category items, phases, and reminders', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final now = DateTime.now();
+    final todayIso = now.toUtc().toIso8601String();
+    final patchedReminders = <Map<String, dynamic>>[];
+
+    Future<dynamic> fakeRequest(String method, String path, {Map<String, dynamic>? body}) async {
+      if (path == 'timeline/templates') {
+        return [
+          {'id': 'pt_e1', 'kind': 'exam', 'slug': 'prep', 'label': 'Prep', 'color_hex': '#62B8F5', 'sort_order': 0, 'is_terminal': false, 'is_default': true},
+        ];
+      }
+      if (method == 'GET' && path == 'timeline/items/ti_exam_1') {
+        return {
+          'id': 'ti_exam_1',
+          'kind': 'exam',
+          'title': 'IELTS Academic',
+          'organization': 'British Council',
+          'overall_status': 'active',
+          'current_phase_type': 'prep',
+          'current_phase_label': 'Prep',
+          'current_phase_color': '#62B8F5',
+          'phase_count': 1,
+          'phases': [
+            {
+              'id': 'ph_e1',
+              'item_id': 'ti_exam_1',
+              'phase_type': 'prep',
+              'phase_label': 'Prep',
+              'color_hex': '#62B8F5',
+              'start_at': todayIso,
+              'all_day': true,
+              'status': 'active',
+            },
+          ],
+        };
+      }
+      if (path.startsWith('timeline/items')) return [];
+      if (path.startsWith('timeline/metrics')) {
+        return {
+          'total_items': 0,
+          'total_active': 0,
+          'waiting_response': 0,
+          'offers': 0,
+          'interviews_this_week': 0,
+          'deadlines_next_7d': 0,
+          'overdue_count': 0,
+          'funnel_steps': [],
+          'upcoming_deadlines': [],
+        };
+      }
+      if (path.startsWith('timeline/calendar')) {
+        return {
+          'counts_by_source': {'job_phase': 1, 'reminder': 1},
+          'warnings': [],
+          'items': [
+            {
+              'id': 'job_phase:ph_e1',
+              'source': 'job_phase',
+              'source_id': 'ph_e1',
+              'title': 'British Council — IELTS Academic',
+              'subtitle': 'Prep',
+              'start_at': todayIso,
+              'all_day': true,
+              'color_hex': '#62B8F5',
+              'status': 'active',
+              'is_range': false,
+              'is_overdue': false,
+              'deep_link_tab': 'timeline',
+              'deep_link_id': 'ti_exam_1',
+            },
+            {
+              'id': 'reminder:r_1',
+              'source': 'reminder',
+              'source_id': 'r_1',
+              'title': 'Call recruiter',
+              'subtitle': 'Reminder',
+              'start_at': todayIso,
+              'all_day': false,
+              'color_hex': '#F2B84B',
+              'status': 'pending',
+              'is_range': false,
+              'is_overdue': false,
+              'deep_link_tab': 'planner',
+              'deep_link_id': 'r_1',
+            },
+          ],
+        };
+      }
+      if (method == 'GET' && path == 'reminders/r_1') {
+        return {
+          'id': 'r_1',
+          'title': 'Call recruiter',
+          'description': 'Confirm interview slot',
+          'trigger_at': todayIso,
+        };
+      }
+      if (method == 'PATCH' && path == 'reminders/r_1') {
+        patchedReminders.add(Map<String, dynamic>.from(body ?? const {}));
+        return {'id': 'r_1', ...?body};
+      }
+      return {};
+    }
+
+    final controller = TimelineController(fakeRequest);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildHudTheme(),
+      home: Scaffold(body: TimelineView(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+
+    // 1. Tap cross-category exam event in day panel -> fetches via GET timeline/items/ti_exam_1
+    await tester.tap(find.text('British Council — IELTS Academic').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Phases Timeline'), findsOneWidget);
+    expect(find.text('Add Phase'), findsOneWidget);
+    expect(find.byTooltip('Edit phase'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // 2. Tap reminder event in day panel -> opens Edit Reminder inline & PATCHes
+    await tester.tap(find.text('Call recruiter').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Edit Reminder'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Title *'), 'Call HR lead');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(patchedReminders.length, 1);
+    expect(patchedReminders.first['title'], 'Call HR lead');
+
+    controller.dispose();
+  });
 }
