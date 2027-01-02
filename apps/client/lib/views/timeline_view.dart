@@ -12,6 +12,15 @@ Color _hex(String hex, {Color fallback = HudColors.teal}) {
   return v == null ? fallback : Color(v);
 }
 
+const Map<String, String> _trackedKindSingular = {
+  'job_application': 'Job',
+  'exam': 'Exam',
+  'project': 'Project',
+  'trip': 'Trip',
+  'subscription': 'Subscription',
+  'other': 'Item',
+};
+
 String _fmtDate(DateTime d) {
   const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return '${d.day} ${m[d.month - 1]} ${d.year}';
@@ -56,6 +65,9 @@ class _TimelineViewState extends State<TimelineView> {
   static const _subTabs = ['Calendar', 'Kanban', 'Gantt', 'Funnel'];
   int _subTab = 0;
 
+  // Search & filter
+  final TextEditingController _searchCtrl = TextEditingController();
+
   // Kanban scrolling & layout
   final ScrollController _kanbanScrollCtrl = ScrollController();
   bool _kanbanGridWrap = false;
@@ -78,6 +90,7 @@ class _TimelineViewState extends State<TimelineView> {
 
   @override
   void dispose() {
+    _searchCtrl.dispose();
     _kanbanScrollCtrl.dispose();
     _ganttScrollCtrl.dispose();
     super.dispose();
@@ -199,7 +212,7 @@ class _TimelineViewState extends State<TimelineView> {
                   FilledButton.icon(
                     onPressed: () => _openItemDialog(),
                     icon: const Icon(Icons.add_rounded, size: 17),
-                    label: Text('New ${trackedKindLabels[c.selectedKind]?.replaceAll(RegExp(r's$'), '') ?? 'Item'}'),
+                    label: Text('New ${_trackedKindSingular[c.selectedKind] ?? 'Item'}'),
                   ),
                   HudIconButton(icon: Icons.refresh_rounded, tooltip: 'Refresh', onTap: c.refreshAll),
                 ],
@@ -222,7 +235,115 @@ class _TimelineViewState extends State<TimelineView> {
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          _buildSearchFilterBar(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSearchFilterBar() {
+    final templates = c.templatesForKind;
+    final showItemFilters = _subTab != 0;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 200, maxWidth: 320),
+          child: SizedBox(
+            height: 36,
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => c.setFilters(query: v),
+              style: HudText.body,
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                prefixIcon: const Icon(Icons.search_rounded, size: 16, color: HudColors.textDim),
+                hintText: _subTab == 0 ? 'Search events, movies, jobs...' : 'Search title, org, phase, notes...',
+                hintStyle: HudText.dim,
+                suffixIcon: c.searchQuery.isEmpty
+                    ? null
+                    : IconButton(
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.close_rounded, size: 15, color: HudColors.textDim),
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          c.setFilters(query: '');
+                        },
+                      ),
+              ),
+            ),
+          ),
+        ),
+        if (showItemFilters) ...[
+          _filterDropdown(
+            value: c.filterStatus,
+            hint: 'Status',
+            items: trackedStatusLabels,
+            onChanged: (v) => c.setFilters(status: v, clearStatus: v == null),
+          ),
+          _filterDropdown(
+            value: templates.any((t) => t.slug == c.filterPhase) ? c.filterPhase : null,
+            hint: 'Phase',
+            items: {for (final t in templates) t.slug: t.label},
+            onChanged: (v) => c.setFilters(phase: v, clearPhase: v == null),
+          ),
+          _filterDropdown(
+            value: c.filterPriority,
+            hint: 'Priority',
+            items: const {
+              'low': 'Low',
+              'normal': 'Normal',
+              'high': 'High',
+              'urgent': 'Urgent',
+            },
+            onChanged: (v) => c.setFilters(priority: v, clearPriority: v == null),
+          ),
+        ],
+        if (c.hasActiveFilters)
+          ActionChip(
+            avatar: const Icon(Icons.filter_alt_off_outlined, size: 15, color: HudColors.amber),
+            label: const Text('Clear filters'),
+            onPressed: () {
+              _searchCtrl.clear();
+              c.clearFilters();
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _filterDropdown({
+    required String? value,
+    required String hint,
+    required Map<String, String> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: value != null ? HudColors.teal.withValues(alpha: 0.14) : HudColors.field,
+        borderRadius: HudRadius.medium,
+        border: Border.all(color: value != null ? HudColors.teal : HudColors.line),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: value,
+          isDense: true,
+          dropdownColor: HudColors.raised,
+          hint: Text(hint, style: HudText.dim),
+          items: [
+            DropdownMenuItem<String>(value: '', child: Text('All $hint', style: HudText.dim)),
+            for (final e in items.entries)
+              DropdownMenuItem<String>(value: e.key, child: Text(e.value, style: HudText.body)),
+          ],
+          onChanged: (v) => onChanged((v == null || v.isEmpty) ? null : v),
+        ),
       ),
     );
   }
@@ -234,7 +355,7 @@ class _TimelineViewState extends State<TimelineView> {
   void _onSelectCalendarDay(DateTime day, {required bool openSheetOnNarrow}) {
     c.selectDay(day);
     if (openSheetOnNarrow) {
-      final evs = c.calendarEvents.where((e) => e.occursOnDate(day)).toList();
+      final evs = c.filteredCalendarEvents.where((e) => e.occursOnDate(day)).toList();
       showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
@@ -293,7 +414,7 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   Widget _buildUnifiedCalendar() {
-    final dayEvents = c.calendarEvents.where((e) => e.occursOnDate(c.selectedDay)).toList();
+    final dayEvents = c.filteredCalendarEvents.where((e) => e.occursOnDate(c.selectedDay)).toList();
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -477,7 +598,7 @@ class _TimelineViewState extends State<TimelineView> {
     double cellHeight = 72,
   }) {
     final isSelected = _sameDay(day, c.selectedDay);
-    final events = c.calendarEvents.where((e) => e.occursOnDate(day)).toList();
+    final events = c.filteredCalendarEvents.where((e) => e.occursOnDate(day)).toList();
 
     return InkWell(
       onTap: () => _onSelectCalendarDay(day, openSheetOnNarrow: openSheetOnNarrow),
@@ -578,7 +699,7 @@ class _TimelineViewState extends State<TimelineView> {
         for (var i = 0; i < 7; i++) ...[
           () {
             final day = weekStart.add(Duration(days: i));
-            final evs = c.calendarEvents.where((e) => e.occursOnDate(day)).toList();
+            final evs = c.filteredCalendarEvents.where((e) => e.occursOnDate(day)).toList();
             final isToday = _sameDay(day, today);
             return HudCard(
               onTap: () => c.selectDay(day),
@@ -615,16 +736,19 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   Widget _buildAgendaList() {
-    if (c.calendarEvents.isEmpty) {
-      return const HudEmpty(
+    final evs = c.filteredCalendarEvents;
+    if (evs.isEmpty) {
+      return HudEmpty(
         icon: Icons.event_available_outlined,
-        message: 'No events in this date window across the selected sources.',
+        message: c.searchQuery.trim().isNotEmpty
+            ? 'No events match "${c.searchQuery.trim()}".'
+            : 'No events in this date window across the selected sources.',
       );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final ev in c.calendarEvents) _calendarEventTile(ev),
+        for (final ev in evs) _calendarEventTile(ev),
       ],
     );
   }
@@ -714,7 +838,7 @@ class _TimelineViewState extends State<TimelineView> {
                       for (var i = 0; i < cols.length; i++) ...[
                         () {
                           final col = cols[i];
-                          final cnt = c.items.where((it) => it.currentPhaseType == col.slug).length;
+                          final cnt = c.filteredItems.where((it) => it.currentPhaseType == col.slug).length;
                           final accent = _hex(col.colorHex);
                           return Padding(
                             padding: const EdgeInsets.only(right: 6),
@@ -804,7 +928,7 @@ class _TimelineViewState extends State<TimelineView> {
   }
 
   Widget _buildKanbanColumn(PhaseTemplateModel col, {double width = 248, double minHeight = 320}) {
-    final colItems = c.items.where((i) => i.currentPhaseType == col.slug).toList();
+    final colItems = c.filteredItems.where((i) => i.currentPhaseType == col.slug).toList();
     final accent = _hex(col.colorHex);
     return DragTarget<TrackedItemModel>(
       onWillAcceptWithDetails: (d) => d.data.currentPhaseType != col.slug,
@@ -941,7 +1065,8 @@ class _TimelineViewState extends State<TimelineView> {
     final todayX = today.difference(winStart).inDays * pxPerDay;
     final showToday = todayX >= 0 && todayX <= trackW;
 
-    final allCollapsed = c.items.isNotEmpty && c.items.every((i) => _collapsedGanttItems.contains(i.id));
+    final shownItems = c.filteredItems;
+    final allCollapsed = shownItems.isNotEmpty && shownItems.every((i) => _collapsedGanttItems.contains(i.id));
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -989,7 +1114,7 @@ class _TimelineViewState extends State<TimelineView> {
                         selected: c.ganttZoom == z,
                         onSelected: (_) => setState(() => c.ganttZoom = z),
                       ),
-                    if (c.items.isNotEmpty)
+                    if (shownItems.isNotEmpty)
                       OutlinedButton.icon(
                         icon: Icon(allCollapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded, size: 16),
                         label: Text(allCollapsed ? 'Expand' : 'Collapse'),
@@ -997,7 +1122,7 @@ class _TimelineViewState extends State<TimelineView> {
                           if (allCollapsed) {
                             _collapsedGanttItems.clear();
                           } else {
-                            _collapsedGanttItems.addAll(c.items.map((i) => i.id));
+                            _collapsedGanttItems.addAll(shownItems.map((i) => i.id));
                           }
                         }),
                       ),
@@ -1024,10 +1149,12 @@ class _TimelineViewState extends State<TimelineView> {
               ],
             ),
             const SizedBox(height: 12),
-            if (c.items.isEmpty)
-              const HudEmpty(
+            if (shownItems.isEmpty)
+              HudEmpty(
                 icon: Icons.view_timeline_outlined,
-                message: 'No date-range items yet. Click "New" to add a job application, exam, project, or trip.',
+                message: c.hasActiveFilters
+                    ? 'No items match the current search/filters.'
+                    : 'No date-range items yet. Click "New" to add a job application, exam, project, or trip.',
               )
             else
               HudCard(
@@ -1052,7 +1179,7 @@ class _TimelineViewState extends State<TimelineView> {
                             ),
                           ),
                           const Divider(height: 1),
-                          for (final item in c.items) ...[
+                          for (final item in shownItems) ...[
                             _ganttLeftItemHeader(item),
                             if (!_collapsedGanttItems.contains(item.id))
                               for (final p in item.phases.where(_phaseMatchesGanttFilter))
@@ -1114,7 +1241,7 @@ class _TimelineViewState extends State<TimelineView> {
                                     ),
                                   ),
                                   const Divider(height: 1),
-                                  for (final item in c.items) ...[
+                                  for (final item in shownItems) ...[
                                     _ganttSummaryTrack(item, winStart, totalDays, pxPerDay, visibleTrackW, todayX, showToday, tickStep),
                                     if (!_collapsedGanttItems.contains(item.id))
                                       for (final p in item.phases.where(_phaseMatchesGanttFilter))
@@ -1936,89 +2063,218 @@ class _TimelineViewState extends State<TimelineView> {
     );
   }
 
+  static const List<String> _phasePalette = [
+    '#2DD4BF', '#62B8F5', '#A78BFA', '#F2B84B', '#52CC7E', '#F4737C', '#F472B6',
+  ];
+
+  Future<void> _openEditTemplateDialog(PhaseTemplateModel t) async {
+    final labelCtrl = TextEditingController(text: t.label);
+    var chosenColor = t.colorHex;
+    var isTerminal = t.isTerminal;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setD) => AlertDialog(
+          title: Text('Edit Phase "${t.label}"'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: labelCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Phase label *'),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final hex in _phasePalette)
+                      GestureDetector(
+                        onTap: () => setD(() => chosenColor = hex),
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: _hex(hex),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: chosenColor.toUpperCase() == hex.toUpperCase() ? Colors.white : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: isTerminal,
+                  title: const Text('Terminal / closing phase'),
+                  onChanged: (v) => setD(() => isTerminal = v ?? false),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && labelCtrl.text.trim().isNotEmpty) {
+      await c.updateTemplate(
+        t.id,
+        label: labelCtrl.text.trim(),
+        colorHex: chosenColor,
+        isTerminal: isTerminal,
+      );
+    }
+    labelCtrl.dispose();
+  }
+
   Future<void> _openManagePhasesDialog() async {
-    const palette = ['#2DD4BF', '#62B8F5', '#A78BFA', '#F2B84B', '#52CC7E', '#F4737C', '#F472B6'];
     final labelCtrl = TextEditingController();
-    var chosenColor = palette.first;
+    var managingKind = c.selectedKind;
+    var chosenColor = _phasePalette.first;
     var isTerminal = false;
     await showDialog<void>(
       context: context,
       builder: (ctx) => ListenableBuilder(
         listenable: c,
         builder: (context, _) => StatefulBuilder(
-          builder: (context, setD) => AlertDialog(
-            title: Text('Phases for ${trackedKindLabels[c.selectedKind]}'),
-            content: SizedBox(
-              width: 420,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final t in c.templatesForKind)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Row(
-                          children: [
-                            Container(width: 10, height: 10, decoration: BoxDecoration(color: _hex(t.colorHex), shape: BoxShape.circle)),
-                            const SizedBox(width: 8),
-                            Expanded(child: Text(t.label, style: HudText.body)),
-                            if (t.isTerminal) HudBadge('Final', color: HudColors.steel),
-                            if (!t.isDefault)
-                              HudIconButton(
-                                icon: Icons.delete_outline_rounded,
-                                tooltip: 'Delete phase',
-                                color: HudColors.red,
-                                onTap: () => c.deleteTemplate(t.id),
-                              ),
-                          ],
+          builder: (context, setD) {
+            final list = c.templatesOfKind(managingKind);
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Expanded(child: Text('Phases for ${trackedKindLabels[managingKind] ?? managingKind}')),
+                  const SizedBox(width: 8),
+                  DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: managingKind,
+                      isDense: true,
+                      dropdownColor: HudColors.raised,
+                      items: [
+                        for (final e in trackedKindLabels.entries)
+                          DropdownMenuItem(value: e.key, child: Text(e.value, style: HudText.body)),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setD(() => managingKind = v);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (list.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text('No phases yet for this category. Add one below.', style: HudText.dim),
                         ),
+                      for (var idx = 0; idx < list.length; idx++) ...[
+                        () {
+                          final t = list[idx];
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Row(
+                              children: [
+                                Container(width: 10, height: 10, decoration: BoxDecoration(color: _hex(t.colorHex), shape: BoxShape.circle)),
+                                const SizedBox(width: 8),
+                                Expanded(child: Text(t.label, style: HudText.body)),
+                                if (t.isTerminal) ...[
+                                  HudBadge('Final', color: HudColors.steel),
+                                  const SizedBox(width: 4),
+                                ],
+                                HudIconButton(
+                                  icon: Icons.arrow_upward_rounded,
+                                  tooltip: 'Move up',
+                                  onTap: idx == 0 ? null : () => c.swapTemplateOrder(t, list[idx - 1]),
+                                ),
+                                HudIconButton(
+                                  icon: Icons.arrow_downward_rounded,
+                                  tooltip: 'Move down',
+                                  onTap: idx == list.length - 1 ? null : () => c.swapTemplateOrder(t, list[idx + 1]),
+                                ),
+                                HudIconButton(
+                                  icon: Icons.edit_outlined,
+                                  tooltip: 'Edit phase',
+                                  onTap: () => _openEditTemplateDialog(t),
+                                ),
+                                if (!t.isDefault)
+                                  HudIconButton(
+                                    icon: Icons.delete_outline_rounded,
+                                    tooltip: 'Delete phase',
+                                    color: HudColors.red,
+                                    onTap: () => c.deleteTemplate(t.id),
+                                  ),
+                              ],
+                            ),
+                          );
+                        }(),
+                      ],
+                      const Divider(height: 18),
+                      TextField(
+                        controller: labelCtrl,
+                        decoration: const InputDecoration(hintText: 'e.g. Take-Home Task, Final Panel'),
                       ),
-                    const Divider(height: 18),
-                    TextField(controller: labelCtrl, decoration: const InputDecoration(hintText: 'e.g. Take-Home Task, Final Panel')),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final hex in palette)
-                          GestureDetector(
-                            onTap: () => setD(() => chosenColor = hex),
-                            child: Container(
-                              width: 22,
-                              height: 22,
-                              decoration: BoxDecoration(
-                                color: _hex(hex),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: chosenColor == hex ? Colors.white : Colors.transparent, width: 2),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final hex in _phasePalette)
+                            GestureDetector(
+                              onTap: () => setD(() => chosenColor = hex),
+                              child: Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  color: _hex(hex),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: chosenColor == hex ? Colors.white : Colors.transparent, width: 2),
+                                ),
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                    CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      value: isTerminal,
-                      title: const Text('Terminal / closing phase'),
-                      onChanged: (v) => setD(() => isTerminal = v ?? false),
-                    ),
-                  ],
+                        ],
+                      ),
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: isTerminal,
+                        title: const Text('Terminal / closing phase'),
+                        onChanged: (v) => setD(() => isTerminal = v ?? false),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-              FilledButton(
-                onPressed: () async {
-                  final lbl = labelCtrl.text.trim();
-                  if (lbl.isEmpty) return;
-                  await c.createTemplate(c.selectedKind, lbl, chosenColor, c.templatesForKind.length, isTerminal: isTerminal);
-                  labelCtrl.clear();
-                },
-                child: const Text('Add Phase'),
-              ),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                FilledButton(
+                  onPressed: () async {
+                    final lbl = labelCtrl.text.trim();
+                    if (lbl.isEmpty) return;
+                    await c.createTemplate(managingKind, lbl, chosenColor, list.length, isTerminal: isTerminal);
+                    labelCtrl.clear();
+                    setD(() => isTerminal = false);
+                  },
+                  child: const Text('Add Phase'),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

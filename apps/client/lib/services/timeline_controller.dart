@@ -11,6 +11,10 @@ class TimelineController extends ChangeNotifier {
   String? notice;
 
   String selectedKind = 'job_application';
+  String searchQuery = '';
+  String? filterStatus;
+  String? filterPhase;
+  String? filterPriority;
   List<PhaseTemplateModel> templates = [];
   List<TrackedItemModel> items = [];
   TimelineMetricsModel metrics = const TimelineMetricsModel();
@@ -40,9 +44,85 @@ class TimelineController extends ChangeNotifier {
 
   TimelineController(this._request);
 
-  List<PhaseTemplateModel> get templatesForKind =>
-      templates.where((t) => t.kind == selectedKind).toList()
+  List<PhaseTemplateModel> templatesOfKind(String kind) =>
+      templates.where((t) => t.kind == kind).toList()
         ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+
+  List<PhaseTemplateModel> get templatesForKind => templatesOfKind(selectedKind);
+
+  bool get hasActiveFilters =>
+      searchQuery.trim().isNotEmpty ||
+      (filterStatus != null && filterStatus!.isNotEmpty) ||
+      (filterPhase != null && filterPhase!.isNotEmpty) ||
+      (filterPriority != null && filterPriority!.isNotEmpty);
+
+  void setFilters({
+    String? query,
+    String? status,
+    bool clearStatus = false,
+    String? phase,
+    bool clearPhase = false,
+    String? priority,
+    bool clearPriority = false,
+  }) {
+    if (query != null) searchQuery = query;
+    if (clearStatus) {
+      filterStatus = null;
+    } else if (status != null) {
+      filterStatus = status;
+    }
+    if (clearPhase) {
+      filterPhase = null;
+    } else if (phase != null) {
+      filterPhase = phase;
+    }
+    if (clearPriority) {
+      filterPriority = null;
+    } else if (priority != null) {
+      filterPriority = priority;
+    }
+    _notify();
+  }
+
+  void clearFilters() {
+    searchQuery = '';
+    filterStatus = null;
+    filterPhase = null;
+    filterPriority = null;
+    _notify();
+  }
+
+  List<TrackedItemModel> get filteredItems {
+    final q = searchQuery.trim().toLowerCase();
+    return items.where((item) {
+      if (filterStatus != null && item.overallStatus != filterStatus) return false;
+      if (filterPhase != null && item.currentPhaseType != filterPhase) return false;
+      if (filterPriority != null && item.priority.toLowerCase() != filterPriority!.toLowerCase()) return false;
+      if (q.isNotEmpty) {
+        final hay = [
+          item.title,
+          item.organization,
+          item.location,
+          item.currentPhaseLabel ?? '',
+          item.metadata.values.join(' '),
+          for (final p in item.phases) '${p.title} ${p.phaseLabel} ${p.outcomeNote} ${p.locationOrLink}',
+        ].join(' ').toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  List<CalendarEventModel> get filteredCalendarEvents {
+    final q = searchQuery.trim().toLowerCase();
+    return calendarEvents.where((ev) {
+      if (q.isNotEmpty) {
+        final hay = '${ev.title} ${ev.subtitle} ${ev.source} ${ev.status}'.toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+  }
 
   Future<void> refreshAll() async {
     isLoading = true;
@@ -76,6 +156,7 @@ class TimelineController extends ChangeNotifier {
   Future<void> setKind(String kind) async {
     if (selectedKind == kind) return;
     selectedKind = kind;
+    filterPhase = null;
     await refreshAll();
   }
 
@@ -235,6 +316,41 @@ class TimelineController extends ChangeNotifier {
       await refreshAll();
     } catch (e) {
       error = 'Could not add phase: $e';
+      _notify();
+    }
+  }
+
+  Future<void> updateTemplate(
+    String templateId, {
+    String? label,
+    String? colorHex,
+    int? sortOrder,
+    bool? isTerminal,
+  }) async {
+    try {
+      await _request('PATCH', 'timeline/templates/$templateId', body: {
+        'label': ?label,
+        'color_hex': ?colorHex,
+        'sort_order': ?sortOrder,
+        'is_terminal': ?isTerminal,
+      });
+      notice = 'Updated phase.';
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not update phase: $e';
+      _notify();
+    }
+  }
+
+  Future<void> swapTemplateOrder(PhaseTemplateModel a, PhaseTemplateModel b) async {
+    try {
+      await Future.wait([
+        _request('PATCH', 'timeline/templates/${a.id}', body: {'sort_order': b.sortOrder}),
+        _request('PATCH', 'timeline/templates/${b.id}', body: {'sort_order': a.sortOrder}),
+      ]);
+      await refreshAll();
+    } catch (e) {
+      error = 'Could not reorder phases: $e';
       _notify();
     }
   }
